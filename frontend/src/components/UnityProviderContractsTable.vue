@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { providerContractExpiry } from '../use/providerContractExpiry';
 import useCreateNavigation from '../use/createNavigation';
+import { entityColor } from '../store/colors';
 import Badge from './ui/Badge.vue';
 import {
   unityProviderContractStatusLabels,
@@ -320,12 +321,14 @@ onBeforeRouteLeave(() => !auth.user || !readingModal.value?.saving);
       </RouterLink>
     </template>
     <template #cell="{ row, column }">
-      <span
+      <Badge
         v-if="column.key === 'object'"
+        :entity-color="entityColor(row.object.color)"
         :class="{ 'd-md-none': !row.showObject }"
+        wrap
       >
         {{ row.object.name }}
-      </span>
+      </Badge>
       <template v-else-if="column.key === 'communicationLabel'">
         {{ row.communicationLabel }}
       </template>

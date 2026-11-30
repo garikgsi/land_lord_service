@@ -1,3 +1,4 @@
+import type { Colorable } from './Colorable';
 import type { NamedRecord } from './NamedRecord';
 
 export type InterventionContractType = 'rental' | 'utility';
@@ -13,7 +14,7 @@ export interface ContractIntervention {
   interventionDate: string;
   reason: ContractInterventionReason;
   overdue: boolean;
-  object: NamedRecord;
+  object: NamedRecord & Colorable;
   space: NamedRecord | null;
   renter: NamedRecord | null;
   unityProvider: NamedRecord | null;

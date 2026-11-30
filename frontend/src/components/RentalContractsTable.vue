@@ -3,6 +3,7 @@ import useCreateNavigation from '../use/createNavigation';
 import { computed } from 'vue';
 import { RouterLink } from 'vue-router';
 import DataTable from './ui/DataTable.vue';
+import { entityColor } from '../store/colors';
 import Badge from './ui/Badge.vue';
 import ContractActions from './ContractActions.vue';
 import { useAuthStore } from '../store/auth';
@@ -93,12 +94,14 @@ function rowRoute(row: LegalContractRow) {
       </slot>
     </template>
     <template #cell="{ row, column }">
-      <span
+      <Badge
         v-if="column.key === 'objectLabel'"
+        :entity-color="entityColor(row.landLord.color)"
         :class="{ 'd-md-none': !row.showObject }"
+        wrap
       >
         {{ row.objectLabel }}
-      </span>
+      </Badge>
       <Badge
         v-else-if="column.key === 'expiryLabel' && row.expiryAttention"
         color="orange"

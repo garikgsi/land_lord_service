@@ -18,6 +18,8 @@ final readonly class ContractInterventionListQuery
         public string $action = 'all',
         #[Assert\Choice(choices: ['all', 'rental', 'utility'])]
         public string $contractType = 'all',
+        #[Assert\Positive]
+        public ?int $objectId = null,
     ) {
     }
 }

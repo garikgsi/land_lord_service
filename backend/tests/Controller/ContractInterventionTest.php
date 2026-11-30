@@ -9,11 +9,14 @@ use App\Dto\RegistryListQuery;
 use App\Entity\AccessToken;
 use App\Entity\Contract;
 use App\Entity\ContractType;
+use App\Entity\EntityColor;
 use App\Entity\LandLord;
 use App\Entity\Ownership;
 use App\Entity\RentalObject;
 use App\Entity\Renter;
 use App\Entity\Space;
+use App\Entity\UnityProvider;
+use App\Entity\UnityProviderContract;
 use App\Entity\User;
 use App\Service\ContractInterventionService;
 use Doctrine\ORM\EntityManagerInterface;
@@ -340,6 +343,31 @@ final class ContractInterventionTest extends WebTestCase
         $result = json_decode($this->client->getResponse()->getContent(), true, flags: JSON_THROW_ON_ERROR);
 
         self::assertSame([401, 200, 2], [$anonymous, $this->client->getResponse()->getStatusCode(), $result['total']]);
+    }
+
+    public function testObjectFilterIncludesBothContractTypesAndUsesTheObjectOwnerColor(): void
+    {
+        $this->contract('2027-06-30');
+        $owner = $this->object->getLandLord();
+        $other = new RentalObject($owner, '100', 'Другой объект', 'Адрес');
+        $supplier = new UnityProvider('Поставщик');
+        $expiry = new \DateTimeImmutable('2027-07-01');
+        $color = new EntityColor(LandLord::colorType(), $owner->getId(), '#bdddc2');
+        foreach ([$color, $other, $supplier, new UnityProviderContract($other, $supplier, $expiry), new UnityProviderContract($this->object, $supplier, $expiry)] as $entity) {
+            $this->em->persist($entity);
+        }
+        $this->em->flush();
+
+        $service = static::getContainer()->get(ContractInterventionService::class);
+        $result = $service->list(new ContractInterventionListQuery(objectId: $this->object->getId()));
+        self::assertSame(2, $result['total']);
+        self::assertSame(['rental', 'utility'], array_column($result['items'], 'contractType'));
+        foreach ($result['items'] as $item) {
+            self::assertSame(['id' => $this->object->getId(), 'name' => $this->object->getName(), 'color' => '#bdddc2'], $item['object']);
+        }
+        self::assertNotNull($result['items'][0]['space']);
+        self::assertNull($result['items'][1]['space']);
+        self::assertSame(0, $service->list(new ContractInterventionListQuery(contractType: 'rental', objectId: $other->getId()))['total']);
     }
 
     public function testAttentionCombinesKindsAndFiltersBeforePagination(): void

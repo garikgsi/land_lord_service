@@ -8,6 +8,8 @@ use App\Dto\MeterInstallationInput;
 use App\Dto\ObjectUnityProviderInput;
 use App\Dto\UnityProviderContractInput;
 use App\Dto\UnityProviderContractListQuery;
+use App\Entity\EntityColor;
+use App\Entity\LandLord;
 use App\Entity\Meter;
 use App\Entity\ObjectMeter;
 use App\Entity\RentalObject;
@@ -20,11 +22,16 @@ use Doctrine\ORM\EntityManagerInterface;
 
 final readonly class UnityProviderContractService
 {
-    public function __construct(private EntityManagerInterface $em, private MeterService $meters, private MeterInstallationService $installations, private ObjectUnityProviderService $providers)
+    public function __construct(private EntityManagerInterface $em, private MeterService $meters, private MeterInstallationService $installations, private ObjectUnityProviderService $providers, private EntityColorService $colors)
     {
     }
 
     public function present(UnityProviderContract $contract): array
+    {
+        return $this->presentWithColor($contract, $this->colors->color($contract->getObject()->getLandLord()));
+    }
+
+    private function presentWithColor(UnityProviderContract $contract, ?string $objectColor): array
     {
         $unities = $contract->getUnities()->toArray();
         $meter = $contract->getMeter();
@@ -38,7 +45,7 @@ final readonly class UnityProviderContractService
             'id' => $contract->getId(), 'contractNum' => $contract->getContractNum(),
             'contractDate' => $contract->getContractDate()?->format('Y-m-d'), 'expiryDate' => $contract->getExpiryDate()?->format('Y-m-d'),
             'isSuspended' => $contract->isSuspended(), 'status' => $status,
-            'object' => ['id' => $contract->getObject()->getId(), 'name' => $contract->getObject()->getName()],
+            'object' => ['id' => $contract->getObject()->getId(), 'name' => $contract->getObject()->getName(), 'color' => $objectColor],
             'unityProvider' => ['id' => $contract->getUnityProvider()->getId(), 'name' => $contract->getUnityProvider()->getName()],
             'unities' => array_map(static fn (Unity $unity): array => ['id' => $unity->getId(), 'name' => $unity->getName()], $unities),
             'meterId' => $installed['id'] ?? null,
@@ -73,10 +80,12 @@ final readonly class UnityProviderContractService
             $query->andWhere('LOWER(o.name) LIKE :query OR LOWER(p.name) LIKE :query OR LOWER(c.contractNum) LIKE :query')->setParameter('query', '%'.mb_strtolower(trim($input->query)).'%');
         }
         $total = (int) (clone $query)->select('COUNT(c.id)')->getQuery()->getSingleScalarResult();
-        $records = $query->orderBy('o.name', 'ASC')->addOrderBy('o.id', 'ASC')->addOrderBy('c.expiryDate', 'ASC')->addOrderBy('c.id', 'DESC')
+        $records = $query->leftJoin(EntityColor::class, 'ec', 'WITH', 'ec.entityType = :ownerType AND ec.entityId = IDENTITY(o.landLord)')
+            ->addSelect('ec.color AS objectColor')->setParameter('ownerType', LandLord::colorType())
+            ->orderBy('o.name', 'ASC')->addOrderBy('o.id', 'ASC')->addOrderBy('c.expiryDate', 'ASC')->addOrderBy('c.id', 'DESC')
             ->setFirstResult(($input->page - 1) * 20)->setMaxResults(20)->getQuery()->getResult();
 
-        return ['items' => array_map($this->present(...), $records), 'total' => $total, 'page' => $input->page, 'pageSize' => 20];
+        return ['items' => array_map(fn (array $row): array => $this->presentWithColor($row[0], $row['objectColor']), $records), 'total' => $total, 'page' => $input->page, 'pageSize' => 20];
     }
 
     public function save(UnityProviderContractInput $input, ?UnityProviderContract $contract = null): UnityProviderContract

@@ -48,7 +48,7 @@ nelmio_api_doc:
             id:
               type: integer
             object:
-              $ref: '#/components/schemas/NamedRecord'
+              $ref: '#/components/schemas/ReportObject'
             unityProvider:
               $ref: '#/components/schemas/NamedRecord'
             expiryDate:
@@ -168,7 +168,7 @@ nelmio_api_doc:
               type: boolean
               description: 'Дата раньше сегодняшней; сегодняшний день не считается просроченным.'
             object:
-              $ref: '#/components/schemas/NamedRecord'
+              $ref: '#/components/schemas/ReportObject'
             space:
               nullable: true
               allOf:
@@ -676,6 +676,16 @@ nelmio_api_doc:
               type: integer
             pageSize:
               type: integer
+        ReportObject:
+          allOf:
+            - $ref: '#/components/schemas/NamedRecord'
+            - type: object
+              required: [color]
+              properties:
+                color:
+                  type: string
+                  nullable: true
+                  description: Цвет арендодателя объекта. При пустом значении используется Индиго.
         NamedRecord:
           type: "object"
           required: ["id", "name"]

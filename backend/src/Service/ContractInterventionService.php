@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Service;
 
 use App\Dto\ContractInterventionListQuery;
+use App\Entity\LandLord;
 use App\Notification\NotificationKind;
 use Doctrine\ORM\EntityManagerInterface;
 
@@ -20,12 +21,12 @@ final readonly class ContractInterventionService
         $source = $this->source().<<<'SQL'
             , intervention_records AS (
                 SELECT 'rental' AS contract_type, CASE WHEN is_signed THEN 1 ELSE 0 END AS is_signed, contract_id, contract_num, intervention_date, reason,
-                       object_id, object_name, space_id, space_name, renter_id, renter_name,
+                       object_id, object_name, land_lord_id, space_id, space_name, renter_id, renter_name,
                        NULL::integer AS provider_id, NULL::text AS provider_name
                 FROM events WHERE is_signed
                 UNION ALL
                 SELECT 'utility', NULL::integer, c.id, COALESCE(c.contract_num, '—'), c.expiry_date, 'expiry',
-                       o.id, o.name, NULL::integer, NULL::text, NULL::integer, NULL::text, p.id, p.name
+                       o.id, o.name, o.land_lord_id, NULL::integer, NULL::text, NULL::integer, NULL::text, p.id, p.name
                 FROM unity_provider_contracts c
                 JOIN objects o ON o.id = c.object_id
                 JOIN unity_providers p ON p.id = c.unity_provider_id
@@ -35,7 +36,11 @@ final readonly class ContractInterventionService
             )
             SQL;
         $params = ['query' => '%'.mb_strtolower(trim($input->query)).'%'];
-        $from = ' FROM intervention_records WHERE 1 = 1';
+        $from = ' FROM intervention_records e WHERE 1 = 1';
+        if (null !== $input->objectId) {
+            $from .= ' AND object_id = :object_id';
+            $params['object_id'] = $input->objectId;
+        }
         if ('all' !== $input->action) {
             $from .= ' AND reason = :action';
             $params['action'] = $input->action;
@@ -47,8 +52,8 @@ final readonly class ContractInterventionService
         $connection = $this->em->getConnection();
         $total = (int) $connection->fetchOne($source.' SELECT COUNT(*)'.$from, $params);
         $records = $connection->fetchAllAssociative(
-            $source.' SELECT *'.$from.' ORDER BY intervention_date ASC, contract_id DESC, contract_type ASC, reason ASC LIMIT 20 OFFSET :offset',
-            [...$params, 'offset' => ($input->page - 1) * 20],
+            $source.' SELECT e.*, (SELECT color FROM entity_colors WHERE entity_type = :owner_type AND entity_id = e.land_lord_id) AS object_color'.$from.' ORDER BY intervention_date ASC, contract_id DESC, contract_type ASC, reason ASC LIMIT 20 OFFSET :offset',
+            [...$params, 'owner_type' => LandLord::colorType(), 'offset' => ($input->page - 1) * 20],
         );
         $items = array_map(static fn (array $record): array => [
             'id' => $record['contract_type'].'-'.$record['contract_id'].'-'.$record['reason'], 'contractId' => (int) $record['contract_id'],
@@ -56,7 +61,7 @@ final readonly class ContractInterventionService
             'isSigned' => null === $record['is_signed'] ? null : 1 === (int) $record['is_signed'],
             'contractNum' => $record['contract_num'], 'interventionDate' => $record['intervention_date'],
             'reason' => $record['reason'], 'overdue' => $record['intervention_date'] < $today->format('Y-m-d'),
-            'object' => ['id' => (int) $record['object_id'], 'name' => $record['object_name']],
+            'object' => ['id' => (int) $record['object_id'], 'name' => $record['object_name'], 'color' => $record['object_color']],
             'space' => null === $record['space_id'] ? null : ['id' => (int) $record['space_id'], 'name' => $record['space_name']],
             'renter' => null === $record['renter_id'] ? null : ['id' => (int) $record['renter_id'], 'name' => $record['renter_name']],
             'unityProvider' => null === $record['provider_id'] ? null : ['id' => (int) $record['provider_id'], 'name' => $record['provider_name']],
@@ -112,7 +117,7 @@ final readonly class ContractInterventionService
                            WHEN c.increase_interval_months IS NOT NULL THEN
                                (c.increase_date + make_interval(months => c.increase_interval_months))::date
                        END AS pending_increase_date,
-                       s.id AS space_id, s.name AS space_name, o.id AS object_id, o.name AS object_name,
+                       s.id AS space_id, s.name AS space_name, o.id AS object_id, o.name AS object_name, o.land_lord_id,
                        r.id AS renter_id, r.name AS renter_name
                 FROM contracts c
                 JOIN spaces s ON s.id = c.space_id

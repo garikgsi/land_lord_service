@@ -1,9 +1,10 @@
+import type { Colorable } from './Colorable';
 import type { NamedRecord } from './NamedRecord';
 import type { Meter } from './Meter';
 
 export interface UnityProviderContract {
   id: number;
-  object: NamedRecord;
+  object: NamedRecord & Colorable;
   unityProvider: NamedRecord;
   contractNum: string | null;
   contractDate: string | null;

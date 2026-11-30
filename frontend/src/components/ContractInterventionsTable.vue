@@ -2,6 +2,9 @@
 import useCreateNavigation from '../use/createNavigation';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { RouterLink } from 'vue-router';
+import Badge from './ui/Badge.vue';
+import ReferenceSelect from './ui/ReferenceSelect.vue';
+import { entityColor } from '../store/colors';
 import SelectInput from './ui/SelectInput.vue';
 import ContractDetailsModal from './ContractDetailsModal.vue';
 import ContractInterventionActions from './ContractInterventionActions.vue';
@@ -21,6 +24,7 @@ const { fromTable } = useCreateNavigation();
 const { api, errorText } = useApi();
 const auth = useAuthStore();
 const selected = ref<ContractIntervention>();
+const objectId = ref<number | null>(null);
 const action = ref('all');
 const contractType = ref('all');
 const actionOptions: SelectOption[] = [
@@ -34,7 +38,7 @@ const typeOptions: SelectOption[] = [
   { value: 'utility', label: 'Коммуналка' },
 ];
 const filtered = computed(
-  () => !!(query.value || action.value !== 'all' || contractType.value !== 'all'),
+  () => !!(objectId.value || query.value || action.value !== 'all' || contractType.value !== 'all'),
 );
 const items = ref<ContractIntervention[]>([]);
 const page = ref(1);
@@ -63,7 +67,8 @@ const columns = computed<TableColumn<ContractInterventionRow>[]>(() => [
   { key: 'interventionDate', label: 'Дата вмешательства' },
   { key: 'reason', label: 'Причина' },
   { key: 'contractNum', label: 'Договор' },
-  { key: 'object', label: 'Объект / помещение' },
+  { key: 'object', label: 'Объект' },
+  { key: 'space', label: 'Помещение' },
   { key: 'partyLabel', label: 'Арендатор / поставщик' },
   ...(auth.canManageRentalRegistry ? [{ key: 'actions' as const, label: 'Действия' }] : []),
 ]);
@@ -81,6 +86,7 @@ function applyFilters() {
 }
 
 function resetFilters() {
+  objectId.value = null;
   query.value = '';
   action.value = 'all';
   contractType.value = 'all';
@@ -101,6 +107,7 @@ async function load() {
         new URLSearchParams({
           page: String(page.value),
           query: query.value,
+          ...(objectId.value === null ? {} : { objectId: String(objectId.value) }),
           action: action.value,
           contractType: contractType.value,
         }),
@@ -198,7 +205,20 @@ onBeforeUnmount(() => {
               @update:model-value="applyFilters"
             />
           </div>
-          <div class="col-12 col-xl-6">
+          <div class="col-12 col-md-6 col-xl-3">
+            <ReferenceSelect
+              id="intervention-object"
+              v-model="objectId"
+              label="Объект"
+              endpoint="/api/objects"
+              placeholder="Все объекты"
+              :required="false"
+              :allow-create="false"
+              :validate-on-blur="false"
+              @update:model-value="applyFilters"
+            />
+          </div>
+          <div class="col-12 col-md-6 col-xl-3">
             <label
               for="intervention-search"
               class="form-label"
@@ -250,14 +270,15 @@ onBeforeUnmount(() => {
           {{ row.contractTypeLabel }}
         </div>
       </template>
-      <template v-else-if="column.key === 'object'">
+      <Badge
+        v-else-if="column.key === 'object'"
+        :entity-color="entityColor(row.object.color)"
+        wrap
+      >
         {{ row.object.name }}
-        <div
-          v-if="row.space"
-          class="text-secondary"
-        >
-          {{ row.space.name }}
-        </div>
+      </Badge>
+      <template v-else-if="column.key === 'space'">
+        {{ row.space?.name ?? '—' }}
       </template>
       <template v-else-if="column.key === 'partyLabel'">
         {{ row.partyLabel }}
