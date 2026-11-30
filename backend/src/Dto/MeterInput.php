@@ -19,10 +19,9 @@ final readonly class MeterInput
         #[Assert\LessThanOrEqual(2147483647)]
         #[Assert\DivisibleBy(value: 1, message: 'Укажите целое число.')]
         public int|float|null $startRead = null,
-        #[Assert\Positive(message: 'Укажите положительный межповерочный интервал.')]
-        #[Assert\LessThanOrEqual(2147483647)]
-        #[Assert\DivisibleBy(value: 1, message: 'Укажите целое число.')]
-        public int|float $verificationIntervalDays = 0,
+        #[Assert\NotBlank(message: 'Укажите дату следующей поверки.')]
+        #[Assert\Date]
+        public string $nextVerificationDate = '',
         public ?string $serialNumber = null,
         #[Assert\Date]
         public ?string $verificationDate = null,

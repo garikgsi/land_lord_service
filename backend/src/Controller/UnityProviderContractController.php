@@ -91,7 +91,7 @@ final class UnityProviderContractController extends AbstractController
         UnityProviderContractService $contracts
     ): JsonResponse
     {
-        if ($input->meterId !== $contract->getMeter()?->getId() || (null !== $input->meterId && ($input->objectId !== $contract->getObject()->getId() || $input->unityProviderId !== $contract->getUnityProvider()->getId() || $input->unityIds !== [$contract->getMeter()?->getUtility()->getId()]))) {
+        if (null !== $input->nextVerificationDate || $input->meterId !== $contract->getMeter()?->getId() || (null !== $input->meterId && ($input->objectId !== $contract->getObject()->getId() || $input->unityProviderId !== $contract->getUnityProvider()->getId() || $input->unityIds !== [$contract->getMeter()?->getUtility()->getId()]))) {
             $this->denyAccessUnlessGranted('METER_INSTALL');
         }
 

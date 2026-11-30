@@ -1,5 +1,5 @@
 {% macro badge(label, color = 'secondary') %}
-    <span class="badge project-badge bg-{{ color }} text-{{ color }}-fg">
+    <span class="badge project-badge" style="--project-badge-base: var(--tblr-{{ color }})">
         {{ label }}
     </span>
 {% endmacro %}

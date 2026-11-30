@@ -28,8 +28,16 @@ const initialProvider = ref<NamedRecord>();
 const contractNum = ref('');
 const contractDate = ref('');
 const expiryDate = ref('');
+const indefinite = ref(true);
+const displayedExpiryDate = computed({
+  get: () => indefinite.value ? '' : expiryDate.value,
+  set: (value: string) => {
+    expiryDate.value = value;
+  },
+});
 const isSuspended = ref(false);
 const unityId = ref<number | null>(null);
+const meterDeadline = ref('');
 const meterId = ref<number | null>(null);
 const initialUnity = ref<NamedRecord>();
 const selectedUnity = ref<Unity>();
@@ -60,19 +68,24 @@ const payload = computed(() => ({
   unityProviderId: providerId.value,
   contractNum: contractNum.value.trim() || null,
   contractDate: contractDate.value || null,
-  expiryDate: expiryDate.value,
+  expiryDate: indefinite.value ? null : expiryDate.value,
   isSuspended: isSuspended.value,
   unityIds: unityId.value ? [unityId.value] : [],
   meterId: meterId.value,
+  nextVerificationDate: meterId.value && meterId.value !== record.value?.meterId ? meterDeadline.value : null,
 }));
-const validation = computed(
-  () =>
-    dateError(expiryDate.value) ||
-    (contractDate.value
-      ? dateError(contractDate.value) ||
-        (contractDate.value > expiryDate.value ? 'Дата договора позже окончания.' : '')
-      : ''),
-);
+const expiryError = computed(() => indefinite.value ? '' : dateError(expiryDate.value));
+const contractDateError = computed(() => {
+  if (!contractDate.value) return '';
+
+  const error = dateError(contractDate.value);
+
+  if (error) return error;
+
+  return !indefinite.value && !expiryError.value && contractDate.value > expiryDate.value
+    ? 'Дата договора позже окончания.'
+    : '';
+});
 const disabled = computed(() => !auth.canManageRentalRegistry || saving.value);
 const canSave = computed(
   () =>
@@ -82,7 +95,9 @@ const canSave = computed(
     !!objectId.value &&
     !!providerId.value &&
     !!unityId.value &&
-    !validation.value &&
+    !expiryError.value &&
+    !contractDateError.value &&
+    (!meterId.value || meterId.value === record.value?.meterId || !dateError(meterDeadline.value)) &&
     !Object.values(errors.value).some(Boolean) &&
     JSON.stringify(payload.value) !== original.value,
 );
@@ -113,7 +128,8 @@ function assign(value: UnityProviderContract) {
   initialProvider.value = value.unityProvider;
   contractNum.value = value.contractNum ?? '';
   contractDate.value = value.contractDate ?? '';
-  expiryDate.value = value.expiryDate;
+  indefinite.value = value.expiryDate === null;
+  expiryDate.value = value.expiryDate ?? '';
   isSuspended.value = value.isSuspended;
   unityId.value = value.unities.length === 1 ? value.unities[0].id : null;
   initialUnity.value = value.unities.length === 1 ? value.unities[0] : undefined;
@@ -281,7 +297,7 @@ onBeforeUnmount(() => unityController?.abort());
             @update:model-value="clearErrors"
           />
         </div>
-        <div class="col-12 col-md-4">
+        <div class="col-12 col-md-6 col-lg-3">
           <TextInput
             id="supplier-contract-number"
             v-model="contractNum"
@@ -291,7 +307,7 @@ onBeforeUnmount(() => unityController?.abort());
             maxlength="255"
           />
         </div>
-        <div class="col-12 col-md-4">
+        <div class="col-12 col-md-6 col-lg-3">
           <TextInput
             id="supplier-contract-date"
             v-model="contractDate"
@@ -299,21 +315,36 @@ onBeforeUnmount(() => unityController?.abort());
             type="date"
             :readonly="disabled"
             :error="errors.contractDate"
+            :validation-error="contractDateError"
           />
         </div>
-        <div class="col-12 col-md-4">
+        <div class="col-12 col-md-6 col-lg-3 form-checkbox-field">
+          <label class="d-flex align-items-center gap-2 mb-0">
+            <input
+              v-model="indefinite"
+              type="checkbox"
+              class="form-check-input m-0"
+              :disabled="disabled"
+            />
+            <span class="form-check-label">
+              Бессрочный
+            </span>
+          </label>
+        </div>
+        <div class="col-12 col-md-6 col-lg-3">
           <TextInput
             id="supplier-contract-expiry"
-            v-model="expiryDate"
+            v-model="displayedExpiryDate"
             label="Действует до"
             type="date"
-            required
+            :required="!indefinite"
+            :disabled="indefinite"
             :readonly="disabled"
             :error="errors.expiryDate"
-            :validation-error="validation"
+            :validation-error="expiryError"
           />
         </div>
-        <div class="col-12 col-md-6">
+        <div class="col-12 col-md-6 col-lg-4">
           <ReferenceSelect
             id="supplier-contract-unity"
             v-model="unityId"
@@ -327,12 +358,14 @@ onBeforeUnmount(() => unityController?.abort());
         </div>
         <div
           v-if="showMeter"
-          class="col-12 col-md-6"
+          class="col-12 col-md-6 col-lg-4"
         >
           <MeterSelect
             :key="meterEndpointKey"
             id="supplier-contract-meter"
             v-model="meterId"
+            v-model:deadline="meterDeadline"
+            :deadline-error="errors.nextVerificationDate"
             :utility-id="unityId"
             :initial="initialMeter"
             :disabled="meterDisabled"
@@ -340,12 +373,12 @@ onBeforeUnmount(() => unityController?.abort());
             @update:model-value="clearErrors"
           />
         </div>
-        <div class="col-12">
-          <label class="form-check">
+        <div class="col-12 col-md-6 col-lg-4 form-checkbox-field">
+          <label class="d-flex align-items-center gap-2 mb-0">
             <input
               v-model="isSuspended"
               type="checkbox"
-              class="form-check-input"
+              class="form-check-input m-0"
               :disabled="disabled"
             />
             <span class="form-check-label">

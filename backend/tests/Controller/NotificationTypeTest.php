@@ -57,7 +57,7 @@ final class NotificationTypeTest extends WebTestCase
             $this->em->flush();
             $headers['HTTP_AUTHORIZATION'] = 'Bearer '.$token;
         }
-        $this->client->request($method, $path, server: $headers, content: $body ? json_encode($body, JSON_THROW_ON_ERROR) : null);
+        $this->client->request($method, $path, server: $headers, content: null === $body ? null : json_encode((object) $body, JSON_THROW_ON_ERROR));
 
         return $this->client->getResponse()->getStatusCode();
     }
@@ -109,7 +109,7 @@ final class NotificationTypeTest extends WebTestCase
         $owner = new LandLord('Owner');
         $object = new RentalObject($owner, '100', 'Object', 'Address');
         $unity = new Unity('Water', true);
-        $meter = new Meter($unity, new \DateTimeImmutable('2020-01-01'), 0, 365);
+        $meter = new Meter($unity, new \DateTimeImmutable('2020-01-01'), 0, new \DateTimeImmutable('2027-01-01'));
         foreach ([$owner, $object, $unity, $meter, new ObjectMeter($object, $meter)] as $entity) { $this->em->persist($entity); }
         $this->em->flush();
         $db = $this->em->getConnection();
@@ -164,6 +164,25 @@ final class NotificationTypeTest extends WebTestCase
         self::assertSame([201, 200, 201, 2, 1, 'suspended', false], [$created, $updated, $second, $list['total'], count($state['unities']), $state['status'], $history]);
     }
 
+    public function testOpenEndedSupplierContractCanAcquireAndClearAnExpiryDate(): void
+    {
+        $lawyer = $this->user(['ROLE_LAWYER']);
+        $body = [...$this->supplierData(), 'expiryDate' => null];
+        $base = '/api/unity-provider-contracts';
+        self::assertSame(201, $this->call('POST', $base, $lawyer, $body));
+        $record = json_decode($this->client->getResponse()->getContent(), true, flags: JSON_THROW_ON_ERROR);
+        $path = $base.'/'.$record['id'];
+        self::assertNull($record['expiryDate']);
+        self::assertSame('active', $record['status']);
+        foreach (['2000-01-01', null] as $expiry) {
+            self::assertSame(200, $this->call('PUT', $path, $lawyer, [...$body, 'expiryDate' => $expiry]));
+            self::assertSame(200, $this->call('GET', $path, $lawyer));
+            $saved = json_decode($this->client->getResponse()->getContent(), true, flags: JSON_THROW_ON_ERROR);
+            self::assertSame($expiry, $saved['expiryDate']);
+            self::assertSame(null === $expiry ? 'active' : 'finished', $saved['status']);
+        }
+    }
+
     public function testSupplierContractsAreFilteredByBothObjectAndProvider(): void
     {
         $first = $this->supplierData();
@@ -209,7 +228,7 @@ final class NotificationTypeTest extends WebTestCase
     public function testSupplierMeterSelectionIsExplicitAndRemovalPreservesHistory(): void
     {
         $body = $this->supplierData();
-        $meter = new Meter($this->em->find(Unity::class, $body['unityIds'][0]), new \DateTimeImmutable('2020-01-01'), 0, 365);
+        $meter = new Meter($this->em->find(Unity::class, $body['unityIds'][0]), new \DateTimeImmutable('2020-01-01'), 0, new \DateTimeImmutable('2027-01-01'));
         $this->em->persist($meter);
         $this->em->flush();
         $admin = $this->user(['ROLE_ADMIN']);
@@ -227,13 +246,15 @@ final class NotificationTypeTest extends WebTestCase
     public function testOccupiedMeterCannotBeSelectedForAnotherContract(): void
     {
         $body = $this->supplierData();
-        $meter = new Meter($this->em->find(Unity::class, $body['unityIds'][0]), new \DateTimeImmutable('2020-01-01'), 0, 365);
+        $meter = new Meter($this->em->find(Unity::class, $body['unityIds'][0]), new \DateTimeImmutable('2020-01-01'), 0, new \DateTimeImmutable('2027-01-01'));
         $this->em->persist($meter);
         $this->em->flush();
         $admin = $this->user(['ROLE_ADMIN']);
         $this->call('POST', '/api/unity-provider-contracts', $admin, [...$body, 'meterId' => $meter->getId()]);
         $first = json_decode($this->client->getResponse()->getContent(), true, flags: JSON_THROW_ON_ERROR);
         $rejected = $this->call('POST', '/api/unity-provider-contracts', $admin, [...$body, 'meterId' => $meter->getId()]);
+        // The rejected transaction closes Doctrine's manager. This browser keeps the kernel between requests.
+        $this->em = static::getContainer()->get('doctrine')->resetManager();
         $this->call('PUT', '/api/meters/'.$meter->getId().'/installation', $admin, []);
         $this->call('GET', '/api/unity-provider-contracts/'.$first['id'], $admin);
         $detached = json_decode($this->client->getResponse()->getContent(), true, flags: JSON_THROW_ON_ERROR);
@@ -249,7 +270,7 @@ final class NotificationTypeTest extends WebTestCase
         $provider = $this->em->find(\App\Entity\UnityProvider::class, $body['unityProviderId']);
         $water = $this->em->find(Unity::class, $body['unityIds'][0]);
         $link = new \App\Entity\ObjectUnityProvider($provider, $object, $water);
-        $meter = new Meter($water, new \DateTimeImmutable('2020-01-01'), 0, 365);
+        $meter = new Meter($water, new \DateTimeImmutable('2020-01-01'), 0, new \DateTimeImmutable('2027-01-01'));
         foreach ([$link, $meter] as $entity) {
             $this->em->persist($entity);
         }

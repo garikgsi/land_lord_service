@@ -33,7 +33,7 @@ test('manufacture date is required, optional verification and inherited day can 
     utilityId: 1,
     createDate: '2020-01-01',
     startRead: '0',
-    verificationIntervalDays: '365',
+    nextVerificationDate: '2026-11-30',
     serialNumber: '',
     model: '',
     comment: '',

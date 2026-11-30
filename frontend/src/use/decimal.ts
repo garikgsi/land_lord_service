@@ -10,3 +10,18 @@ export function compareDecimal(left: string, right: string): number {
 
   return leftUnits < rightUnits ? -1 : 1;
 }
+
+/** Current space plus the unreserved area available for an increase. */
+export function signedAreaLimit(current: string, remaining: string): string {
+  if (remaining.startsWith('-')) return current;
+
+  const [whole, fraction = ''] = current.split('.');
+  const [freeWhole, freeFraction = ''] = remaining.split('.');
+  const scale = Math.max(fraction.length, freeFraction.length);
+  const sum =
+    BigInt(whole + fraction.padEnd(scale, '0')) +
+    BigInt(freeWhole + freeFraction.padEnd(scale, '0'));
+  const digits = sum.toString().padStart(scale + 1, '0');
+
+  return scale ? digits.slice(0, -scale) + '.' + digits.slice(-scale) : digits;
+}

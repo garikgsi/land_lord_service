@@ -32,11 +32,11 @@ final readonly class UnityProviderContractService
         if (null !== $installed && ('object' !== ($installed['installation']['type'] ?? null) || $installed['installation']['object']['id'] !== $contract->getObject()->getId() || ($installed['installation']['provider']['unityProvider']['id'] ?? null) !== $contract->getUnityProvider()->getId())) {
             $installed = null;
         }
-        $status = $contract->getExpiryDate() < new \DateTimeImmutable('today') ? 'finished' : ($contract->isSuspended() ? 'suspended' : 'active');
+        $status = null !== $contract->getExpiryDate() && $contract->getExpiryDate() < new \DateTimeImmutable('today') ? 'finished' : ($contract->isSuspended() ? 'suspended' : 'active');
 
         return [
             'id' => $contract->getId(), 'contractNum' => $contract->getContractNum(),
-            'contractDate' => $contract->getContractDate()?->format('Y-m-d'), 'expiryDate' => $contract->getExpiryDate()->format('Y-m-d'),
+            'contractDate' => $contract->getContractDate()?->format('Y-m-d'), 'expiryDate' => $contract->getExpiryDate()?->format('Y-m-d'),
             'isSuspended' => $contract->isSuspended(), 'status' => $status,
             'object' => ['id' => $contract->getObject()->getId(), 'name' => $contract->getObject()->getName()],
             'unityProvider' => ['id' => $contract->getUnityProvider()->getId(), 'name' => $contract->getUnityProvider()->getName()],
@@ -60,7 +60,7 @@ final readonly class UnityProviderContractService
             $query->andWhere('c.unities IS EMPTY OR :unity MEMBER OF c.unities')->setParameter('unity', $input->unityId);
         }
         if ('all' !== $input->status) {
-            $query->andWhere('finished' === $input->status ? 'c.expiryDate < :today' : 'c.expiryDate >= :today')
+            $query->andWhere('finished' === $input->status ? 'c.expiryDate < :today' : '(c.expiryDate IS NULL OR c.expiryDate >= :today)')
                 ->setParameter('today', new \DateTimeImmutable('today'));
             if ('finished' !== $input->status) {
                 $query->andWhere('c.isSuspended = :suspended')->setParameter('suspended', 'suspended' === $input->status);
@@ -96,7 +96,8 @@ final readonly class UnityProviderContractService
             if (null !== $contract) {
                 $this->em->refresh($contract, LockMode::PESSIMISTIC_WRITE);
             }
-            $record = $contract ?? new UnityProviderContract($object, $provider, new \DateTimeImmutable($input->expiryDate));
+            $expiry = null === $input->expiryDate ? null : new \DateTimeImmutable($input->expiryDate);
+            $record = $contract ?? new UnityProviderContract($object, $provider, $expiry);
             $meter = null === $input->meterId ? null : ($this->em->getRepository(Meter::class)->find($input->meterId) ?? throw new InputException('meterId', 'Счётчик не найден.'));
             if (null !== $meter) {
                 $this->em->refresh($meter, LockMode::PESSIMISTIC_WRITE);
@@ -113,9 +114,9 @@ final readonly class UnityProviderContractService
             }
             $link = $this->providers->add($object, new ObjectUnityProviderInput($provider->getId(), $unities[0]->getId()));
             if (null !== $meter) {
-                $this->installations->save($meter, new MeterInstallationInput(objectId: $object->getId(), objectUnityProviderId: $link->getId()));
+                $this->installations->save($meter, new MeterInstallationInput(objectId: $object->getId(), objectUnityProviderId: $link->getId(), nextVerificationDate: $input->nextVerificationDate));
             }
-            $record->configure($object, $provider, new \DateTimeImmutable($input->expiryDate), null === $input->contractNum ? null : (trim($input->contractNum) ?: null), null === $input->contractDate || '' === trim($input->contractDate) ? null : new \DateTimeImmutable($input->contractDate), $input->isSuspended, $unities);
+            $record->configure($object, $provider, $expiry, null === $input->contractNum ? null : (trim($input->contractNum) ?: null), null === $input->contractDate || '' === trim($input->contractDate) ? null : new \DateTimeImmutable($input->contractDate), $input->isSuspended, $unities);
             $record->setMeter($meter);
             $this->em->persist($record);
             $this->em->flush();

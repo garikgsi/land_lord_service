@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { entityColor } from '../store/colors';
 import { computed } from 'vue';
 import Badge from './ui/Badge.vue';
 import DetailsGrid from './ui/DetailsGrid.vue';
@@ -14,7 +15,7 @@ const signedLabel = computed(() => (props.contract.isSigned ? 'Подписан'
 const signedColor = computed(() => (props.contract.isSigned ? 'green' : 'secondary'));
 const fields = computed<DetailField[]>(() => {
   const contract = props.contract;
-  const color = contract.landLord.color ?? 'indigo';
+  const landLordColor = entityColor(contract.landLord.color);
 
   return [
     { label: 'Номер', value: contract.contractNum },
@@ -23,15 +24,15 @@ const fields = computed<DetailField[]>(() => {
       label: 'Объект',
       value: contract.space.object.name,
       to: '/objects/' + contract.space.object.id,
-      color,
+      entityColor: landLordColor,
     },
-    { label: 'Помещение', value: contract.space.name, to: '/spaces/' + contract.space.id, color },
+    { label: 'Помещение', value: contract.space.name, to: '/spaces/' + contract.space.id, entityColor: landLordColor },
     { label: 'Площадь', value: contract.space.square.replace('.', ',') + ' м²' },
     {
       label: 'Арендодатель',
       value: contract.landLord.name,
       to: '/objects/land-lords/' + contract.landLord.id,
-      color,
+      entityColor: landLordColor,
     },
     { label: 'Арендатор', value: contract.renter.name, to: '/renters/' + contract.renter.id },
     { label: 'Начало аренды', value: meterReadingDate(contract.contractDate) },
@@ -41,6 +42,7 @@ const fields = computed<DetailField[]>(() => {
       value: contract.annulmentDate ? meterReadingDate(contract.annulmentDate) : '—',
     },
     { label: 'Ежемесячный платёж', value: contract.monthlyPayment.replace('.', ',') + ' ₽' },
+    { label: 'Индексация при перезаключении', value: contract.indexationOnRenewal ? 'Да' : 'Нет' },
     { label: 'Обеспечительный платёж', value: contract.securityPayment.replace('.', ',') + ' ₽' },
     {
       label: 'Дата индексации',

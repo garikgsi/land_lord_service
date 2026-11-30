@@ -7,7 +7,7 @@ export interface MeterDraft {
   serialNumber: string;
   model: string;
   comment: string;
-  verificationIntervalDays: string;
+  nextVerificationDate: string;
   verificationDate: string;
   readingDay: string;
 }

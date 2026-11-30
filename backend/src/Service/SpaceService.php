@@ -43,6 +43,18 @@ final readonly class SpaceService
         return $space;
     }
 
+    public function resize(Space $space, string $square): void
+    {
+        $remaining = $this->area($space->getObject())['availableSquare'];
+        if ($this->em->getConnection()->fetchOne(
+            'SELECT ?::numeric - ?::numeric > GREATEST(0, ?::numeric)',
+            [$square, $space->getSquare(), $remaining],
+        )) {
+            throw new InputException('square', 'Недостаточно свободной площади на объекте.');
+        }
+        $space->setSquare($square);
+    }
+
     public function area(RentalObject $object, ?int $exceptContractId = null): array
     {
         $area = $this->em->getConnection()->fetchAssociative(

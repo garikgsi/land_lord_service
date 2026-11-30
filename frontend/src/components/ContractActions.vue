@@ -34,6 +34,7 @@ const form = reactive<ContractActionDraft>({
   renterId: null,
   expiryDate: '',
   monthlyPayment: '',
+  indexationOnRenewal: false,
   annulmentDate: '',
   increaseDate: '',
   increasePercent: '',
@@ -55,6 +56,7 @@ const payload = computed(() => {
       renterId: form.renterId,
       expiryDate: form.expiryDate,
       monthlyPayment: normalize(form.monthlyPayment),
+      indexationOnRenewal: form.indexationOnRenewal,
     };
 
   if (action.value === 'termination') return { annulmentDate: form.annulmentDate };
@@ -137,6 +139,7 @@ function open(value: ContractAction) {
     renterId: props.contract.renter.id,
     expiryDate: props.contract.expiryDate,
     monthlyPayment: props.contract.monthlyPayment,
+    indexationOnRenewal: props.contract.indexationOnRenewal,
     annulmentDate: props.contract.annulmentDate ?? '',
     increaseDate: '',
     increasePercent: '',
@@ -271,6 +274,19 @@ defineExpose({ busy, open });
               :error="errors.monthlyPayment"
               :validation-error="validationErrors.monthlyPayment"
             />
+          </div>
+          <div class="col-12">
+            <label class="form-check mb-0">
+              <input
+                v-model="form.indexationOnRenewal"
+                type="checkbox"
+                class="form-check-input"
+                :disabled="busy"
+              />
+              <span class="form-check-label">
+                Индексация при перезаключении
+              </span>
+            </label>
           </div>
         </div>
         <TextInput

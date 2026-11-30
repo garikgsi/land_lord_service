@@ -20,6 +20,9 @@ final readonly class MeterInstallationInput
         public bool $requireUninstalled = false,
         #[Assert\Positive]
         public ?int $utilityId = null,
+        #[Assert\NotBlank(allowNull: true)]
+        #[Assert\Date]
+        public ?string $nextVerificationDate = null,
     ) {
     }
 

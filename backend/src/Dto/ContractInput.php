@@ -43,6 +43,7 @@ final readonly class ContractInput
         public bool $isSigned = true,
         #[Assert\Regex(pattern: '/^[a-f0-9]{64}$/D', message: 'Обновите расчёт и подтвердите начисление.')]
         public ?string $signingConfirmation = null,
+        public ?bool $indexationOnRenewal = null,
     ) {
     }
 

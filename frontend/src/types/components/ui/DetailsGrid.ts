@@ -4,7 +4,7 @@ export interface DetailField {
   label: string;
   value: string;
   to?: RouteLocationRaw;
-  color?: string;
+  entityColor?: string;
 }
 
 export interface DetailsGridProps {

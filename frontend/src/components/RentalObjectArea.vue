@@ -5,35 +5,40 @@ import type { DonutSeries } from '../types/components/ui/DonutChart';
 import type { RentalObjectAreaProps } from '../types/components/RentalObjectArea';
 
 const props = defineProps<RentalObjectAreaProps>();
-const total = computed(() => props.area.square.replace('.', ',') + ' м²');
+const title = computed(() => 'Площадь объекта ' + formatArea(props.area.square));
+const available = computed(() => formatArea(props.area.availableSquare));
 const series = computed<DonutSeries[]>(() => [
   {
     label: 'Занято',
     value: Number(props.area.occupiedSquare),
-    valueLabel: props.area.occupiedSquare.replace('.', ',') + ' м²',
+    valueLabel: formatArea(props.area.occupiedSquare),
     color: 'green',
   },
   {
     label: 'Свободно',
     value: Number(props.area.availableSquare),
-    valueLabel: props.area.availableSquare.replace('.', ',') + ' м²',
+    valueLabel: available.value,
     color: 'orange',
   },
 ]);
+
+function formatArea(square: string): string {
+  return square.replace('.', ',') + ' м²';
+}
 </script>
 
 <template>
   <section
     class="rental-object-area"
-    aria-label="Площадь объекта"
+    :aria-label="title"
   >
     <h2 class="card-title">
-      Площадь объекта
+      {{ title }}
     </h2>
     <DonutChart
       :series="series"
-      :total="total"
-      total-label="Всего"
+      :total="available"
+      total-label="Свободно"
     />
   </section>
 </template>

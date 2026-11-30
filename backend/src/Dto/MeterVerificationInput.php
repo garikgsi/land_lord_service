@@ -12,6 +12,9 @@ final readonly class MeterVerificationInput
         #[Assert\NotBlank(message: 'Укажите дату поверки.')]
         #[Assert\Date]
         public string $verificationDate = '',
+        #[Assert\NotBlank(message: 'Укажите дату следующей поверки.')]
+        #[Assert\Date]
+        public string $nextVerificationDate = '',
     ) {
     }
 }

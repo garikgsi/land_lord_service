@@ -33,8 +33,8 @@ class Meter
         private \DateTimeImmutable $createDate,
         #[ORM\Column(name: 'start_read', type: Types::INTEGER)]
         private int $startRead,
-        #[ORM\Column(name: 'verification_interval_days', type: Types::INTEGER)]
-        private int $verificationIntervalDays,
+        #[ORM\Column(name: 'next_verification_date', type: Types::DATE_IMMUTABLE)]
+        private \DateTimeImmutable $nextVerificationDate,
         #[ORM\Column(name: 'serial_number', type: Types::TEXT, nullable: true)]
         private ?string $serialNumber = null,
         #[ORM\Column(name: 'verification_date', type: Types::DATE_IMMUTABLE, nullable: true)]
@@ -99,14 +99,14 @@ class Meter
         $this->startRead = $startRead;
     }
 
-    public function getVerificationIntervalDays(): int
+    public function getNextVerificationDate(): \DateTimeImmutable
     {
-        return $this->verificationIntervalDays;
+        return $this->nextVerificationDate;
     }
 
-    public function setVerificationIntervalDays(int $verificationIntervalDays): void
+    public function setNextVerificationDate(\DateTimeImmutable $nextVerificationDate): void
     {
-        $this->verificationIntervalDays = $verificationIntervalDays;
+        $this->nextVerificationDate = $nextVerificationDate;
     }
 
     public function getSerialNumber(): ?string

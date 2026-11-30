@@ -21,7 +21,7 @@ const draft = ref<MeterDraft>({
   serialNumber: '',
   model: '',
   comment: '',
-  verificationIntervalDays: '',
+  nextVerificationDate: '',
   verificationDate: '',
   readingDay: '',
 });
@@ -74,7 +74,7 @@ async function save() {
         utilityId: draft.value.utilityId,
         createDate: draft.value.createDate,
         startRead: Number(draft.value.startRead),
-        verificationIntervalDays: Number(draft.value.verificationIntervalDays),
+        nextVerificationDate: draft.value.nextVerificationDate,
         serialNumber: draft.value.serialNumber.trim() || null,
         model: draft.value.model.trim() || null,
         comment: draft.value.comment.trim() || null,

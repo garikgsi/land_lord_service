@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { providerContractExpiry } from '../use/providerContractExpiry';
 import useCreateNavigation from '../use/createNavigation';
 import Badge from './ui/Badge.vue';
 import {
@@ -95,7 +96,7 @@ const rows = computed<UnityProviderContractRow[]>(() =>
     ),
     statusLabel: unityProviderContractStatusLabels[item.status],
     statusColor: unityProviderContractStatusColors[item.status],
-    expiryLabel: item.expiryDate.split('-').reverse().join('.'),
+    expiryLabel: providerContractExpiry(item.expiryDate),
   })),
 );
 const createRoute = computed(() =>

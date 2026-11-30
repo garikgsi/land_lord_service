@@ -1,3 +1,4 @@
+import { providerContractExpiry } from './providerContractExpiry.ts';
 import type { Meter } from '../types/models/Meter';
 import type { ObjectUnityProvider } from '../types/models/Unity';
 import type { UnityProviderContract } from '../types/models/UnityProviderContract';
@@ -72,7 +73,7 @@ export function objectUtilityRows(
       contract,
       meters: contract ? row.meters.filter((meter) => meter.id === contract.meterId) : row.meters,
       contractNumLabel: contract?.contractNum ?? '—',
-      expiryLabel: contract ? contract.expiryDate.split('-').reverse().join('.') : '—',
+      expiryLabel: contract ? providerContractExpiry(contract.expiryDate) : '—',
       statusLabel: contract ? unityProviderContractStatusLabels[contract.status] : '—',
       statusColor: contract ? unityProviderContractStatusColors[contract.status] : 'secondary',
     }));

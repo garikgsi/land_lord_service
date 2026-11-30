@@ -23,7 +23,19 @@ class MeterVerification
         private Meter $meter,
         #[ORM\Column(name: 'verification_date', type: Types::DATE_IMMUTABLE)]
         private \DateTimeImmutable $verificationDate,
+        #[ORM\Column(name: 'next_verification_date', type: Types::DATE_IMMUTABLE, nullable: true)]
+        private ?\DateTimeImmutable $nextVerificationDate,
     ) {
+    }
+
+    public function getNextVerificationDate(): ?\DateTimeImmutable
+    {
+        return $this->nextVerificationDate;
+    }
+
+    public function setNextVerificationDate(\DateTimeImmutable $date): void
+    {
+        $this->nextVerificationDate = $date;
     }
 
     public function getId(): ?int

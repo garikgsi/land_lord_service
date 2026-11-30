@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Tests\Entity;
 
+use App\Dto\ContractAmendmentInput;
+use App\Dto\ContractInput;
 use App\Entity\Contract;
 use App\Entity\ContractAccrual;
 use App\Entity\ContractAccrualCorrection;
@@ -30,6 +32,30 @@ use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 
 final class DomainModelTest extends KernelTestCase
 {
+    public function testRenewalIndexationIsAnOptionalStoredContractTerm(): void
+    {
+        self::bootKernel();
+        $serializer = static::getContainer()->get('serializer');
+        $metadata = static::getContainer()->get(EntityManagerInterface::class)->getClassMetadata(Contract::class);
+        $owner = new LandLord('Owner');
+        $space = new Space(new RentalObject($owner, '100', 'Object', 'Address'), 'Space', '20');
+        $renter = new Renter(new Ownership('ИП'), 'Renter');
+        $date = new \DateTimeImmutable('2026-12-01');
+        $contract = new Contract($space, $renter, $owner, new ContractType('Аренда'), '1500', $date, $date, 'N1', '1500');
+
+        self::assertFalse($contract->isIndexationOnRenewal());
+        self::assertSame('indexation_on_renewal', $metadata->getColumnName('indexationOnRenewal'));
+        foreach ([ContractInput::class, ContractAmendmentInput::class] as $inputClass) {
+            self::assertNull($serializer->deserialize('{}', $inputClass, 'json')->indexationOnRenewal);
+            foreach ([true, false] as $value) {
+                $input = $serializer->deserialize(json_encode(['indexationOnRenewal' => $value], JSON_THROW_ON_ERROR), $inputClass, 'json');
+                $contract->setIndexationOnRenewal($input->indexationOnRenewal);
+                self::assertSame($value, $metadata->getFieldValue($contract, 'indexationOnRenewal'));
+                self::assertSame('1500', $contract->getMonthlyPayment());
+            }
+        }
+    }
+
     public function testLinkedModelsRoundTripWithExactDecimalsAndImmutableDates(): void
     {
         self::bootKernel();
@@ -50,8 +76,8 @@ final class DomainModelTest extends KernelTestCase
             $contract = new Contract($space, $renter, $landLord, $em->find(ContractType::class, 1), '0', $end, $start, 'N1', '10000.12345678901234567890123456789');
             $unity = new Unity('Вода', true);
             $provider = new UnityProvider('Поставщик');
-            $meter = new Meter($unity, $start, 100, 365);
-            $spaceMeter = new Meter($unity, $start, 0, 365);
+            $meter = new Meter($unity, $start, 100, $end);
+            $spaceMeter = new Meter($unity, $start, 0, new \DateTimeImmutable('2027-01-01'));
             $reading = new MeterReading($meter, new \DateTimeImmutable('2026-11-20 12:00:00'), 150);
             $accrual = new ContractAccrual($contract, $start, $start, $end, $contract->getMonthlyPayment(), '10000.12');
             $correction = new ContractAccrualCorrection($accrual, $start, $end, $contract->getMonthlyPayment(), '0', $author);
@@ -62,7 +88,7 @@ final class DomainModelTest extends KernelTestCase
                 new ObjectUnityProvider($provider, $object, $unity),
                 new ObjectMeter($object, $meter),
                 new SpaceMeter($space, $spaceMeter),
-                new MeterVerification($meter, $start),
+                new MeterVerification($meter, $start, $end),
                 new ContractFile($contract, 'test.pdf', bin2hex(random_bytes(16)), 'application/pdf', 12),
                 new ContractPayment($contract, $author, $start, '100.001'),
             ];

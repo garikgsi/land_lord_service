@@ -21,7 +21,12 @@ export function meterErrors(draft: MeterDraft): Record<string, string> {
     utilityId: draft.utilityId ? '' : 'Выберите коммуникацию.',
     createDate: dateError(draft.createDate),
     startRead: integerError(draft.startRead),
-    verificationIntervalDays: integerError(draft.verificationIntervalDays, 1),
+    nextVerificationDate:
+      dateError(draft.nextVerificationDate) ||
+      (draft.nextVerificationDate < draft.createDate ||
+      (draft.verificationDate && draft.nextVerificationDate <= draft.verificationDate)
+        ? 'Проверьте дату следующей поверки.'
+        : ''),
     readingDay: draft.readingDay ? integerError(draft.readingDay, 1, 31) : '',
     verificationDate: draft.verificationDate
       ? dateError(draft.verificationDate) ||

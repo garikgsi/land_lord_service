@@ -21,6 +21,26 @@ nelmio_api_doc:
           name: X-Invitation-Token
           description: 'Токен приглашения для фото до активации. Не Bearer.'
       schemas:
+        ObjectEgrnFile:
+          type: object
+          required: [id, date, name, canDelete]
+          properties:
+            id: { type: integer }
+            date: { type: string, format: date }
+            name: { type: string }
+            canDelete: { type: boolean }
+        ObjectEgrnUpload:
+          type: object
+          required: [date, file]
+          properties:
+            date: { type: string, format: date }
+            file: { type: string, format: binary }
+        ObjectEgrnFileList:
+          type: object
+          properties:
+            items:
+              type: array
+              items: { $ref: '#/components/schemas/ObjectEgrnFile' }
         UnityProviderContract:
           type: object
           required: [id, object, unityProvider, expiryDate, contractNum, contractDate, isSuspended, status, unities, meterId, meters]
@@ -34,6 +54,8 @@ nelmio_api_doc:
             expiryDate:
               type: string
               format: date
+              nullable: true
+              description: null для бессрочного договора.
             contractNum:
               type: string
               nullable: true
@@ -305,6 +327,7 @@ nelmio_api_doc:
           required:
             - id
             - meterId
+            - nextVerificationDate
             - verificationDate
           properties:
             id:
@@ -314,6 +337,11 @@ nelmio_api_doc:
             verificationDate:
               type: string
               format: date
+            nextVerificationDate:
+              type: string
+              format: date
+              nullable: true
+              description: У ранних исторических записей назначенный срок может быть неизвестен.
         Meter:
           type: object
           required:
@@ -325,7 +353,6 @@ nelmio_api_doc:
             - serialNumber
             - model
             - comment
-            - verificationIntervalDays
             - verificationDate
             - nextVerificationDate
             - verificationExpired
@@ -364,8 +391,6 @@ nelmio_api_doc:
               type: string
               nullable: true
               description: Необязательный комментарий к прибору; сохраняется независимо от установки.
-            verificationIntervalDays:
-              type: integer
             verificationDate:
               type: string
               format: date
@@ -822,6 +847,9 @@ nelmio_api_doc:
           type: "object"
           required: ["objectId", "renterId", "contractNum", "contractDate", "expiryDate", "monthlyPayment"]
           properties:
+            indexationOnRenewal:
+              type: boolean
+              description: По умолчанию при создании выключен. При обновлении пропущенное поле сохраняет прежнее значение.
             signingConfirmation:
               type: string
               nullable: true
@@ -885,8 +913,11 @@ nelmio_api_doc:
               nullable: true
         Contract:
           type: "object"
-          required: ["id", "isSigned", "contractNum", "contractDate", "expiryDate", "annulmentDate", "effectiveEnd", "monthlyPayment", "securityPayment", "increaseDate", "increasePercent", "space", "renter", "landLord", "contractType", "status", "canRecontract", "validFrom", "increaseIntervalMonths", "nextIndexationReminderDate", "lastIndexationDate", "attentionDates"]
+          required: ["id", "isSigned", "indexationOnRenewal", "contractNum", "contractDate", "expiryDate", "annulmentDate", "effectiveEnd", "monthlyPayment", "securityPayment", "increaseDate", "increasePercent", "space", "renter", "landLord", "contractType", "status", "canRecontract", "validFrom", "increaseIntervalMonths", "nextIndexationReminderDate", "lastIndexationDate", "attentionDates"]
           properties:
+            indexationOnRenewal:
+              type: boolean
+              description: Справочный признак индексации при перезаключении.
             attentionDates:
               type: object
               description: Невыполненные даты, попавшие в активное окно уведомления. Просроченные включены; завершённые действия исключены.
@@ -988,6 +1019,9 @@ nelmio_api_doc:
           type: object
           required: [renterId, expiryDate, monthlyPayment]
           properties:
+            indexationOnRenewal:
+              type: boolean
+              description: Справочный признак индексации при перезаключении.
             renterId:
               type: integer
               minimum: 1
@@ -1034,8 +1068,14 @@ nelmio_api_doc:
               description: 'Обязателен при periodic=true; иначе null. Отсчёт от increaseDate.'
         ContractHistoryState:
           type: object
-          description: 'Полное прикладное состояние версии. Денежные значения — точные десятичные строки.'
+          description: 'Состояние договора и площадь помещения на момент версии.'
           properties:
+            square:
+              type: string
+              description: Площадь помещения в м² на момент изменения.
+            indexationOnRenewal:
+              type: boolean
+              description: Справочный признак индексации при перезаключении.
             contractNum:
               type: string
             contractDate:
@@ -1182,7 +1222,7 @@ nelmio_api_doc:
           properties:
             id: { type: integer }
             name: { type: string }
-            color: { type: string, nullable: true, pattern: '^#[0-9a-fA-F]{6}$', example: '#4263eb', description: 'Необязательный цвет #RRGGBB; null — Indigo. PUT без color сбрасывает выбор.' }
+            color: { type: string, nullable: true, pattern: '^#[0-9a-fA-F]{6}$', example: '#c6cdf6', description: 'Необязательный цвет #RRGGBB; null — пастельный индиго. PUT без color сбрасывает выбор.' }
         RentalObject:
           type: object
           required: [id, name, address, square, landLord, readingDay]
@@ -1198,7 +1238,7 @@ nelmio_api_doc:
           required: [name]
           properties:
             name: { type: string, minLength: 1, description: 'Пробельное имя не допускается' }
-            color: { type: string, nullable: true, pattern: '^#[0-9a-fA-F]{6}$', example: '#4263eb', description: 'Необязательный цвет #RRGGBB; null — Indigo. PUT без color сбрасывает выбор.' }
+            color: { type: string, nullable: true, pattern: '^#[0-9a-fA-F]{6}$', example: '#c6cdf6', description: 'Необязательный цвет #RRGGBB; null — пастельный индиго. PUT без color сбрасывает выбор.' }
         RentalObjectMeterSettingsInput:
           type: object
           required: [readingDay]

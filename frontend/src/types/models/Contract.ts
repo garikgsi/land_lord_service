@@ -20,6 +20,7 @@ export interface Contract {
   annulmentDate: string | null;
   effectiveEnd: string;
   monthlyPayment: string;
+  indexationOnRenewal: boolean;
   securityPayment: string;
   lastIndexationDate: string | null;
   increaseDate: string | null;

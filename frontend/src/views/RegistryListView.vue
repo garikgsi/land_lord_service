@@ -7,7 +7,7 @@ import { IconPlus } from '@tabler/icons-vue';
 import DataTable from '../components/ui/DataTable.vue';
 import type { TableColumn } from '../types/components/ui/DataTable';
 import useApi from '../use/api';
-import useColor from '../use/color';
+import { colorPalette, entityColor } from '../store/colors';
 import { useAuthStore } from '../store/auth';
 import type { RegistryList } from '../types/api/Registry';
 import type { RentalObject } from '../types/models/RentalObject';
@@ -21,7 +21,6 @@ const auth = useAuthStore();
 const deleteEndpoint = computed(() =>
   auth.canManageRentalRegistry ? '/api/' + props.kind : undefined,
 );
-const { colorStyle } = useColor();
 const { api, errorText } = useApi();
 const items = ref<(RentalObject | LandLord)[]>([]);
 const query = ref('');
@@ -45,22 +44,22 @@ const emptyMessage = computed(() =>
     : 'Записей пока нет или по вашему запросу ничего не найдено.',
 );
 const rows = computed<RegistryTableRow[]>(() =>
-  items.value.map((item) => ({
-    id: item.id,
-    name: item.name,
-    address: 'address' in item ? item.address : '',
-    square: 'square' in item ? item.square : '',
-    landLord: 'landLord' in item ? item.landLord.name : '',
-    landLordId: 'landLord' in item ? item.landLord.id : null,
-    landLordColor: colorStyle('landLord' in item ? item.landLord.color : item.color),
-    landLordColorLabel:
-      'Цвет: ' + (('landLord' in item ? item.landLord.color : item.color) ?? 'Indigo'),
-    landLordColorClass: ('landLord' in item ? item.landLord.color : item.color)
-      ? ''
-      : 'bg-indigo text-indigo-fg',
-    landLordBadgeColor: ('landLord' in item ? item.landLord.color : item.color) ?? 'indigo',
-    path: basePath.value + '/' + item.id,
-  })),
+  items.value.map((item) => {
+    const color = entityColor('landLord' in item ? item.landLord.color : item.color);
+
+    return {
+      id: item.id,
+      name: item.name,
+      address: 'address' in item ? item.address : '',
+      square: 'square' in item ? item.square : '',
+      landLord: 'landLord' in item ? item.landLord.name : '',
+      landLordId: 'landLord' in item ? item.landLord.id : null,
+      landLordColor: color,
+      landLordColorLabel:
+        'Цвет: ' + (colorPalette.find((option) => option.value === color)?.label ?? color),
+      path: basePath.value + '/' + item.id,
+    };
+  }),
 );
 const columns = computed<TableColumn<RegistryTableRow>[]>(() => {
   const name: TableColumn<RegistryTableRow> = { key: 'name', label: 'Наименование' };
@@ -224,7 +223,7 @@ onBeforeUnmount(() => {
         </template>
         <Badge
           v-else-if="column.key === 'landLord'"
-          :color="row.landLordBadgeColor"
+          :entity-color="row.landLordColor"
           wrap
         >
           {{ row.landLord }}
@@ -232,8 +231,7 @@ onBeforeUnmount(() => {
         <span
           v-else-if="column.key === 'landLordColor'"
           class="color-dot"
-          :class="row.landLordColorClass"
-          :style="row.landLordColor"
+          :style="{ backgroundColor: row.landLordColor }"
           role="img"
           :aria-label="row.landLordColorLabel"
         >

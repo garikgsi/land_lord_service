@@ -7,7 +7,7 @@ export interface UnityProviderContract {
   unityProvider: NamedRecord;
   contractNum: string | null;
   contractDate: string | null;
-  expiryDate: string;
+  expiryDate: string | null;
   isSuspended: boolean;
   status: 'active' | 'suspended' | 'finished';
   unities: NamedRecord[];

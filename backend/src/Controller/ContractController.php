@@ -98,7 +98,7 @@ final class ContractController extends AbstractController
 
     #[Route('/{id}', requirements: ['id' => '\\d+'], methods: ['PUT'])]
     #[IsGranted('RENTAL_REGISTRY_EDIT')]
-    #[OA\Put(description: 'Полная замена реквизитов. До подписания допустимо изменение объекта и площади с переносом резерва и проверкой остатка. Для общего Space создаётся отдельный Space, сохраняя другие договоры. После подписания объект и площадь неизменны. Черновые изменения не архивируются. Подписание isSigned=true необратимо; попытка снять подпись возвращает 409.', summary: 'Исправить договор')]
+    #[OA\Put(description: 'Полная замена реквизитов. До подписания допустимо изменение объекта и площади с переносом резерва и проверкой остатка. Для общего Space создаётся отдельный Space, сохраняя другие договоры. После подписания объект фиксирован. Дату окончания аренды можно исправить с проверкой периодов договоров этого помещения. Изменение площади обновляет тот же Space. Увеличить её можно на свободный остаток объекта, уменьшить — до любого положительного значения. Черновые изменения не архивируются. Подписание isSigned=true необратимо; попытка снять подпись возвращает 409.', summary: 'Исправить договор')]
     #[OA\RequestBody(required: true, content: new OA\JsonContent(ref: '#/components/schemas/ContractInput'))]
     #[OA\Response(response: 200, description: 'Сохранён', content: new OA\JsonContent(ref: '#/components/schemas/Contract'))]
     #[OA\Response(ref: '#/components/responses/Conflict', response: 409)]
@@ -133,7 +133,7 @@ final class ContractController extends AbstractController
 
     #[Route('/{id}/amendment', requirements: ['id' => '\\d+'], methods: ['PUT'])]
     #[IsGranted('RENTAL_REGISTRY_EDIT')]
-    #[OA\Put(description: 'Изменяются только арендатор, окончание аренды и ежемесячный платёж. Изменения действуют сразу; история сохраняется только для подписанного договора.', summary: 'Изменить условия договора')]
+    #[OA\Put(description: 'Можно изменить арендатора, окончание аренды, ежемесячный платёж и отметку индексации при перезаключении. Изменения действуют сразу; история сохраняется только для подписанного договора.', summary: 'Изменить условия договора')]
     #[OA\RequestBody(required: true, content: new OA\JsonContent(ref: '#/components/schemas/ContractAmendmentInput'))]
     #[OA\Response(response: 200, description: 'Договор', content: new OA\JsonContent(ref: '#/components/schemas/Contract'))]
     #[OA\Response(ref: '#/components/responses/ValidationError', response: 422)]

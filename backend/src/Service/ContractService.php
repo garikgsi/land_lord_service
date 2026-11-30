@@ -72,6 +72,7 @@ final readonly class ContractService
         return [
             'validFrom' => $record->getValidFrom()?->format('Y-m-d\TH:i:s.u\Z'),
             'isSigned' => $record->isSigned(),
+            'indexationOnRenewal' => $record->isIndexationOnRenewal(),
             'id' => $record->getId(), 'contractNum' => $record->getContractNum(),
             'contractDate' => $record->getContractDate()->format('Y-m-d'), 'expiryDate' => $record->getExpiryDate()->format('Y-m-d'),
             'annulmentDate' => $record->getAnnulmentDate()?->format('Y-m-d'), 'effectiveEnd' => $end->format('Y-m-d'),
@@ -234,6 +235,7 @@ final readonly class ContractService
             }
             $space = $record?->getSpace() ?? $previous?->getSpace();
             $wasSigned = $record?->isSigned() ?? false;
+            $sameSignedPeriod = $wasSigned && $start == $record->getContractDate() && $end == $record->getExpiryDate();
             if ($wasSigned && null !== $input->signingConfirmation) {
                 throw new ConflictHttpException('Договор уже подписан. Обновите карточку перед изменением реквизитов.');
             }
@@ -247,10 +249,12 @@ final readonly class ContractService
                 if ($wasSigned && $objectChanged) {
                     throw new InputException('objectId', 'Объект подписанного договора не меняется. Оформите новый договор.');
                 }
-                if ($squareChanged && (null === $record || $wasSigned)) {
-                    throw new InputException('square', 'Площадь подписанного или повторно используемого Space не меняется. Создайте новое помещение.');
+                if ($squareChanged && null === $record) {
+                    throw new InputException('square', 'При перезаключении используется текущая площадь помещения.');
                 }
-                if (null !== $record && !$wasSigned && ($objectChanged || $squareChanged)) {
+                if ($wasSigned && $squareChanged) {
+                    $this->spaces->resize($space, $input->square);
+                } elseif (null !== $record && ($objectChanged || $squareChanged)) {
                     $this->validatePeriods($space, null, null, null, $record->getId());
                     $space = $this->spaces->reviseForDraft($space, $record->getId(), $object, $input->square ?? $space->getSquare(), $record->getRenter(), $renter);
                 }
@@ -281,6 +285,9 @@ final readonly class ContractService
             $saved->setExpiryDate($end);
             $saved->setMonthlyPayment($input->monthlyPayment);
             $saved->setSecurityPayment($input->securityPayment);
+            if (null !== $input->indexationOnRenewal) {
+                $saved->setIndexationOnRenewal($input->indexationOnRenewal);
+            }
             $saved->setIncreaseDate(null === $input->increaseDate ? null : new \DateTimeImmutable($input->increaseDate));
             $saved->setIncreasePercent($input->increasePercent);
             if (null === $saved->getIncreaseDate()) {
@@ -288,7 +295,9 @@ final readonly class ContractService
             }
             $this->em->persist($saved);
             $this->em->flush();
-            $this->spaces->assertAvailable($object);
+            if (!$sameSignedPeriod) {
+                $this->spaces->assertAvailable($object);
+            }
             if (null !== $signingPlan) {
                 $this->accruals->postSigning($saved, $signingPlan['periods']);
             }
@@ -325,6 +334,9 @@ final readonly class ContractService
             $record->setRenter($renter);
             $record->setExpiryDate($end);
             $record->setMonthlyPayment($input->monthlyPayment);
+            if (null !== $input->indexationOnRenewal) {
+                $record->setIndexationOnRenewal($input->indexationOnRenewal);
+            }
             $this->em->flush();
 
             return $record;

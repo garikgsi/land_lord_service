@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { entityColor } from '../store/colors';
 import FormBackButton from '../components/ui/FormBackButton.vue';
 import type { FormState } from '../types/components/FormState';
 import Badge from '../components/ui/Badge.vue';
@@ -31,7 +32,7 @@ const draft = ref<MeterDraft>({
   serialNumber: '',
   model: '',
   comment: '',
-  verificationIntervalDays: '',
+  nextVerificationDate: '',
   verificationDate: '',
   readingDay: '',
 });
@@ -59,7 +60,7 @@ const payload = computed(() => ({
   serialNumber: draft.value.serialNumber.trim() || null,
   model: draft.value.model.trim() || null,
   comment: draft.value.comment.trim() || null,
-  verificationIntervalDays: Number(draft.value.verificationIntervalDays),
+  nextVerificationDate: draft.value.nextVerificationDate,
   verificationDate: draft.value.verificationDate || null,
   readingDay: draft.value.readingDay ? Number(draft.value.readingDay) : null,
 }));
@@ -82,7 +83,7 @@ const readingDayPlaceholder = computed(() => {
   return day ? 'День передачи: ' + day : 'По графику объекта';
 });
 const objectBadgeColor = computed(
-  () => record.value?.installation?.object.landLord?.color ?? 'indigo',
+  () => entityColor(record.value?.installation?.object.landLord?.color),
 );
 const readingDateLabel = computed(
   () => record.value?.nextReadingDueDate?.split('-').reverse().join('.') ?? 'Не требуется',
@@ -107,7 +108,7 @@ function assign(recordValue: Meter) {
     serialNumber: recordValue.serialNumber ?? '',
     model: recordValue.model ?? '',
     comment: recordValue.comment ?? '',
-    verificationIntervalDays: String(recordValue.verificationIntervalDays),
+    nextVerificationDate: recordValue.nextVerificationDate,
     verificationDate: recordValue.verificationDate ?? '',
     readingDay: recordValue.readingDay === null ? '' : String(recordValue.readingDay),
   };
@@ -241,7 +242,7 @@ onMounted(load);
     <Badge
       v-if="record.installation"
       :to="'/objects/' + record.installation.object.id"
-      :color="objectBadgeColor"
+      :entity-color="objectBadgeColor"
       wrap
     >
       Объект: {{ record.installation.object.name }}

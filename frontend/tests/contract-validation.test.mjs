@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import useContractValidation from '../src/use/contractValidation.ts';
 
+import { signedAreaLimit } from '../src/use/decimal.ts';
+
 const { contract, nextDay } = useContractValidation();
 const valid = {
   objectId: 1,
@@ -67,4 +69,10 @@ test('draft area is required and exact capacity allows zero remainder but reject
     ].map((errors) => Object.keys(errors)),
     [['square'], ['square'], [], ['square']],
   );
+});
+
+test('signed space can use its own area plus precisely the remaining square metres', () => {
+  assert.equal(signedAreaLimit('40.001', '0.009'), '40.010');
+  assert.equal(signedAreaLimit('40', '-1'), '40');
+  assert.equal(signedAreaLimit('40', '0'), '40');
 });

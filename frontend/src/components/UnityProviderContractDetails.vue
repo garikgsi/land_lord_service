@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { providerContractExpiry } from '../use/providerContractExpiry';
 import { computed, ref } from 'vue';
 import Badge from './ui/Badge.vue';
 import DetailsGrid from './ui/DetailsGrid.vue';
@@ -31,7 +32,7 @@ const fields = computed<DetailField[]>(() => [
     label: 'Дата договора',
     value: props.contract.contractDate ? meterReadingDate(props.contract.contractDate) : '—',
   },
-  { label: 'Дата окончания', value: meterReadingDate(props.contract.expiryDate) },
+  { label: 'Дата окончания', value: providerContractExpiry(props.contract.expiryDate) },
   {
     label: 'Коммуникации',
     value: props.contract.unities.map((item) => item.name).join(', ') || '—',

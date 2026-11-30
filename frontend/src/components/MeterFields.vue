@@ -2,7 +2,6 @@
 import { computed } from 'vue';
 import TextInput from './ui/TextInput.vue';
 import IntInput from './ui/IntInput.vue';
-import VerificationIntervalInput from './ui/VerificationIntervalInput.vue';
 import ReferenceSelect from './ui/ReferenceSelect.vue';
 import type { MeterDraft } from '../types/forms/Meter';
 import type { MeterFieldsProps } from '../types/components/MeterFields';
@@ -19,7 +18,7 @@ const ids = computed(() => ({
   commentError: props.idPrefix + '-comment-error',
   production: props.idPrefix + '-production',
   initial: props.idPrefix + '-initial',
-  interval: props.idPrefix + '-interval',
+  nextVerification: props.idPrefix + '-next-verification',
   verification: props.idPrefix + '-last-verification',
   readingDay: props.idPrefix + '-reading-day',
 }));
@@ -81,14 +80,15 @@ const ids = computed(() => ({
       />
     </div>
     <div class="col-12 col-md-6 col-xl-4">
-      <VerificationIntervalInput
-        :id="ids.interval"
-        v-model="model.verificationIntervalDays"
-        label="Межповерочный интервал"
+      <TextInput
+        :id="ids.nextVerification"
+        v-model="model.nextVerificationDate"
+        type="date"
+        label="Дата следующей поверки"
         required
         :readonly="disabled"
-        :error="errors.verificationIntervalDays"
-        :validation-error="validation.verificationIntervalDays"
+        :error="errors.nextVerificationDate"
+        :validation-error="validation.nextVerificationDate"
         @update:model-value="emit('changed')"
       />
     </div>

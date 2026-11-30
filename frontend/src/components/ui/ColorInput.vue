@@ -1,17 +1,19 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { colorPalette } from '../../store/colors';
+import { colorPalette, defaultEntityColor, entityColor } from '../../store/colors';
 import useColor from '../../use/color';
 import type { ColorInputProps } from '../../types/components/ui/ColorInput';
 
-const props = withDefaults(defineProps<ColorInputProps>(), { defaultColor: '#4263eb' });
+const props = withDefaults(defineProps<ColorInputProps>(), { defaultColor: defaultEntityColor });
 const model = defineModel<string | null>({ default: null });
 const { colorStyle } = useColor();
 const errorId = computed(() => props.id + '-error');
 const describedBy = computed(() => (props.error ? errorId.value : undefined));
+const resetColor = computed(() => entityColor(props.defaultColor));
+const selectedColor = computed(() => entityColor(model.value ?? props.defaultColor));
 const resetStyle = computed(() => ({
-  ...colorStyle(props.defaultColor),
-  borderColor: props.defaultColor,
+  ...colorStyle(resetColor.value),
+  borderColor: resetColor.value,
 }));
 const options = computed(() =>
   colorPalette.map((option) => {
@@ -20,7 +22,7 @@ const options = computed(() =>
     return {
       ...option,
       id: props.id + '-' + option.name,
-      selected: (model.value ?? props.defaultColor).toLowerCase() === option.value,
+      selected: selectedColor.value === option.value,
       light: style.color === '#000000',
       style,
     };

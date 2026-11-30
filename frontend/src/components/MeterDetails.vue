@@ -108,7 +108,6 @@ const groups = computed<MeterDetailGroup[]>(() => {
           label: 'Последняя поверка',
           value: meter.verificationDate ? date(meter.verificationDate) : 'Не проводилась',
         },
-        { label: 'Межповерочный интервал', value: meter.verificationIntervalDays + ' дней' },
         { label: 'Следующая поверка', value: date(meter.nextVerificationDate) },
       ],
     },

@@ -17,6 +17,7 @@ final readonly class ContractAmendmentInput
         #[Assert\NotBlank(message: 'Укажите ежемесячный платёж.')]
         #[Assert\Regex(pattern: '/^[0-9]+(?:\.[0-9]+)?$/D', message: 'Введите неотрицательную сумму.')]
         public string $monthlyPayment = '',
+        public ?bool $indexationOnRenewal = null,
     ) {
     }
 }

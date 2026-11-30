@@ -23,6 +23,7 @@ const meter = ref<Meter>();
 const readingForm = ref<FormState | null>(null);
 const newReadingTitle = ref('Новые показания');
 const date = ref('');
+const nextVerificationDate = ref('');
 const readingTime = ref('00:00:00');
 const value = ref('');
 const original = ref('');
@@ -48,7 +49,7 @@ const normalizedDate = computed(() => date.value + 'T' + readingTime.value);
 const payload = computed(() =>
   isReadings.value
     ? { meterReadingDate: normalizedDate.value, meterRead: Number(value.value) }
-    : { verificationDate: date.value },
+    : { verificationDate: date.value, nextVerificationDate: nextVerificationDate.value },
 );
 const dateValidation = computed(
   () =>
@@ -57,6 +58,8 @@ const dateValidation = computed(
       ? 'Дата не может быть раньше производства.'
       : ''),
 );
+const nextVerificationError = computed(() => isReadings.value ? '' : dateError(nextVerificationDate.value) ||
+  (nextVerificationDate.value <= date.value ? 'Следующая поверка должна быть позже текущей.' : ''));
 const valueValidation = computed(() => (isReadings.value ? integerError(value.value) : ''));
 const canEdit = computed(() =>
   isReadings.value ? auth.canEditMeterReadings : auth.canManageMeters,
@@ -68,6 +71,7 @@ const canSave = computed(
     !loading.value &&
     !dateValidation.value &&
     !valueValidation.value &&
+    !nextVerificationError.value &&
     !Object.values(errors.value).some(Boolean) &&
     JSON.stringify(payload.value) !== original.value,
 );
@@ -192,6 +196,21 @@ onMounted(load);
             :readonly="disabled"
             :error="errors[dateField]"
             :validation-error="dateValidation"
+          />
+        </div>
+        <div
+          v-if="!isReadings"
+          class="col-12 col-md-6 col-xl-4"
+        >
+          <TextInput
+            id="meter-record-next-verification"
+            v-model="nextVerificationDate"
+            label="Дата следующей поверки"
+            type="date"
+            required
+            :readonly="disabled"
+            :error="errors.nextVerificationDate"
+            :validation-error="nextVerificationError"
           />
         </div>
         <div

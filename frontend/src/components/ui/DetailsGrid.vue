@@ -19,7 +19,7 @@ defineProps<DetailsGridProps>();
         <Badge
           v-if="field.to"
           :to="field.to"
-          :color="field.color"
+          :entity-color="field.entityColor"
           wrap
         >
           {{ field.value }}

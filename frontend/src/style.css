@@ -1143,23 +1143,20 @@ a:focus-visible {
 }
 
 /* Shared Tabler Basic badge; rem sizing prevents context-dependent text sizes. */
-.project-badge {
+.badge.project-badge {
   --tblr-badge-font-size: 0.75rem;
-  --tblr-white-fg: #000;
-  --tblr-dark-fg: #fff;
-  --tblr-blue-fg: #fff;
-  --tblr-azure-fg: #000;
-  --tblr-indigo-fg: #fff;
-  --tblr-purple-fg: #fff;
-  --tblr-pink-fg: #fff;
-  --tblr-red-fg: #fff;
-  --tblr-orange-fg: #000;
-  --tblr-yellow-fg: #000;
-  --tblr-lime-fg: #000;
-  --tblr-green-fg: #000;
-  --tblr-teal-fg: #000;
-  --tblr-cyan-fg: #000;
-  --tblr-secondary-fg: light-dark(#fff, #000);
+  --tblr-badge-color: light-dark(#fff, #182433);
+  color: var(--tblr-badge-color);
+  background-color: light-dark(
+    oklch(from var(--project-badge-base) min(l, 0.50) c h),
+    oklch(from var(--project-badge-base) clamp(0.72, l, 0.78) calc(c * 0.55) h)
+  );
+}
+.badge.project-badge--entity {
+  --tblr-badge-color: #182433;
+  background-color: var(--project-badge-base);
+}
+.project-badge {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1192,6 +1189,16 @@ a:focus-visible {
 
 @media (min-width: 768px) {
   .object-utilities .data-table-actions {
+    padding-top: 1.75rem;
+  }
+}
+
+.form-checkbox-field > label {
+  min-height: 2.5rem;
+}
+
+@media (min-width: 768px) {
+  .form-checkbox-field {
     padding-top: 1.75rem;
   }
 }

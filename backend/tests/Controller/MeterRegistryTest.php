@@ -82,7 +82,7 @@ final class MeterRegistryTest extends WebTestCase
 
     private function input(array $changes = []): array
     {
-        return array_replace(['utilityId' => $this->unityId, 'createDate' => '2020-01-01', 'startRead' => 10, 'verificationIntervalDays' => 365, 'objectId' => $this->objectId], $changes);
+        return array_replace(['utilityId' => $this->unityId, 'createDate' => '2020-01-01', 'startRead' => 10, 'nextVerificationDate' => '2021-01-01', 'objectId' => $this->objectId], $changes);
     }
 
     private function create(array $changes = []): array
@@ -282,9 +282,9 @@ final class MeterRegistryTest extends WebTestCase
         $base = '/api/meters/'.$meter['id'];
         $today = date('Y-m-d');
         $older = date('Y-m-d', strtotime('-10 days'));
-        $this->call('POST', $base.'/verifications', ['verificationDate' => $today]);
-        $this->call('POST', $base.'/verifications', ['verificationDate' => $older]);
-        $this->call('POST', $base.'/verifications', ['verificationDate' => $today]);
+        $this->call('POST', $base.'/verifications', ['verificationDate' => $today, 'nextVerificationDate' => date('Y-m-d', strtotime('+1 year'))]);
+        $this->call('POST', $base.'/verifications', ['verificationDate' => $older, 'nextVerificationDate' => date('Y-m-d', strtotime('+1 year'))]);
+        $this->call('POST', $base.'/verifications', ['verificationDate' => $today, 'nextVerificationDate' => date('Y-m-d', strtotime('+1 year'))]);
         $current = $this->call('GET', $base);
         $history = $this->call('GET', $base.'/verifications');
 
@@ -375,7 +375,7 @@ final class MeterRegistryTest extends WebTestCase
             ['PUT', $base.'/installation', ['spaceId' => $this->spaceId], 200],
             ['POST', $base.'/readings', ['meterReadingDate' => '2026-01-01T00:00:00', 'meterRead' => 100], 201],
             ['PUT', $base.'/readings/'.$reading['id'], ['meterReadingDate' => '2025-01-01T00:00:00', 'meterRead' => 60], 200],
-            ['POST', $base.'/verifications', ['verificationDate' => date('Y-m-d')], 201],
+            ['POST', $base.'/verifications', ['verificationDate' => date('Y-m-d'), 'nextVerificationDate' => date('Y-m-d', strtotime('+1 year'))], 201],
             ['POST', $links, ['unityProviderId' => $provider['id'], 'unityId' => $this->unityId], 201],
             ['DELETE', $links.'/'.$link['id'], null, 204],
         ];

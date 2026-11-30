@@ -28,6 +28,7 @@ export interface MeterVerification {
   id: number;
   meterId: number;
   verificationDate: string;
+  nextVerificationDate: string | null;
 }
 
 export interface Meter extends NamedRecord {
@@ -37,7 +38,6 @@ export interface Meter extends NamedRecord {
   serialNumber: string | null;
   model: string | null;
   comment: string | null;
-  verificationIntervalDays: number;
   verificationDate: string | null;
   nextVerificationDate: string;
   verificationExpired: boolean;

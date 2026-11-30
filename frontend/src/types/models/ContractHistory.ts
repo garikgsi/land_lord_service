@@ -1,8 +1,10 @@
 export interface ContractHistoryState {
   contractNum: string;
+  square: string;
   contractDate: string;
   expiryDate: string;
   monthlyPayment: string;
+  indexationOnRenewal: boolean;
   securityPayment: string;
   annulmentDate: string | null;
   lastIndexationDate: string | null;

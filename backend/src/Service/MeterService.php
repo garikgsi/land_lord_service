@@ -36,7 +36,7 @@ final readonly class MeterService
             'utility' => $this->unities->present($meter->getUtility()),
             'model' => $meter->getModel(), 'comment' => $meter->getComment(),
             'createDate' => $meter->getCreateDate()->format('Y-m-d'), 'startRead' => $meter->getStartRead(),
-            'serialNumber' => $meter->getSerialNumber(), 'verificationIntervalDays' => $meter->getVerificationIntervalDays(),
+            'serialNumber' => $meter->getSerialNumber(),
             'verificationDate' => $meter->getVerificationDate()?->format('Y-m-d'), 'readingDay' => $meter->getReadingDay(),
             'installation' => $installation, 'lastReading' => $this->readings->latest($meter),
             ...$this->verifications->state($meter), ...$this->schedule->state($meter, $installation),
@@ -117,13 +117,20 @@ final readonly class MeterService
                 throw new InputException('utilityId', 'Сначала очистите привязку поставщика к счётчику перед сменой коммуникации.');
             }
 
-            $meter ??= new Meter($utility, $date, (int) $input->startRead, (int) $input->verificationIntervalDays);
+            $next = new \DateTimeImmutable($input->nextVerificationDate);
+            $verification = null === $input->verificationDate ? $meter?->getVerificationDate() : new \DateTimeImmutable($input->verificationDate);
+            if ($next < $date || (null !== $verification && $next <= $verification)) {
+                throw new InputException('nextVerificationDate', 'Проверьте срок следующей поверки относительно производства и последней поверки.');
+            }
+            $meter ??= new Meter($utility, $date, (int) $input->startRead, $next);
             $meter->setUtility($utility);
             $meter->setModel(null === $input->model || '' === trim($input->model) ? null : trim($input->model));
             $meter->setComment(null === $input->comment || '' === trim($input->comment) ? null : trim($input->comment));
             $meter->setCreateDate($date);
             $meter->setStartRead((int) $input->startRead);
-            $meter->setVerificationIntervalDays((int) $input->verificationIntervalDays);
+            if (null === $meter->getVerificationDate() || $verification >= $meter->getVerificationDate()) {
+                $meter->setNextVerificationDate($next);
+            }
             $meter->setSerialNumber(null === $input->serialNumber || '' === trim($input->serialNumber) ? null : trim($input->serialNumber));
             $meter->setReadingDay(null === $input->readingDay ? null : (int) $input->readingDay);
             $this->em->persist($meter);
@@ -134,7 +141,7 @@ final readonly class MeterService
             }
 
             if (null !== $input->verificationDate && $input->verificationDate !== $meter->getVerificationDate()?->format('Y-m-d')) {
-                $this->verifications->add($meter, new \DateTimeImmutable($input->verificationDate));
+                $this->verifications->add($meter, new \DateTimeImmutable($input->verificationDate), $next);
             }
 
             return $meter;

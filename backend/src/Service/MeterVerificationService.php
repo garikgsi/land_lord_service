@@ -18,8 +18,7 @@ final readonly class MeterVerificationService
 
     public function state(Meter $meter, ?\DateTimeImmutable $today = null): array
     {
-        $base = $meter->getVerificationDate() ?? $meter->getCreateDate();
-        $due = $base->modify('+'.$meter->getVerificationIntervalDays().' days');
+        $due = $meter->getNextVerificationDate();
 
         return ['nextVerificationDate' => $due->format('Y-m-d'), 'verificationExpired' => $due < ($today ?? new \DateTimeImmutable('today'))];
     }
@@ -33,13 +32,16 @@ final readonly class MeterVerificationService
 
     public function present(MeterVerification $record): array
     {
-        return ['id' => $record->getId(), 'meterId' => $record->getMeter()->getId(), 'verificationDate' => $record->getVerificationDate()->format('Y-m-d')];
+        return ['id' => $record->getId(), 'meterId' => $record->getMeter()->getId(), 'verificationDate' => $record->getVerificationDate()->format('Y-m-d'), 'nextVerificationDate' => $record->getNextVerificationDate()?->format('Y-m-d')];
     }
 
-    public function add(Meter $meter, \DateTimeImmutable $date): MeterVerification
+    public function add(Meter $meter, \DateTimeImmutable $date, \DateTimeImmutable $next): MeterVerification
     {
-        return $this->em->wrapInTransaction(function () use ($meter, $date): MeterVerification {
+        return $this->em->wrapInTransaction(function () use ($meter, $date, $next): MeterVerification {
             $this->em->refresh($meter, LockMode::PESSIMISTIC_WRITE);
+            if ($next <= $date) {
+                throw new InputException('nextVerificationDate', 'Следующая поверка должна быть позже текущей.');
+            }
             if ($date < $meter->getCreateDate()) {
                 throw new InputException('verificationDate', 'Поверка не может быть раньше даты производства.');
             }
@@ -48,9 +50,11 @@ final readonly class MeterVerificationService
             }
 
             $record = $this->em->getRepository(MeterVerification::class)->findOneBy(['meter' => $meter, 'verificationDate' => $date])
-                ?? new MeterVerification($meter, $date);
-            if (null === $meter->getVerificationDate() || $date > $meter->getVerificationDate()) {
+                ?? new MeterVerification($meter, $date, $next);
+            $record->setNextVerificationDate($next);
+            if (null === $meter->getVerificationDate() || $date >= $meter->getVerificationDate()) {
                 $meter->setVerificationDate($date);
+                $meter->setNextVerificationDate($next);
             }
             $this->em->persist($record);
             $this->em->flush();

@@ -45,6 +45,13 @@ final readonly class MeterInstallationService
             if ($input->requireUninstalled && null !== $this->present($meter)) {
                 throw new InputException('meterId', 'Счётчик уже установлен. Выберите свободный прибор.');
             }
+            if (null !== $input->nextVerificationDate && (null !== $object || null !== $space)) {
+                $next = new \DateTimeImmutable($input->nextVerificationDate);
+                if ($next < $meter->getCreateDate() || (null !== $meter->getVerificationDate() && $next <= $meter->getVerificationDate())) {
+                    throw new InputException('nextVerificationDate', 'Проверьте дату следующей поверки.');
+                }
+                $meter->setNextVerificationDate($next);
+            }
             $provider = null;
 
             if (null !== $input->objectUnityProviderId) {

@@ -1,5 +1,3 @@
-import type { CSSProperties } from 'vue';
-
 export interface RegistryProps {
   kind: 'objects' | 'land-lords';
 }
@@ -11,11 +9,9 @@ export interface RegistryTableRow {
   square: string;
   landLord: string;
   landLordId: number | null;
-  landLordColor: CSSProperties;
+  landLordColor: string;
   landLordColorLabel: string;
-  landLordColorClass: string;
-  landLordBadgeColor: string;
   path: string;
 }
 
-export type RentalObjectTab = 'main' | 'spaces' | 'utilities';
+export type RentalObjectTab = 'main' | 'spaces' | 'utilities' | 'egrn';

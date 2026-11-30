@@ -44,7 +44,10 @@ const columns = computed<TableColumn<MeterRecordRow>[]>(() =>
         { key: 'month', label: 'Месяц' },
         { key: 'statusLabel', label: 'Статус' },
       ]
-    : [{ key: 'date', label: 'Дата поверки' }],
+    : [
+        { key: 'date', label: 'Дата поверки' },
+        { key: 'nextVerification', label: 'Следующая поверка' },
+      ],
 );
 const rowNavigation = computed(() => (isReadings.value ? rowRoute : undefined));
 const pageSize = 20;
@@ -73,6 +76,10 @@ async function load() {
         date: meterReadingDate(
           'meterReadingDate' in row ? row.meterReadingDate : row.verificationDate,
         ),
+        nextVerification:
+          'nextVerificationDate' in row && row.nextVerificationDate
+            ? meterReadingDate(row.nextVerificationDate)
+            : '—',
         previousValue: 'meterRead' in row ? (row.previousRead ?? '') : '',
         value: 'meterRead' in row ? row.meterRead : '',
         consumption: 'meterRead' in row ? (row.consumption ?? '') : '',

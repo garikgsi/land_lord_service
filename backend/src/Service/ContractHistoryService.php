@@ -20,7 +20,7 @@ final readonly class ContractHistoryService
         if (!$contract->isSigned()) {
             return ['items' => [], 'total' => 0, 'page' => $input->page, 'pageSize' => 20];
         }
-        $versions = $this->history->versions($contract);
+        $versions = ContractTimeline::withArea($this->history->versions($contract), $this->history->versions($contract->getSpace()));
         $entries = [];
         $previous = [];
         foreach ($versions as $index => $row) {
@@ -30,8 +30,10 @@ final readonly class ContractHistoryService
             $data = [
                 'contractNum' => $row['contract_num'], 'contractDate' => $row['contract_date'],
                 'expiryDate' => $row['expiry_date'], 'monthlyPayment' => $row['monthly_payment'],
+                'square' => $row['square'],
                 'securityPayment' => $row['security_payment'], 'annulmentDate' => $row['annulment_date'],
                 'increaseDate' => $row['increase_date'], 'increasePercent' => $row['increase_percent'],
+                'indexationOnRenewal' => $row['indexation_on_renewal'],
                 'increaseIntervalMonths' => $row['increase_interval_months'],
                 'lastIndexationDate' => $row['last_indexation_date'],
                 'renter' => ['id' => (int) $row['renter_id'], 'name' => $renter['name'] ?? '—'],

@@ -1,9 +1,9 @@
 <script setup lang="ts">
+import ObjectEgrnFiles from '../components/ObjectEgrnFiles.vue';
 import FormBackButton from '../components/ui/FormBackButton.vue';
 import useCreateNavigation from '../use/createNavigation';
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { RouterLink, onBeforeRouteLeave, useRoute, useRouter } from 'vue-router';
-import IntInput from '../components/ui/IntInput.vue';
 import LandLordForm from '../components/LandLordForm.vue';
 import RentalObjectContracts from '../components/RentalObjectContracts.vue';
 import RentalObjectOverview from '../components/RentalObjectOverview.vue';
@@ -30,7 +30,7 @@ const { api, errorText } = useApi();
 const validation = useRentalObjectValidation();
 const objects = computed(() => props.kind === 'objects');
 const creating = computed(() => !route.params.id);
-const tabOrder: RentalObjectTab[] = ['main', 'spaces', 'utilities'];
+const tabOrder: RentalObjectTab[] = ['main', 'spaces', 'utilities', 'egrn'];
 const activeTab = computed<RentalObjectTab>(
   () =>
     (['meters', 'providers'].includes(String(route.query.tab))
@@ -38,6 +38,9 @@ const activeTab = computed<RentalObjectTab>(
       : tabOrder.find((tab) => tab === route.query.tab)) ?? 'main',
 );
 const mainTabButton = ref<HTMLButtonElement | null>(null);
+const egrnTabButton = ref<HTMLButtonElement | null>(null);
+const egrnActive = computed(() => activeTab.value === 'egrn');
+const egrnTabIndex = computed(() => egrnActive.value ? 0 : -1);
 const metersTabButton = ref<HTMLButtonElement | null>(null);
 const spacesTabButton = ref<HTMLButtonElement | null>(null);
 const objectContracts = ref<InstanceType<typeof RentalObjectContracts> | null>(null);
@@ -140,7 +143,7 @@ async function tabKeydown(event: KeyboardEvent) {
 
   await selectTab(tabOrder[index]);
   await nextTick();
-  [mainTabButton.value, spacesTabButton.value, metersTabButton.value][index]?.focus();
+  [mainTabButton.value, spacesTabButton.value, metersTabButton.value, egrnTabButton.value][index]?.focus();
 }
 
 function clearServerErrors() {
@@ -350,6 +353,20 @@ onBeforeUnmount(() => controller?.abort());
         >
           Коммуналка
         </button>
+        <button
+          id="object-egrn-tab"
+          ref="egrnTabButton"
+          type="button"
+          class="nav-link"
+          :class="{ active: egrnActive }"
+          role="tab"
+          :aria-selected="egrnActive"
+          aria-controls="object-egrn-panel"
+          :tabindex="egrnTabIndex"
+          @click="selectTab('egrn')"
+        >
+          ЕГРН
+        </button>
       </div>
     </div>
     <div class="tab-content">
@@ -419,9 +436,10 @@ onBeforeUnmount(() => controller?.abort());
                   />
                 </div>
                 <div class="col-12 col-lg-3">
-                  <IntInput
+                  <TextInput
                     id="property-square"
                     v-model="form.square"
+                    inputmode="decimal"
                     label="Сдаваемая площадь, м²"
                     required
                     :readonly="!auth.canManageRentalRegistry || saving"
@@ -488,6 +506,15 @@ onBeforeUnmount(() => controller?.abort());
           :disabled="saving"
           @updated="meterSettingsUpdated"
         />
+      </div>
+      <div
+        v-if="rentalObjectRecord && egrnActive"
+        id="object-egrn-panel"
+        class="tab-pane active"
+        role="tabpanel"
+        aria-labelledby="object-egrn-tab"
+      >
+        <ObjectEgrnFiles :object-id="rentalObjectRecord.id" />
       </div>
     </div>
   </section>

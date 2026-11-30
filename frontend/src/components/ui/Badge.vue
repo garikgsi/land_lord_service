@@ -8,18 +8,16 @@ const props = withDefaults(defineProps<BadgeProps>(), {
   color: 'azure',
   size: 'normal',
 });
-const { appearance } = useBadge();
+const { baseColor } = useBadge();
 const component = computed(() => (props.to ? RouterLink : props.action ? 'button' : 'span'));
 const buttonType = computed(() => (props.action ? 'button' : undefined));
-const palette = computed(() => appearance(props.color));
-const classes = computed(() => [
-  palette.value.className,
-  {
-    'project-badge--wrap': props.wrap,
-    'project-badge--pill': props.pill,
-    'project-badge--small': props.size === 'small',
-  },
-]);
+const badgeColor = computed(() => baseColor(props.entityColor ?? props.color));
+const classes = computed(() => ({
+  'project-badge--entity': !!props.entityColor,
+  'project-badge--wrap': props.wrap,
+  'project-badge--pill': props.pill,
+  'project-badge--small': props.size === 'small',
+}));
 </script>
 
 <template>
@@ -29,7 +27,7 @@ const classes = computed(() => [
     :type="buttonType"
     class="badge project-badge"
     :class="classes"
-    :style="palette.style"
+    :style="{ '--project-badge-base': badgeColor }"
   >
     <slot>
     </slot>

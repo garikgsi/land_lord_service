@@ -29,12 +29,14 @@ const columns = computed<TableColumn<ContractHistoryRow>[]>(() => [
 ]);
 const labels = {
   contractNum: 'Номер',
+  square: 'Площадь помещения, м²',
   contractDate: 'Начало аренды',
   expiryDate: 'Окончание аренды',
   monthlyPayment: 'Ежемесячный платёж, ₽',
   securityPayment: 'Обеспечительный платёж, ₽',
   annulmentDate: 'Дата аннулирования',
   increaseDate: 'Дата индексации',
+  indexationOnRenewal: 'Индексация при перезаключении',
   increasePercent: 'Индексация, %',
   increaseIntervalMonths: 'Периодичность, месяцев',
   lastIndexationDate: 'Выполненная индексация',
@@ -70,6 +72,8 @@ function display(
   field: keyof typeof labels,
 ) {
   if (value === null || value === undefined) return '—';
+
+  if (typeof value === 'boolean') return value ? 'Да' : 'Нет';
 
   if (field.endsWith('Date') && typeof value === 'string')
     return value.split('-').reverse().join('.');

@@ -9,6 +9,7 @@ export interface MeterRecordsProps {
 export interface MeterRecordRow {
   id: number;
   date: string;
+  nextVerification: string;
   previousValue: number | string;
   value: number | string;
   consumption: number | string;

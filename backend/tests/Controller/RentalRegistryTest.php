@@ -67,6 +67,55 @@ final class RentalRegistryTest extends WebTestCase
         return $this->call('POST', '/api/land-lords', ['name' => ' ИП Тестовый ']);
     }
 
+    public function testEgrnDocumentsAreOrderedDownloadableAndDeletableOnlyByAuthorOrAdmin(): void
+    {
+        $input = ['name' => 'Офис', 'address' => 'Адрес', 'square' => '100', 'landLordId' => $this->landLord()['id']];
+        $object = $this->call('POST', '/api/objects', $input);
+        $otherObject = $this->call('POST', '/api/objects', [...$input, 'name' => 'Склад']);
+        $path = '/api/objects/'.$object['id'].'/egrn';
+        $author = $this->token(['ROLE_ACCOUNTANT']);
+        $viewer = $this->token(['ROLE_TECHNICIAN']);
+        $ids = [];
+        try {
+            foreach (['2026-05-10', '2026-11-29'] as $date) {
+                $temporary = tempnam(sys_get_temp_dir(), 'egrn-');
+                file_put_contents($temporary, 'test '.$date);
+                try {
+                    $file = new \Symfony\Component\HttpFoundation\File\UploadedFile($temporary, 'Выписка.docx', test: true);
+                    $this->client->request('POST', $path, ['date' => $date], ['file' => $file], ['HTTP_AUTHORIZATION' => 'Bearer '.$author]);
+                    self::assertResponseStatusCodeSame(201);
+                    $ids[] = json_decode($this->client->getResponse()->getContent(), true, flags: JSON_THROW_ON_ERROR)['id'];
+                } finally {
+                    if (is_file($temporary)) {
+                        unlink($temporary);
+                    }
+                }
+            }
+            $items = $this->call('GET', $path, token: $viewer)['items'];
+            self::assertSame(array_reverse($ids), array_column($items, 'id'));
+            self::assertSame([false, false], array_column($items, 'canDelete'));
+            $this->client->request('GET', $path.'/'.$ids[0], server: ['HTTP_AUTHORIZATION' => 'Bearer '.$viewer]);
+            self::assertResponseIsSuccessful();
+            $response = $this->client->getResponse();
+            self::assertStringContainsString('attachment;', $response->headers->get('Content-Disposition'));
+            self::assertSame('test 2026-05-10', file_get_contents($response->getFile()->getPathname()));
+            $this->client->request('GET', '/api/objects/'.$otherObject['id'].'/egrn/'.$ids[0], server: ['HTTP_AUTHORIZATION' => 'Bearer '.$viewer]);
+            self::assertResponseStatusCodeSame(404);
+            $this->client->request('DELETE', $path.'/'.$ids[0], server: ['HTTP_AUTHORIZATION' => 'Bearer '.$viewer]);
+            self::assertResponseStatusCodeSame(403);
+            foreach ([$author, $this->token] as $token) {
+                $this->client->request('DELETE', $path.'/'.$ids[0], server: ['HTTP_AUTHORIZATION' => 'Bearer '.$token]);
+                self::assertResponseStatusCodeSame(204);
+                array_shift($ids);
+            }
+            self::assertSame([], $this->call('GET', $path)['items']);
+        } finally {
+            foreach ($ids as $id) {
+                $this->client->request('DELETE', $path.'/'.$id, server: ['HTTP_AUTHORIZATION' => 'Bearer '.$this->token]);
+            }
+        }
+    }
+
     public function testCreateReadSearchAndUpdatePreserveExactAreaAndUseServerDefault(): void
     {
         $landLord = $this->landLord();

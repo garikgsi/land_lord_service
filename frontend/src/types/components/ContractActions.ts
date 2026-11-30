@@ -12,6 +12,7 @@ export interface ContractActionDraft {
   renterId: number | null;
   expiryDate: string;
   monthlyPayment: string;
+  indexationOnRenewal: boolean;
   annulmentDate: string;
   increaseDate: string;
   increasePercent: string;

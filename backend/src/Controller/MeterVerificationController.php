@@ -47,6 +47,6 @@ final class MeterVerificationController extends AbstractController
         MeterVerificationService $records
     ): JsonResponse
     {
-        return $this->json($records->present($records->add($meter, new \DateTimeImmutable($input->verificationDate))), 201);
+        return $this->json($records->present($records->add($meter, new \DateTimeImmutable($input->verificationDate), new \DateTimeImmutable($input->nextVerificationDate))), 201);
     }
 }

@@ -6,24 +6,12 @@ import { renderToString } from 'vue/server-renderer';
 import { createRouter, createMemoryHistory } from 'vue-router';
 import useBadge from '../src/use/badge.ts';
 
-test('badge colours default to Azure and preserve custom foreground contrast', () => {
-  const { appearance } = useBadge();
+test('badge colours use one base hue for both themes', () => {
+  const { baseColor } = useBadge();
 
   assert.deepEqual(
-    [
-      appearance().className,
-      appearance(null).className,
-      appearance('invalid').className,
-      appearance('red').className,
-      appearance('#ffffff').style.color,
-    ],
-    [
-      'bg-azure text-azure-fg',
-      'bg-azure text-azure-fg',
-      'bg-azure text-azure-fg',
-      'bg-red text-red-fg',
-      '#000000',
-    ],
+    [undefined, null, 'invalid', '#fff;', 'red', 'green', '#bce2fa'].map(baseColor),
+    ['var(--tblr-azure)', 'var(--tblr-azure)', 'var(--tblr-azure)', 'var(--tblr-azure)', 'var(--tblr-red)', 'var(--tblr-green)', '#bce2fa'],
   );
 });
 
@@ -36,7 +24,7 @@ test('the Basic badge supports links and buttons with the same shared shell', as
       render: () =>
         h('div', [
           h(Badge, {}, () => 'Info'),
-          h(Badge, { to: '/objects/1', color: '#4263eb', wrap: true }, () => 'Object'),
+          h(Badge, { to: '/objects/1', entityColor: '#c6cdf6', wrap: true }, () => 'Object'),
           h(Badge, { action: true, color: 'green' }, () => 'Meter'),
         ]),
     });
@@ -44,12 +32,15 @@ test('the Basic badge supports links and buttons with the same shared shell', as
     app.use(createRouter({ history: createMemoryHistory(), routes: [] }));
     const html = await renderToString(app);
 
+    assert.match(html, /<a [^>]*class="[^"]*project-badge--entity/);
+    assert.doesNotMatch(html, /<(?:span|button) [^>]*class="[^"]*project-badge--entity/);
+
     assert.deepEqual(
       [
-        'bg-azure text-azure-fg',
+        '--project-badge-base:var(--tblr-azure)',
         'project-badge',
         'href="/objects/1"',
-        'background-color:#4263eb',
+        '--project-badge-base:#c6cdf6',
         'project-badge--wrap',
         '<button',
         'type="button"',

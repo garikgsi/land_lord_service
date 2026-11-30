@@ -137,3 +137,16 @@ test('a contract without communications or a provider association remains visibl
     [[null, 3, 12]],
   );
 });
+
+test('an open-ended utility contract is labelled without a fabricated expiry date', () => {
+  const contract = {
+    id: 15,
+    unityProvider: provider.unityProvider,
+    unities: [unity],
+    expiryDate: null,
+    status: 'active',
+    meters: [],
+  };
+
+  assert.equal(objectUtilityRows([provider], [], [contract])[0].expiryLabel, 'Бессрочный');
+});

@@ -24,6 +24,25 @@ final class UnityProviderContractInputTest extends TestCase
         self::assertSame($paths, $actual);
     }
 
+    #[DataProvider('expiryDates')]
+    public function testOptionalExpiryIsValidatedWhenSupplied(?string $expiry, array $paths): void
+    {
+        $input = new UnityProviderContractInput(objectId: 1, unityProviderId: 2, expiryDate: $expiry, contractDate: '2026-11-30', unityIds: [1]);
+        $violations = Validation::createValidatorBuilder()->enableAttributeMapping()->getValidator()->validate($input);
+        $actual = [];
+        foreach ($violations as $violation) {
+            $actual[] = $violation->getPropertyPath();
+        }
+        self::assertSame($paths, $actual);
+    }
+
+    public static function expiryDates(): iterable
+    {
+        yield [null, []];
+        yield ['2026-11-30', []];
+        yield ['2026-11-29', ['contractDate']];
+    }
+
     public static function utilitySelections(): iterable
     {
         yield 'without meter' => [[1], null, []];

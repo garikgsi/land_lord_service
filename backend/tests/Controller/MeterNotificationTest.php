@@ -81,7 +81,7 @@ final class MeterNotificationTest extends KernelTestCase
 
     private function meter(Unity $unity, ?int $day = null, bool $inSpace = false, bool $installed = true, ?RentalObject $object = null): Meter
     {
-        $meter = new Meter($unity, new \DateTimeImmutable('2026-01-01'), 0, 365, readingDay: $day);
+        $meter = new Meter($unity, new \DateTimeImmutable('2026-01-01'), 0, new \DateTimeImmutable('2027-01-01'), readingDay: $day);
         $this->em->persist($meter);
 
         if ($installed) {

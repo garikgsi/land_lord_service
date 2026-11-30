@@ -20,7 +20,7 @@ test('meter fields keep the optional model after communication and the optional 
             serialNumber: '',
             createDate: '',
             startRead: '',
-            verificationIntervalDays: '',
+            nextVerificationDate: '',
             verificationDate: '',
             readingDay: '',
           },

@@ -292,14 +292,64 @@ final class ContractRegistryTest extends WebTestCase
         self::assertSame([null, '123456789012', 422, true], [$first['inn'], $changed['inn'], $this->client->getResponse()->getStatusCode(), isset($duplicate['errors']['inn'])]);
     }
 
-    public function testChangingSpaceAreaThroughContractIsRejected(): void
+    public function testRenewalIndexationCanBeEditedDirectlyOnSignedContract(): void
     {
-        $input = $this->input();
+        $input = $this->input(['contractDate' => date('Y-m-d', strtotime('+1 month')), 'expiryDate' => date('Y-m-d', strtotime('+1 year'))]);
         $created = $this->call('POST', '/api/contracts', $input);
-        $input['square'] = '99';
-        $body = $this->call('PUT', '/api/contracts/'.$created['id'], $input);
+        self::assertTrue($created['isSigned']);
+        $path = '/api/contracts/'.$created['id'];
 
-        self::assertSame([422, true, '40'], [$this->client->getResponse()->getStatusCode(), isset($body['errors']['square']), $this->em->getConnection()->fetchOne('SELECT square FROM spaces WHERE id = ?', [$created['space']['id']])]);
+        $this->call('PUT', $path, [...$input, 'indexationOnRenewal' => true], $this->token(['ROLE_DIRECTOR']));
+        self::assertResponseStatusCodeSame(403);
+        foreach ([[true, $this->token(['ROLE_LAWYER'])], [false, $this->token]] as [$flag, $token]) {
+            $this->call('PUT', $path, [...$input, 'indexationOnRenewal' => $flag], $token);
+            self::assertResponseIsSuccessful();
+            $saved = $this->call('GET', $path);
+            self::assertSame($flag, $saved['indexationOnRenewal']);
+            self::assertSame($input['monthlyPayment'], $saved['monthlyPayment']);
+        }
+        $history = $this->call('GET', $path.'/history');
+        self::assertSame([false, true, false], array_column(array_column($history['items'], 'nextData'), 'indexationOnRenewal'));
+    }
+
+    public function testSignedExpiryDateCanBeEditedAndKeepsItsHistory(): void
+    {
+        $input = $this->input(['contractDate' => '2099-03-01', 'expiryDate' => '2099-03-31']);
+        $created = $this->call('POST', '/api/contracts', $input);
+        self::assertTrue($created['isSigned']);
+        $path = '/api/contracts/'.$created['id'];
+        $lawyer = $this->token(['ROLE_LAWYER']);
+
+        $this->call('PUT', $path, [...$input, 'expiryDate' => '2099-02-28'], $lawyer);
+        self::assertResponseStatusCodeSame(422);
+        $this->call('PUT', $path, [...$input, 'expiryDate' => '2099-04-30'], $lawyer);
+        self::assertResponseIsSuccessful();
+        self::assertSame('2099-04-30', $this->call('GET', $path)['expiryDate']);
+        $history = $this->call('GET', $path.'/history');
+        self::assertSame(['2099-04-30', '2099-03-31'], array_column(array_column($history['items'], 'nextData'), 'expiryDate'));
+    }
+
+    public function testSignedContractAreaCanShrinkAndGrowUpToTheRemainingCapacity(): void
+    {
+        $start = new \DateTimeImmutable('first day of +2 months');
+        $input = $this->input(['contractDate' => $start->format('Y-m-d'), 'expiryDate' => $start->modify('+1 year')->format('Y-m-d')]);
+        $created = $this->call('POST', '/api/contracts', $input);
+        $this->call('POST', '/api/contracts', [...$input, 'square' => '30']);
+        $path = '/api/contracts/'.$created['id'];
+
+        foreach (['20.25', '70'] as $square) {
+            $saved = $this->call('PUT', $path, [...$input, 'square' => $square]);
+            self::assertSame([$square, $input['monthlyPayment'], $created['space']['id']], [$saved['space']['square'], $saved['monthlyPayment'], $saved['space']['id']]);
+        }
+
+        $history = $this->call('GET', $path.'/history');
+        self::assertSame(['70', '20.25', '40'], array_column(array_column($history['items'], 'nextData'), 'square'));
+
+        $body = $this->call('PUT', $path, [...$input, 'square' => '70.0001', 'contractNum' => 'rejected']);
+        self::assertSame(422, $this->client->getResponse()->getStatusCode());
+        self::assertArrayHasKey('square', $body['errors']);
+        $saved = $this->call('GET', $path);
+        self::assertSame(['70', $input['contractNum']], [$saved['space']['square'], $saved['contractNum']]);
     }
 
     public function testAnnulmentCannotCreateGapBeforeAlreadySignedSuccessor(): void

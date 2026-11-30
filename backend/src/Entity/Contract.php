@@ -69,6 +69,19 @@ class Contract implements VersionedEntity
     #[ORM\Column(name: 'is_signed', options: ['default' => true])]
     private bool $isSigned = true;
 
+    #[ORM\Column(name: 'indexation_on_renewal', options: ['default' => false])]
+    private bool $indexationOnRenewal = false;
+
+    public function isIndexationOnRenewal(): bool
+    {
+        return $this->indexationOnRenewal;
+    }
+
+    public function setIndexationOnRenewal(bool $value): void
+    {
+        $this->indexationOnRenewal = $value;
+    }
+
     public function isSigned(): bool
     {
         return $this->isSigned;

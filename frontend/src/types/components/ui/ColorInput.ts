@@ -10,4 +10,5 @@ export interface ColorOption {
   name: string;
   label: string;
   value: string;
+  previousValue: string;
 }

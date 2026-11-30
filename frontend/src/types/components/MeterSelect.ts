@@ -6,4 +6,5 @@ export interface MeterSelectProps {
   initial?: NamedRecord;
   disabled?: boolean;
   error?: string;
+  deadlineError?: string;
 }

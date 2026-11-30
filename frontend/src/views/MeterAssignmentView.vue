@@ -4,6 +4,7 @@ import { useRoute, onBeforeRouteLeave } from 'vue-router';
 import Badge from '../components/ui/Badge.vue';
 import ReferenceSelect from '../components/ui/ReferenceSelect.vue';
 import FormBackButton from '../components/ui/FormBackButton.vue';
+import { dateError } from '../use/meterValidation';
 import MeterSelect from '../components/MeterSelect.vue';
 import useApi, { ApiError } from '../use/api';
 import useCreateNavigation from '../use/createNavigation';
@@ -18,6 +19,7 @@ const { returnTarget, returnAfterCreate } = useCreateNavigation();
 const object = ref<NamedRecord>();
 const space = ref<Space>();
 const utilityId = ref<number | null>(null);
+const meterDeadline = ref('');
 const meterId = ref<number | null>(null);
 const loading = ref(true);
 const saving = ref(false);
@@ -30,6 +32,7 @@ const canSave = computed(
     !disabled.value &&
     !!utilityId.value &&
     !!meterId.value &&
+    !dateError(meterDeadline.value) &&
     !Object.values(errors.value).some(Boolean),
 );
 const saveLabel = computed(() => (saving.value ? 'Сохраняем…' : 'Добавить'));
@@ -54,6 +57,7 @@ async function save() {
         spaceId: space.value?.id ?? null,
         utilityId: utilityId.value,
         requireUninstalled: true,
+        nextVerificationDate: meterDeadline.value,
       }),
     });
     saving.value = false;
@@ -138,6 +142,8 @@ onBeforeRouteLeave(() => !auth.user || !saving.value);
           <MeterSelect
             id="assign-meter"
             v-model="meterId"
+            v-model:deadline="meterDeadline"
+            :deadline-error="errors.nextVerificationDate"
             :utility-id="utilityId"
             :disabled="disabled"
             :error="errors.meterId"

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { entityColor } from '../store/colors';
 import FormBackButton from '../components/ui/FormBackButton.vue';
 import Badge from '../components/ui/Badge.vue';
 import useCreateNavigation from '../use/createNavigation';
@@ -16,8 +17,9 @@ import type { ContractTab } from '../types/components/ContractTabs';
 import { useAuthStore } from '../store/auth';
 import { contractStatusColors, contractStatusLabels } from '../store/contracts';
 import useApi, { ApiError } from '../use/api';
-import { compareDecimal } from '../use/decimal';
+import { compareDecimal, signedAreaLimit } from '../use/decimal';
 import type { SpaceAvailability } from '../types/api/SpaceAvailability';
+import useContractPayments from '../use/contractPayments';
 import useContractValidation from '../use/contractValidation';
 import type { Contract } from '../types/models/Contract';
 import type { ContractDraft } from '../types/forms/Contract';
@@ -75,18 +77,20 @@ const form = reactive<ContractDraft>({
   contractDate: '',
   expiryDate: '',
   monthlyPayment: '',
-  securityPayment: '0',
+  securityPayment: '',
+  indexationOnRenewal: false,
   square: '',
   spaceName: '',
   increaseDate: '',
   increasePercent: '',
 });
+const { monthlyPayment, securityMatchesMonthly, loadPayments } = useContractPayments(form);
 const newSpace = computed(() => creating.value && !previous.value);
-const lockedSpace = computed(() => !newSpace.value && record.value?.isSigned !== false);
-const editable = computed(() => creating.value || record.value?.isSigned === false);
+const lockedSpace = computed(() => creating.value && !!previous.value);
 const disabled = computed(
-  () => !editable.value || !auth.canManageRentalRegistry || saving.value || !!signingPreview.value,
+  () => !auth.canManageRentalRegistry || saving.value || !!signingPreview.value,
 );
+const signedFieldsLocked = computed(() => disabled.value || !!record.value?.isSigned);
 const initialContractType = computed(() =>
   contractTypes.value.find((type) => type.id === form.contractTypeId),
 );
@@ -111,7 +115,7 @@ const objectRoute = computed(() =>
 );
 const objectCaption = computed(() => record.value?.space.object.name ?? '');
 const spaceRoute = computed(() => (record.value ? '/spaces/' + record.value.space.id : '/objects'));
-const spaceBadgeColor = computed(() => record.value?.landLord.color ?? 'indigo');
+const spaceBadgeColor = computed(() => entityColor(record.value?.landLord.color));
 const reminderCaption = computed(() => {
   if (!record.value?.increaseIntervalMonths) return '';
 
@@ -127,6 +131,10 @@ const reminderCaption = computed(() => {
 const spaceCaption = computed(() => record.value?.space.name ?? previous.value?.space.name ?? '');
 const areaLimit = computed(() => {
   if (!availability.value || lockedSpace.value) return undefined;
+
+  if (record.value?.isSigned) {
+    return signedAreaLimit(record.value.space.square, availability.value.availableSquare);
+  }
 
   const end =
     record.value?.annulmentDate && record.value.annulmentDate < form.expiryDate
@@ -148,6 +156,7 @@ const validationErrors = computed(() =>
 );
 const payload = computed(() => ({
   isSigned: form.isSigned,
+  indexationOnRenewal: form.indexationOnRenewal,
   objectId: form.objectId,
   renterId: form.renterId,
   contractTypeId: form.contractTypeId,
@@ -233,7 +242,7 @@ async function loadAvailability(id: number | null) {
   availabilityLoading.value = true;
 
   try {
-    const query = record.value ? '?contractId=' + record.value.id : '';
+    const query = record.value && !record.value.isSigned ? '?contractId=' + record.value.id : '';
 
     const result = await api<SpaceAvailability>('/api/objects/' + id + '/availability' + query, {
       signal: current.signal,
@@ -307,14 +316,15 @@ async function load() {
       form.renterId = source.renter.id;
       form.contractTypeId = source.contractType.id;
       form.square = source.space.square;
+      form.spaceName = source.space.name;
       form.isSigned = creating.value ? true : source.isSigned;
       form.contractNum = creating.value ? '' : source.contractNum;
       form.contractDate = creating.value
         ? validation.nextDay(source.effectiveEnd)
         : source.contractDate;
       form.expiryDate = creating.value ? '' : source.expiryDate;
-      form.monthlyPayment = source.monthlyPayment;
-      form.securityPayment = source.securityPayment;
+      loadPayments(source.monthlyPayment, creating.value ? undefined : source.securityPayment);
+      form.indexationOnRenewal = !creating.value && source.indexationOnRenewal;
       form.increaseDate = creating.value ? '' : (source.increaseDate ?? '');
       form.increasePercent = creating.value ? '' : (source.increasePercent ?? '');
       initialObject.value = source.space.object;
@@ -429,10 +439,12 @@ async function updated(result: Contract) {
   form.renterId = result.renter.id;
   initialRenter.value = result.renter;
   form.expiryDate = result.expiryDate;
-  form.monthlyPayment = result.monthlyPayment;
+  loadPayments(result.monthlyPayment, result.securityPayment);
+  form.indexationOnRenewal = result.indexationOnRenewal;
   form.increaseDate = result.increaseDate ?? '';
   form.increasePercent = result.increasePercent ?? '';
   notice.value = 'Изменения сохранены.';
+  original.value = JSON.stringify(payload.value);
   void history.value?.reload();
   await returnAfterSave();
 }
@@ -578,14 +590,14 @@ onBeforeUnmount(() => {
                 </Badge>
                 <Badge
                   :to="objectRoute"
-                  :color="spaceBadgeColor"
+                  :entity-color="spaceBadgeColor"
                   wrap
                 >
                   {{ objectCaption }}
                 </Badge>
                 <Badge
                   :to="spaceRoute"
-                  :color="spaceBadgeColor"
+                  :entity-color="spaceBadgeColor"
                   wrap
                 >
                   {{ spaceCaption }}
@@ -628,7 +640,7 @@ onBeforeUnmount(() => {
                     label="Объект"
                     endpoint="/api/objects"
                     :initial="initialObject"
-                    :disabled="disabled || lockedSpace"
+                    :disabled="signedFieldsLocked || lockedSpace"
                     :error="errors.objectId"
                     @update:model-value="objectSelected"
                   />
@@ -640,7 +652,7 @@ onBeforeUnmount(() => {
                     label="Арендатор"
                     endpoint="/api/renters"
                     :initial="initialRenter"
-                    :disabled="disabled"
+                    :disabled="signedFieldsLocked"
                     :error="errors.renterId"
                     @update:model-value="renterSelected"
                   />
@@ -652,9 +664,21 @@ onBeforeUnmount(() => {
                     label="Тип договора"
                     endpoint="/api/contract-types"
                     :initial="initialContractType"
-                    :disabled="disabled"
+                    :disabled="signedFieldsLocked"
                     :error="errors.contractTypeId"
                     @update:model-value="clearErrors"
+                  />
+                </div>
+                <div class="col-12 col-md-4">
+                  <TextInput
+                    id="contract-square"
+                    v-model="form.square"
+                    inputmode="decimal"
+                    label="Площадь помещения, м²"
+                    required
+                    :readonly="disabled || lockedSpace"
+                    :error="errors.square"
+                    :validation-error="validationErrors.square"
                   />
                 </div>
                 <div class="col-12 col-md-4">
@@ -680,117 +704,149 @@ onBeforeUnmount(() => {
                     :validation-error="validationErrors.contractDate"
                   />
                 </div>
-                <div class="col-12 col-md-4">
-                  <TextInput
-                    id="contract-end"
-                    v-model="form.expiryDate"
-                    type="date"
-                    label="Окончание аренды"
-                    required
-                    :readonly="disabled"
-                    :error="errors.expiryDate"
-                    :validation-error="validationErrors.expiryDate"
-                  />
-                </div>
-                <div class="col-12 col-md-4">
-                  <TextInput
-                    id="contract-monthly"
-                    v-model="form.monthlyPayment"
-                    inputmode="decimal"
-                    label="Ежемесячный платёж, ₽"
-                    required
-                    :readonly="disabled"
-                    :error="errors.monthlyPayment"
-                    :validation-error="validationErrors.monthlyPayment"
-                  />
-                </div>
-                <div class="col-12 col-md-4">
-                  <TextInput
-                    id="contract-security"
-                    v-model="form.securityPayment"
-                    inputmode="decimal"
-                    label="Обеспечительный платёж, ₽"
-                    required
-                    :readonly="disabled"
-                    :error="errors.securityPayment"
-                    :validation-error="validationErrors.securityPayment"
-                  />
-                </div>
-                <div class="col-12 col-md-4">
-                  <TextInput
-                    id="contract-square"
-                    v-model="form.square"
-                    inputmode="decimal"
-                    label="Площадь помещения, м²"
-                    required
-                    :readonly="disabled || lockedSpace"
-                    :error="errors.square"
-                    :validation-error="validationErrors.square"
-                  />
-                </div>
-                <div
-                  v-if="newSpace"
-                  class="col-12"
-                >
-                  <TextInput
-                    id="contract-space-name"
-                    v-model="form.spaceName"
-                    label="Название помещения"
-                    :placeholder="generatedSpaceName"
-                    :readonly="disabled"
-                    :error="errors.spaceName"
-                  />
-                </div>
-                <div class="col-12 col-md-4">
-                  <TextInput
-                    id="contract-increase-date"
-                    v-model="form.increaseDate"
-                    type="date"
-                    label="Дата индексации"
-                    :readonly="disabled"
-                    :error="errors.increaseDate"
-                    :validation-error="validationErrors.increaseDate"
-                  />
-                </div>
-                <div class="col-12 col-md-4">
-                  <TextInput
-                    id="contract-increase-percent"
-                    v-model="form.increasePercent"
-                    inputmode="decimal"
-                    label="Индексация, %"
-                    :readonly="disabled"
-                    :error="errors.increasePercent"
-                    :validation-error="validationErrors.increasePercent"
-                  />
-                </div>
-                <div class="col-12 col-md-4 contract-signature-field">
-                  <label class="d-flex align-items-center gap-2 mb-0">
-                    <input
-                      id="contract-signed"
-                      v-model="form.isSigned"
-                      type="checkbox"
-                      class="form-check-input m-0"
-                      :disabled="disabled || record?.isSigned"
-                      :aria-invalid="!!errors.isSigned"
-                      :aria-describedby="signedErrorId"
+              </div>
+              <fieldset class="mt-6">
+                <legend class="hr-text contract-divider float-none mt-0 mb-6">
+                  Стоимость
+                </legend>
+                <div class="row g-3">
+                  <div class="col-12 col-md-4">
+                    <TextInput
+                      id="contract-monthly"
+                      v-model="monthlyPayment"
+                      inputmode="decimal"
+                      label="Ежемесячный платёж, ₽"
+                      required
+                      :readonly="signedFieldsLocked"
+                      :error="errors.monthlyPayment"
+                      :validation-error="validationErrors.monthlyPayment"
                     />
-                    <span class="form-check-label">
-                      Договор подписан
-                    </span>
-                  </label>
-                  <div
-                    v-if="errors.isSigned"
-                    id="contract-signed-error"
-                    class="text-danger mt-1"
-                    role="alert"
-                  >
-                    {{ errors.isSigned }}
+                  </div>
+                  <div class="col-12 col-md-4 form-checkbox-field">
+                    <label class="d-flex align-items-center gap-2 mb-0">
+                      <input
+                        v-model="securityMatchesMonthly"
+                        type="checkbox"
+                        class="form-check-input m-0"
+                        :disabled="disabled"
+                      />
+                      <span class="form-check-label">
+                        Обеспечительный платёж равен ежемесячному
+                      </span>
+                    </label>
+                  </div>
+                  <div class="col-12 col-md-4">
+                    <TextInput
+                      id="contract-security"
+                      v-model="form.securityPayment"
+                      inputmode="decimal"
+                      label="Обеспечительный платёж, ₽"
+                      required
+                      :disabled="disabled || securityMatchesMonthly"
+                      :error="errors.securityPayment"
+                      :validation-error="validationErrors.securityPayment"
+                    />
                   </div>
                 </div>
-              </div>
+              </fieldset>
+              <fieldset class="mt-6">
+                <legend class="hr-text contract-divider float-none mt-0 mb-6">
+                  Пролонгация
+                </legend>
+                <div class="row g-3">
+                  <div class="col-12 col-md-6 col-lg-3">
+                    <TextInput
+                      id="contract-end"
+                      v-model="form.expiryDate"
+                      type="date"
+                      label="Окончание аренды"
+                      required
+                      :readonly="disabled"
+                      :error="errors.expiryDate"
+                      :validation-error="validationErrors.expiryDate"
+                    />
+                  </div>
+                  <div class="col-12 col-md-6 col-lg-3 form-checkbox-field">
+                    <label class="d-flex align-items-center gap-2 mb-0">
+                      <input
+                        v-model="form.indexationOnRenewal"
+                        type="checkbox"
+                        class="form-check-input m-0"
+                        :disabled="disabled"
+                      />
+                      <span class="form-check-label">
+                        Индексация при перезаключении
+                      </span>
+                    </label>
+                  </div>
+                  <div class="col-12 col-md-6 col-lg-3">
+                    <TextInput
+                      id="contract-increase-date"
+                      v-model="form.increaseDate"
+                      type="date"
+                      label="Дата индексации"
+                      :readonly="disabled"
+                      :error="errors.increaseDate"
+                      :validation-error="validationErrors.increaseDate"
+                    />
+                  </div>
+                  <div class="col-12 col-md-6 col-lg-3">
+                    <TextInput
+                      id="contract-increase-percent"
+                      v-model="form.increasePercent"
+                      inputmode="decimal"
+                      label="Индексация, %"
+                      :readonly="disabled"
+                      :error="errors.increasePercent"
+                      :validation-error="validationErrors.increasePercent"
+                    />
+                  </div>
+                </div>
+              </fieldset>
+              <fieldset class="mt-6">
+                <legend class="hr-text contract-divider float-none mt-0 mb-6">
+                  Статус
+                </legend>
+                <div class="row g-3">
+                  <div class="col-12 col-md-6">
+                    <TextInput
+                      id="contract-space-name"
+                      v-model="form.spaceName"
+                      label="Название помещения"
+                      :placeholder="generatedSpaceName"
+                      :readonly="disabled || !newSpace"
+                      :error="errors.spaceName"
+                    />
+                  </div>
+                  <div class="col-12 col-md-6 form-checkbox-field">
+                    <label class="d-flex align-items-center gap-2 mb-0">
+                      <input
+                        id="contract-signed"
+                        v-model="form.isSigned"
+                        type="checkbox"
+                        class="form-check-input m-0"
+                        :disabled="disabled || record?.isSigned"
+                        :aria-invalid="!!errors.isSigned"
+                        :aria-describedby="signedErrorId"
+                      />
+                      <span class="form-check-label">
+                        Договор подписан
+                      </span>
+                    </label>
+                    <div
+                      v-if="errors.isSigned"
+                      id="contract-signed-error"
+                      class="text-danger mt-1"
+                      role="alert"
+                    >
+                      {{ errors.isSigned }}
+                    </div>
+                  </div>
+                </div>
+              </fieldset>
               <div class="d-flex flex-wrap gap-2 mt-3">
                 <button
-                  v-if="editable && auth.canManageRentalRegistry"
+                  v-if="auth.canManageRentalRegistry"
                   type="submit"
                   class="btn btn-primary"
                   :disabled="!canSave"
@@ -850,13 +906,13 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.contract-signature-field > label {
-  min-height: 2.5rem;
+.contract-divider {
+  color: color-mix(in oklab, var(--tblr-blue) 36%, var(--tblr-secondary));
+  --tblr-border-color: color-mix(in oklab, currentColor 55%, transparent);
 }
 
-@media (min-width: 768px) {
-  .contract-signature-field {
-    padding-top: 1.75rem;
-  }
+.contract-divider::before,
+.contract-divider::after {
+  height: 0.5px;
 }
 </style>
