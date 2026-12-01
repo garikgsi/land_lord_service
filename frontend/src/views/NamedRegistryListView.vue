@@ -13,6 +13,7 @@ import type { NamedRegistryProps } from '../types/components/NamedRegistry';
 
 const { fromTable } = useCreateNavigation();
 const props = defineProps<NamedRegistryProps>();
+const showDeleted = ref(false);
 const { api, errorText } = useApi();
 const auth = useAuthStore();
 const deleteEndpoint = computed(() =>
@@ -44,7 +45,10 @@ async function load() {
 
   try {
     const result = await api<RegistryList<NamedRecord>>(
-      '/api/' + props.kind + '?' + new URLSearchParams({ query: query.value }),
+      '/api/' + props.kind + '?' + new URLSearchParams({
+        ...(showDeleted.value ? { showDeleted: '1' } : {}),
+        query: query.value,
+      }),
       { signal: current.signal },
     );
 
@@ -93,6 +97,9 @@ onBeforeUnmount(() => {
   </div>
   <section class="card">
     <DataTable
+      v-model:show-deleted="showDeleted"
+      @visibility-changed="load()"
+      @restored="load()"
       :delete-endpoint="deleteEndpoint"
       @deleted="load"
       :rows="items"

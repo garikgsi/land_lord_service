@@ -22,12 +22,12 @@ final readonly class UnityProviderService
 
     public function present(UnityProvider $record): array
     {
-        return ['id' => $record->getId(), 'name' => $record->getName()];
+        return [...($record->isDeleted() ? ['isDeleted' => true] : []), 'id' => $record->getId(), 'name' => $record->getName()];
     }
 
     public function list(RegistryListQuery $input): array
     {
-        $query = $this->em->getRepository(UnityProvider::class)->createQueryBuilder('p');
+        $query = $this->em->getRepository(UnityProvider::class)->createQueryBuilder('p', showDeleted: $input->showDeleted);
 
         if ('' !== trim($input->query)) {
             $query->andWhere('LOWER(p.name) LIKE :query')->setParameter('query', '%'.mb_strtolower(trim($input->query)).'%');

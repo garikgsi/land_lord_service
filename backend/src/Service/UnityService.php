@@ -22,12 +22,12 @@ final readonly class UnityService
 
     public function present(Unity $record): array
     {
-        return ['id' => $record->getId(), 'name' => $record->getName(), 'useMeter' => $record->getUseMeter(), 'unit' => $record->getUnit()];
+        return [...($record->isDeleted() ? ['isDeleted' => true] : []), 'id' => $record->getId(), 'name' => $record->getName(), 'useMeter' => $record->getUseMeter(), 'unit' => $record->getUnit()];
     }
 
     public function list(UtilityListQuery $input): array
     {
-        $query = $this->em->getRepository(Unity::class)->createQueryBuilder('u');
+        $query = $this->em->getRepository(Unity::class)->createQueryBuilder('u', showDeleted: $input->showDeleted);
         if ('' !== trim($input->query)) {
             $query->andWhere('LOWER(u.name) LIKE :query')->setParameter('query', '%'.mb_strtolower(trim($input->query)).'%');
         }

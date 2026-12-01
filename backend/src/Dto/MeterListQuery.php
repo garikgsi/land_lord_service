@@ -23,6 +23,7 @@ final readonly class MeterListQuery
         #[Assert\Positive]
         public ?int $utilityId = null,
         public bool $objectOnly = false,
+        public bool $showDeleted = false,
     ) {
     }
 }

@@ -13,6 +13,8 @@ use Doctrine\ORM\Mapping as ORM;
 #[ORM\Index(name: 'idx_egrn_author', columns: ['author_id'])]
 class ObjectEgrnFile
 {
+    use HasDeletion;
+
     #[ORM\Id]
     #[ORM\GeneratedValue(strategy: 'IDENTITY')]
     #[ORM\Column]

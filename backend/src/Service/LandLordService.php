@@ -25,7 +25,7 @@ final readonly class LandLordService
 
     public function list(RegistryListQuery $input): array
     {
-        $query = $this->em->getRepository(LandLord::class)->createQueryBuilder('l');
+        $query = $this->em->getRepository(LandLord::class)->createQueryBuilder('l', showDeleted: $input->showDeleted);
         if ('' !== trim($input->query)) {
             $query->andWhere('LOWER(l.name) LIKE :search')
                 ->setParameter('search', '%'.mb_strtolower(trim($input->query)).'%');
@@ -40,7 +40,7 @@ final readonly class LandLordService
 
     public function present(LandLord $record): array
     {
-        return ['id' => $record->getId(), 'name' => $record->getName(), 'color' => $this->colors->color($record)];
+        return [...($record->isDeleted() ? ['isDeleted' => true] : []), 'id' => $record->getId(), 'name' => $record->getName(), 'color' => $this->colors->color($record)];
     }
 
     public function save(LandLordInput $input, ?LandLord $record = null): LandLord

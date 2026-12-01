@@ -24,12 +24,12 @@ final readonly class RenterService
 
     public function present(Renter $record): array
     {
-        return ['id' => $record->getId(), 'name' => $record->getName(), 'inn' => $record->getInn(), 'ownership' => $this->ownerships->present($record->getOwnership())];
+        return [...($record->isDeleted() ? ['isDeleted' => true] : []), 'id' => $record->getId(), 'name' => $record->getName(), 'inn' => $record->getInn(), 'ownership' => $this->ownerships->present($record->getOwnership())];
     }
 
     public function list(RegistryListQuery $input): array
     {
-        $query = $this->em->getRepository(Renter::class)->createQueryBuilder('r')->addSelect('o')->join('r.ownership', 'o');
+        $query = $this->em->getRepository(Renter::class)->createQueryBuilder('r', showDeleted: $input->showDeleted)->addSelect('o')->join('r.ownership', 'o');
         if ('' !== trim($input->query)) {
             $query->andWhere('LOWER(r.name) LIKE :query OR r.inn LIKE :query')->setParameter('query', '%'.mb_strtolower(trim($input->query)).'%');
         }

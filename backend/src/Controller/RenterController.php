@@ -7,11 +7,13 @@ namespace App\Controller;
 use App\Dto\RegistryListQuery;
 use App\Dto\RenterInput;
 use App\Entity\Renter;
+use App\Service\RegistryRestoration;
 use App\Service\RenterService;
 use OpenApi\Attributes as OA;
 use Symfony\Bridge\Doctrine\Attribute\MapEntity;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\JsonResponse;
+use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Attribute\MapQueryString;
 use Symfony\Component\HttpKernel\Attribute\MapRequestPayload;
 use Symfony\Component\Routing\Attribute\Route;
@@ -31,6 +33,10 @@ final class RenterController extends AbstractController
         RenterService $renters
     ): JsonResponse
     {
+        if ($input->showDeleted) {
+            $this->denyAccessUnlessGranted('ROLE_ADMIN');
+        }
+
         return $this->json($renters->list($input));
     }
 
@@ -94,5 +100,21 @@ final class RenterController extends AbstractController
         $records->remove($record);
 
         return new \Symfony\Component\HttpFoundation\Response(status: 204);
+    }
+
+    #[Route('/{id}/restore', requirements: ['id' => '\d+'], methods: ['POST'])]
+    #[IsGranted('ROLE_ADMIN')]
+    #[OA\Post(summary: 'Восстановить удалённую запись')]
+    #[OA\Response(response: 204, description: 'Запись активна')]
+    #[OA\Response(ref: '#/components/responses/Forbidden', response: 403)]
+    #[OA\Response(response: 409, description: 'Восстановлению препятствуют связанные записи')]
+    public function restore(
+        int $id,
+        RegistryRestoration $restoration
+    ): Response
+    {
+        $restoration->restore(Renter::class, $id);
+
+        return new Response(null, 204);
     }
 }

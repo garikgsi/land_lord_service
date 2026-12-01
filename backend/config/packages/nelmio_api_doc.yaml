@@ -25,6 +25,7 @@ nelmio_api_doc:
           type: object
           required: [id, date, name, canDelete]
           properties:
+            isDeleted: { type: boolean, default: false, description: "Помечена на удаление. В списках доступна администратору при showDeleted=1." }
             id: { type: integer }
             date: { type: string, format: date }
             name: { type: string }
@@ -45,6 +46,7 @@ nelmio_api_doc:
           type: object
           required: [id, object, unityProvider, expiryDate, contractNum, contractDate, isSuspended, status, unities, meterId, meters]
           properties:
+            isDeleted: { type: boolean, default: false, description: "Помечена на удаление. В списках доступна администратору при showDeleted=1." }
             id:
               type: integer
             object:
@@ -208,6 +210,7 @@ nelmio_api_doc:
             - useMeter
             - unit
           properties:
+            isDeleted: { type: boolean, default: false, description: "Помечена на удаление. В списках доступна администратору при showDeleted=1." }
             id:
               type: integer
             name:
@@ -223,6 +226,7 @@ nelmio_api_doc:
             - id
             - name
           properties:
+            isDeleted: { type: boolean, default: false, description: "Помечена на удаление. В списках доступна администратору при showDeleted=1." }
             id:
               type: integer
             name:
@@ -368,6 +372,7 @@ nelmio_api_doc:
             - installation
             - lastReading
           properties:
+            isDeleted: { type: boolean, default: false, description: "Помечена на удаление. В списках доступна администратору при showDeleted=1." }
             id:
               type: integer
             name:
@@ -690,6 +695,7 @@ nelmio_api_doc:
           type: "object"
           required: ["id", "name"]
           properties:
+            isDeleted: { type: boolean, default: false, description: "Помечена на удаление. В списках доступна администратору при showDeleted=1." }
             id:
               type: "integer"
             name:
@@ -712,6 +718,7 @@ nelmio_api_doc:
           type: "object"
           required: ["id", "name", "inn", "ownership"]
           properties:
+            isDeleted: { type: boolean, default: false, description: "Помечена на удаление. В списках доступна администратору при showDeleted=1." }
             id:
               type: "integer"
             name:
@@ -925,6 +932,7 @@ nelmio_api_doc:
           type: "object"
           required: ["id", "isSigned", "indexationOnRenewal", "contractNum", "contractDate", "expiryDate", "annulmentDate", "effectiveEnd", "monthlyPayment", "securityPayment", "increaseDate", "increasePercent", "space", "renter", "landLord", "contractType", "status", "canRecontract", "validFrom", "increaseIntervalMonths", "nextIndexationReminderDate", "lastIndexationDate", "attentionDates"]
           properties:
+            isDeleted: { type: boolean, default: false, description: "Помечена на удаление. В списках доступна администратору при showDeleted=1." }
             indexationOnRenewal:
               type: boolean
               description: Справочный признак индексации при перезаключении.
@@ -1200,6 +1208,7 @@ nelmio_api_doc:
           type: "object"
           required: ["id", "name", "sizeBytes", "createdAt"]
           properties:
+            isDeleted: { type: boolean, default: false, description: "Помечена на удаление. В списках доступна администратору при showDeleted=1." }
             id:
               type: "integer"
             name:
@@ -1230,6 +1239,7 @@ nelmio_api_doc:
           type: object
           required: [id, name, color]
           properties:
+            isDeleted: { type: boolean, default: false, description: "Помечена на удаление. В списках доступна администратору при showDeleted=1." }
             id: { type: integer }
             name: { type: string }
             color: { type: string, nullable: true, pattern: '^#[0-9a-fA-F]{6}$', example: '#c6cdf6', description: 'Необязательный цвет #RRGGBB; null — пастельный индиго. PUT без color сбрасывает выбор.' }
@@ -1237,6 +1247,7 @@ nelmio_api_doc:
           type: object
           required: [id, name, address, square, landLord, readingDay]
           properties:
+            isDeleted: { type: boolean, default: false, description: "Помечена на удаление. В списках доступна администратору при showDeleted=1." }
             id: { type: integer }
             name: { type: string }
             address: { type: string }

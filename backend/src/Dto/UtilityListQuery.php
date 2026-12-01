@@ -14,6 +14,7 @@ final readonly class UtilityListQuery
         public bool $meterOnly = false,
         #[Assert\Positive]
         public ?int $unityId = null,
+        public bool $showDeleted = false,
     ) {
     }
 }

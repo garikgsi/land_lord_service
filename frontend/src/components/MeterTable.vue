@@ -22,6 +22,7 @@ const { fromTable } = useCreateNavigation();
 const props = defineProps<MeterTableProps>();
 const auth = useAuthStore();
 const deleteEndpoint = computed(() => (auth.canManageMeters ? '/api/meters' : undefined));
+const showDeleted = ref(false);
 const { api, errorText } = useApi();
 const items = ref<Meter[]>([]);
 const rows = computed<MeterTableRow[]>(() =>
@@ -85,7 +86,7 @@ function rowRoute(row: Meter) {
 }
 
 function deleted() {
-  if (items.value.length === 1 && page.value > 1) page.value--;
+  if (!showDeleted.value && items.value.length === 1 && page.value > 1) page.value--;
 
   void load();
 }
@@ -99,6 +100,7 @@ async function load() {
   error.value = '';
 
   const params = new URLSearchParams({
+    ...(showDeleted.value ? { showDeleted: '1' } : {}),
     query: query.value,
     state: uninstalledOnly.value ? 'uninstalled' : state.value,
     page: String(page.value),
@@ -186,6 +188,9 @@ defineExpose({ reload: load });
     </button>
   </div>
   <DataTable
+    v-model:show-deleted="showDeleted"
+    @visibility-changed="changePage(1)"
+    @restored="load()"
     :delete-endpoint="deleteEndpoint"
     @deleted="deleted"
     :rows="rows"

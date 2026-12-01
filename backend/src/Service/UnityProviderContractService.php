@@ -41,7 +41,7 @@ final readonly class UnityProviderContractService
         }
         $status = null !== $contract->getExpiryDate() && $contract->getExpiryDate() < new \DateTimeImmutable('today') ? 'finished' : ($contract->isSuspended() ? 'suspended' : 'active');
 
-        return [
+        return [...($contract->isDeleted() ? ['isDeleted' => true] : []),
             'id' => $contract->getId(), 'contractNum' => $contract->getContractNum(),
             'contractDate' => $contract->getContractDate()?->format('Y-m-d'), 'expiryDate' => $contract->getExpiryDate()?->format('Y-m-d'),
             'isSuspended' => $contract->isSuspended(), 'status' => $status,
@@ -55,7 +55,7 @@ final readonly class UnityProviderContractService
 
     public function list(UnityProviderContractListQuery $input, ?int $objectId = null): array
     {
-        $query = $this->em->getRepository(UnityProviderContract::class)->createQueryBuilder('c')
+        $query = $this->em->getRepository(UnityProviderContract::class)->createQueryBuilder('c', showDeleted: $input->showDeleted)
             ->join('c.object', 'o')->join('c.unityProvider', 'p')->addSelect('o', 'p');
         if (null !== $objectId) {
             $query->andWhere('o.id = :object')->setParameter('object', $objectId);

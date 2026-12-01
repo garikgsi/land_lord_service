@@ -8,6 +8,7 @@ use App\Entity\ObjectEgrnFile;
 use App\Entity\RentalObject;
 use App\Entity\User;
 use App\Service\ObjectEgrnFileService;
+use App\Service\RegistryRestoration;
 use OpenApi\Attributes as OA;
 use Symfony\Bridge\Doctrine\Attribute\MapEntity;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
@@ -17,8 +18,10 @@ use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpFoundation\ResponseHeaderBag;
+use Symfony\Component\HttpKernel\Attribute\MapQueryParameter;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Security\Http\Attribute\CurrentUser;
+use Symfony\Component\Security\Http\Attribute\IsGranted;
 
 #[Route('/api/objects/{objectId}/egrn', requirements: ['objectId' => '\d+', 'id' => '\d+'])]
 #[OA\Tag(name: 'Объекты: ЕГРН')]
@@ -32,10 +35,16 @@ final class ObjectEgrnFileController extends AbstractController
         RentalObject $object,
         #[CurrentUser]
         User $user,
-        ObjectEgrnFileService $files
+        ObjectEgrnFileService $files,
+        #[MapQueryParameter]
+        bool $showDeleted = false
     ): JsonResponse
     {
-        return $this->json(['items' => array_map(fn (ObjectEgrnFile $file) => $this->present($file, $user), $files->list($object))]);
+        if ($showDeleted) {
+            $this->denyAccessUnlessGranted('ROLE_ADMIN');
+        }
+
+        return $this->json(['items' => array_map(fn (ObjectEgrnFile $file) => $this->present($file, $user), $files->list($object, $showDeleted))]);
     }
 
     #[Route('', methods: ['POST'])]
@@ -100,6 +109,23 @@ final class ObjectEgrnFileController extends AbstractController
 
     private function present(ObjectEgrnFile $file, User $user): array
     {
-        return ['id' => $file->getId(), 'date' => $file->date->format('Y-m-d'), 'name' => $file->name, 'canDelete' => $file->canDelete($user, $this->isGranted('ROLE_ADMIN'))];
+        return [...($file->isDeleted() ? ['isDeleted' => true] : []), 'id' => $file->getId(), 'date' => $file->date->format('Y-m-d'), 'name' => $file->name, 'canDelete' => $file->canDelete($user, $this->isGranted('ROLE_ADMIN'))];
+    }
+
+    #[Route('/{id}/restore', requirements: ['id' => '\d+'], methods: ['POST'])]
+    #[IsGranted('ROLE_ADMIN')]
+    #[OA\Post(summary: 'Восстановить удалённую запись')]
+    #[OA\Response(response: 204, description: 'Запись активна')]
+    #[OA\Response(ref: '#/components/responses/Forbidden', response: 403)]
+    #[OA\Response(response: 409, description: 'Восстановлению препятствуют связанные записи')]
+    public function restore(
+        int $id,
+        int $objectId,
+        RegistryRestoration $restoration
+    ): Response
+    {
+        $restoration->restore(ObjectEgrnFile::class, $id, $objectId);
+
+        return new Response(null, 204);
     }
 }

@@ -1202,3 +1202,9 @@ a:focus-visible {
     padding-top: 1.75rem;
   }
 }
+
+/* Keep the deleted state visible in both the table and mobile card layouts. */
+.data-table tr.data-table-deleted,
+.data-table tr.data-table-deleted > td {
+  background-color: var(--tblr-danger-bg-subtle, color-mix(in srgb, var(--tblr-danger) 12%, var(--tblr-bg-surface)));
+}

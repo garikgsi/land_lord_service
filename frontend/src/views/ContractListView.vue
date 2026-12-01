@@ -15,6 +15,7 @@ import type { RegistryList } from '../types/api/Registry';
 const { fromTable } = useCreateNavigation();
 const route = useRoute();
 const auth = useAuthStore();
+const showDeleted = ref(false);
 const { api, errorText } = useApi();
 const items = ref<Contract[]>([]);
 const query = ref('');
@@ -52,6 +53,7 @@ async function load() {
 
   const current = new AbortController();
   const params = new URLSearchParams({
+    ...(showDeleted.value ? { showDeleted: '1' } : {}),
     query: query.value,
     page: String(page.value),
     status: status.value,
@@ -152,6 +154,9 @@ onBeforeUnmount(() => {
   </div>
   <section class="card">
     <ContractTable
+      v-model:show-deleted="showDeleted"
+      @visibility-changed="changePage(1)"
+      @restored="load()"
       @deleted="load"
       :items="items"
       :total="total"

@@ -14,6 +14,7 @@ final readonly class RegistryListQuery
         public int $page = 1,
         #[Assert\Length(max: 120)]
         public string $query = '',
+        public bool $showDeleted = false,
     ) {
     }
 }

@@ -27,7 +27,7 @@ final readonly class RentalObjectService
 
     public function list(RegistryListQuery $input): array
     {
-        $query = $this->em->getRepository(RentalObject::class)->createQueryBuilder('r')
+        $query = $this->em->getRepository(RentalObject::class)->createQueryBuilder('r', showDeleted: $input->showDeleted)
             ->addSelect('l')->join('r.landLord', 'l');
         if ('' !== trim($input->query)) {
             $query->andWhere('LOWER(r.name) LIKE :search OR LOWER(r.address) LIKE :search OR LOWER(l.name) LIKE :search')
@@ -43,7 +43,7 @@ final readonly class RentalObjectService
 
     public function present(RentalObject $record): array
     {
-        return [
+        return [...($record->isDeleted() ? ['isDeleted' => true] : []),
             'id' => $record->getId(), 'name' => $record->getName(),
             'address' => $record->getAddress(), 'square' => $record->getSquare(),
             'landLord' => $this->landLords->present($record->getLandLord()),

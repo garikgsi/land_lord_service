@@ -19,10 +19,10 @@ class RegistryRepository extends EntityRepository
         return $criteria;
     }
 
-    public function createQueryBuilder(string $alias, ?string $indexBy = null): QueryBuilder
+    public function createQueryBuilder(string $alias, ?string $indexBy = null, bool $showDeleted = false): QueryBuilder
     {
         $query = parent::createQueryBuilder($alias, $indexBy);
-        if ($this->getClassMetadata()->hasField('isDeleted')) {
+        if (!$showDeleted && $this->getClassMetadata()->hasField('isDeleted')) {
             $query->andWhere($alias.'.isDeleted = false');
         }
 

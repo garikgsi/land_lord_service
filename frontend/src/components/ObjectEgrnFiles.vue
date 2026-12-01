@@ -12,6 +12,7 @@ import { dateError } from '../use/meterValidation';
 import { meterReadingDate } from '../use/meterReading';
 
 const props = defineProps<{ objectId: number }>();
+const showDeleted = ref(false);
 const { api, request, errorText } = useApi();
 const endpoint = computed(() => '/api/objects/' + props.objectId + '/egrn');
 const rows = ref<ObjectEgrnFile[]>([]);
@@ -53,7 +54,7 @@ async function load() {
   error.value = '';
 
   try {
-    rows.value = (await api<{ items: ObjectEgrnFile[] }>(endpoint.value)).items;
+    rows.value = (await api<{ items: ObjectEgrnFile[] }>(endpoint.value + (showDeleted.value ? '?showDeleted=1' : ''))).items;
   } catch (e) {
     error.value = errorText(e);
   } finally {
@@ -117,6 +118,9 @@ onMounted(load);
       </button>
     </div>
     <DataTable
+      v-model:show-deleted="showDeleted"
+      @visibility-changed="load()"
+      @restored="load()"
       :rows="rows"
       :columns="columns"
       caption="Документы ЕГРН"
@@ -142,12 +146,15 @@ onMounted(load);
       </template>
       <template #cell="{ row, column }">
         <a
-          v-if="column.key === 'name'"
+          v-if="column.key === 'name' && !row.isDeleted"
           :href="endpoint + '/' + row.id"
           @click.prevent="download(row)"
         >
           {{ row.name }}
         </a>
+        <template v-else-if="column.key === 'name'">
+          {{ row.name }}
+        </template>
         <template v-else-if="column.key === 'date'">
           {{ meterReadingDate(row.date) }}
         </template>

@@ -2,6 +2,7 @@ import type { RouteLocationRaw } from 'vue-router';
 
 export interface TableRecord {
   id: number | string;
+  isDeleted?: boolean;
 }
 
 export interface TableColumn<T extends TableRecord> {

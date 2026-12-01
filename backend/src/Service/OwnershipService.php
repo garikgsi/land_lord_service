@@ -22,12 +22,12 @@ final readonly class OwnershipService
 
     public function present(Ownership $record): array
     {
-        return ['id' => $record->getId(), 'name' => $record->getName()];
+        return [...($record->isDeleted() ? ['isDeleted' => true] : []), 'id' => $record->getId(), 'name' => $record->getName()];
     }
 
     public function list(RegistryListQuery $input): array
     {
-        $query = $this->em->getRepository(Ownership::class)->createQueryBuilder('r');
+        $query = $this->em->getRepository(Ownership::class)->createQueryBuilder('r', showDeleted: $input->showDeleted);
         if ('' !== trim($input->query)) {
             $query->andWhere('LOWER(r.name) LIKE :query')->setParameter('query', '%'.mb_strtolower(trim($input->query)).'%');
         }

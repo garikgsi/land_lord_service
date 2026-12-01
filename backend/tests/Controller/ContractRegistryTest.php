@@ -367,7 +367,7 @@ final class ContractRegistryTest extends WebTestCase
 
     public function testFilesArePrivateDownloadsAndOnlyWritersCanDelete(): void
     {
-        $created = $this->call('POST', '/api/contracts', $this->input());
+        $created = $this->call('POST', '/api/contracts', $this->input(['isSigned' => false]));
         $temporary = tempnam(sys_get_temp_dir(), 'contract-test-');
         file_put_contents($temporary, '<?php echo "not executable";');
         $this->client->request('POST', '/api/contracts/'.$created['id'].'/files', files: [
@@ -375,6 +375,7 @@ final class ContractRegistryTest extends WebTestCase
         ], server: ['HTTP_AUTHORIZATION' => 'Bearer '.$this->token]);
         $uploadStatus = $this->client->getResponse()->getStatusCode();
         $file = json_decode($this->client->getResponse()->getContent(), true, flags: JSON_THROW_ON_ERROR);
+        $stored = static::getContainer()->get(\App\Service\ContractFileService::class)->path($this->em->find(\App\Entity\ContractFile::class, $file['id']));
         $director = $this->token(['ROLE_DIRECTOR']);
         try {
             $this->client->request('GET', '/api/contract-files/'.$file['id'], server: ['HTTP_AUTHORIZATION' => 'Bearer '.$director]);
@@ -382,11 +383,25 @@ final class ContractRegistryTest extends WebTestCase
             $attachment = str_starts_with($this->client->getResponse()->headers->get('Content-Disposition'), 'attachment;');
             $this->call('DELETE', '/api/contract-files/'.$file['id'], token: $director);
             $denied = $this->client->getResponse()->getStatusCode();
-        } finally {
             $this->client->request('DELETE', '/api/contract-files/'.$file['id'], server: ['HTTP_AUTHORIZATION' => 'Bearer '.$this->token]);
+            self::assertResponseStatusCodeSame(204);
+            $path = '/api/contract-files/'.$file['id'];
+            self::assertCount(0, $this->call('GET', '/api/contracts/'.$created['id'].'/files')['items']);
+            self::assertTrue($this->call('GET', '/api/contracts/'.$created['id'].'/files?showDeleted=1')['items'][0]['isDeleted']);
+            $this->client->request('GET', $path, server: ['HTTP_AUTHORIZATION' => 'Bearer '.$director]);
+            self::assertResponseStatusCodeSame(404);
+            $this->client->request('POST', $path.'/restore', server: ['HTTP_AUTHORIZATION' => 'Bearer '.$this->token]);
+            self::assertResponseStatusCodeSame(204);
+            $this->client->request('GET', $path, server: ['HTTP_AUTHORIZATION' => 'Bearer '.$director]);
+            self::assertResponseIsSuccessful();
+            self::assertSame('<?php echo "not executable";', file_get_contents($this->client->getResponse()->getFile()->getPathname()));
+        } finally {
+            if (is_file($stored)) {
+                unlink($stored);
+            }
         }
 
-        self::assertSame([201, 'договор.php', 'application/octet-stream', true, 403, 204], [$uploadStatus, $file['name'], $type, $attachment, $denied, $this->client->getResponse()->getStatusCode()]);
+        self::assertSame([201, 'договор.php', 'application/octet-stream', true, 403], [$uploadStatus, $file['name'], $type, $attachment, $denied]);
     }
 
     public function testOversizedFileIsRejected(): void

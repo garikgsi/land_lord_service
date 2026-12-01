@@ -1,3 +1,4 @@
+import { createPinia } from 'pinia';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'vite';
@@ -18,6 +19,7 @@ test('DataTable paginates complete lists by default and preserves server pages',
           h(DataTable, { columns: [{ key: 'name', label: 'Name' }], caption: 'Records', ...props }),
       });
 
+      app.use(createPinia());
       app.use(router);
 
       return renderToString(app);

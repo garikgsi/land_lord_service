@@ -11,6 +11,7 @@ export interface ContractAttentionDates {
 }
 
 export interface Contract {
+  isDeleted?: boolean;
   id: number;
   validFrom: string | null;
   isSigned: boolean;

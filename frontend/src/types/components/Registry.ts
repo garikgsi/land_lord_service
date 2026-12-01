@@ -3,6 +3,7 @@ export interface RegistryProps {
 }
 
 export interface RegistryTableRow {
+  isDeleted?: boolean;
   id: number;
   name: string;
   address: string;

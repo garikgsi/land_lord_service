@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import DataTable from './ui/DataTable.vue';
-import DeleteConfirmModal from './ui/DeleteConfirmModal.vue';
 import { useAuthStore } from '../store/auth';
 import useApi from '../use/api';
 import type { ContractFile, ContractFileList } from '../types/models/ContractFile';
@@ -11,13 +10,13 @@ import type { TableColumn } from '../types/components/ui/DataTable';
 const props = defineProps<ContractFilesProps>();
 const auth = useAuthStore();
 const canManage = computed(() => auth.canManageRentalRegistry && !props.readonly);
+const deleteEndpoint = computed(() => (canManage.value ? '/api/contract-files' : undefined));
+const showDeleted = ref(false);
 const { api, request, errorText } = useApi();
 const files = ref<ContractFile[]>([]);
 const loading = ref(false);
 const saving = ref(false);
 const error = ref('');
-const pendingDelete = ref<ContractFile | null>(null);
-const deleteError = ref('');
 const input = ref<HTMLInputElement | null>(null);
 const rows = computed<ContractFileRow[]>(() =>
   files.value.map((file) => ({ ...file, sizeLabel: (file.sizeBytes / 1024).toFixed(1) + ' КБ' })),
@@ -25,7 +24,6 @@ const rows = computed<ContractFileRow[]>(() =>
 const columns: TableColumn<ContractFileRow>[] = [
   { key: 'name', label: 'Файл' },
   { key: 'sizeLabel', label: 'Размер' },
-  { key: 'actions', label: 'Действия' },
 ];
 let controller: AbortController | undefined;
 
@@ -37,7 +35,7 @@ async function load() {
   loading.value = true;
 
   try {
-    const result = await api<ContractFileList>('/api/contracts/' + props.contractId + '/files', {
+    const result = await api<ContractFileList>('/api/contracts/' + props.contractId + '/files' + (showDeleted.value ? '?showDeleted=1' : ''), {
       signal: current.signal,
     });
 
@@ -106,31 +104,6 @@ async function download(file: ContractFile) {
   }
 }
 
-function requestDelete(file: ContractFile) {
-  pendingDelete.value = file;
-  deleteError.value = '';
-}
-
-async function remove() {
-  const file = pendingDelete.value;
-
-  if (!file || saving.value || !canManage.value) return;
-
-  saving.value = true;
-  deleteError.value = '';
-
-  try {
-    await api('/api/contract-files/' + file.id, { method: 'DELETE' });
-    files.value = files.value.filter((entry) => entry.id !== file.id);
-    pendingDelete.value = null;
-    await load();
-  } catch (e) {
-    deleteError.value = errorText(e);
-  } finally {
-    saving.value = false;
-  }
-}
-
 onMounted(load);
 onBeforeUnmount(() => controller?.abort());
 defineExpose({ saving });
@@ -151,6 +124,11 @@ defineExpose({ saving });
     </button>
   </div>
   <DataTable
+    v-model:show-deleted="showDeleted"
+    @visibility-changed="load()"
+    @restored="load()"
+    :delete-endpoint="deleteEndpoint"
+    @deleted="load"
     :rows="rows"
     :columns="columns"
     caption="Файлы договора"
@@ -180,44 +158,15 @@ defineExpose({ saving });
         Добавить файлы
       </button>
     </template>
-    <template #cell="{ row, column }">
-      <template v-if="column.key === 'name'">
-        {{ row.name }}
-      </template>
-      <template v-else-if="column.key === 'sizeLabel'">
-        {{ row.sizeLabel }}
-      </template>
-      <div
-        v-else-if="column.key === 'actions'"
-        class="d-flex flex-wrap gap-2"
+    <template #rowActions="{ row }">
+      <button
+        type="button"
+        class="btn btn-sm"
+        :disabled="saving"
+        @click.stop="download(row)"
       >
-        <button
-          type="button"
-          class="btn btn-sm"
-          :disabled="saving"
-          @click.stop="download(row)"
-        >
-          Скачать
-        </button>
-        <button
-          v-if="canManage"
-          type="button"
-          class="btn btn-sm text-danger"
-          :disabled="saving"
-          @click.stop="requestDelete(row)"
-        >
-          Удалить
-        </button>
-      </div>
+        Скачать
+      </button>
     </template>
   </DataTable>
-  <DeleteConfirmModal
-    v-if="pendingDelete"
-    title="Удалить файл?"
-    :item-name="pendingDelete.name"
-    :busy="saving"
-    :error="deleteError"
-    @confirm="remove"
-    @cancel="pendingDelete = null"
-  />
 </template>

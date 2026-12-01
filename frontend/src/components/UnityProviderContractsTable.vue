@@ -35,6 +35,7 @@ const auth = useAuthStore();
 const deleteEndpoint = computed(() =>
   auth.canManageRentalRegistry && !props.dashboard ? '/api/unity-provider-contracts' : undefined,
 );
+const showDeleted = ref(false);
 const { api, errorText } = useApi();
 const items = ref<UnityProviderContract[]>([]);
 const page = ref(1);
@@ -134,7 +135,7 @@ function rowRoute(row: UnityProviderContractRow) {
 }
 
 function deleted() {
-  if (items.value.length === 1 && page.value > 1) page.value--;
+  if (!showDeleted.value && items.value.length === 1 && page.value > 1) page.value--;
 
   void load();
 }
@@ -166,6 +167,8 @@ async function load(value = page.value) {
       ? '/api/objects/' + props.objectId + '/unity-provider-contracts'
       : '/api/unity-provider-contracts';
     const params = new URLSearchParams({ page: String(page.value) });
+
+    if (showDeleted.value) params.set('showDeleted', '1');
 
     if (props.unityProviderId || providerId.value)
       params.set('unityProviderId', String(props.unityProviderId ?? providerId.value));
@@ -213,6 +216,9 @@ onBeforeRouteLeave(() => !auth.user || !readingModal.value?.saving);
     </button>
   </div>
   <DataTable
+    v-model:show-deleted="showDeleted"
+    @visibility-changed="load(1)"
+    @restored="load()"
     :delete-endpoint="deleteEndpoint"
     @deleted="deleted"
     :rows="rows"

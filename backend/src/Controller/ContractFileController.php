@@ -8,6 +8,7 @@ use App\Entity\Contract;
 use App\Entity\ContractFile;
 use App\Exception\InputException;
 use App\Service\ContractFileService;
+use App\Service\RegistryRestoration;
 use OpenApi\Attributes as OA;
 use Symfony\Bridge\Doctrine\Attribute\MapEntity;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
@@ -15,7 +16,9 @@ use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\File\UploadedFile;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpFoundation\ResponseHeaderBag;
+use Symfony\Component\HttpKernel\Attribute\MapQueryParameter;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Security\Http\Attribute\IsGranted;
 
@@ -28,10 +31,16 @@ final class ContractFileController extends AbstractController
     public function list(
         #[MapEntity(id: 'id')]
         Contract $contract,
-        ContractFileService $files
+        ContractFileService $files,
+        #[MapQueryParameter]
+        bool $showDeleted = false
     ): JsonResponse
     {
-        return $this->json($files->list($contract));
+        if ($showDeleted) {
+            $this->denyAccessUnlessGranted('ROLE_ADMIN');
+        }
+
+        return $this->json($files->list($contract, $showDeleted));
     }
 
     #[Route('/api/contracts/{id}/files', requirements: ['id' => '\\d+'], methods: ['POST'])]
@@ -89,5 +98,21 @@ final class ContractFileController extends AbstractController
         $files->delete($file);
 
         return $this->json(null, 204);
+    }
+
+    #[Route('/api/contract-files/{id}/restore', requirements: ['id' => '\d+'], methods: ['POST'])]
+    #[IsGranted('ROLE_ADMIN')]
+    #[OA\Post(summary: 'Восстановить удалённую запись')]
+    #[OA\Response(response: 204, description: 'Запись активна')]
+    #[OA\Response(ref: '#/components/responses/Forbidden', response: 403)]
+    #[OA\Response(response: 409, description: 'Восстановлению препятствуют связанные записи')]
+    public function restore(
+        int $id,
+        RegistryRestoration $restoration
+    ): Response
+    {
+        $restoration->restore(ContractFile::class, $id);
+
+        return new Response(null, 204);
     }
 }

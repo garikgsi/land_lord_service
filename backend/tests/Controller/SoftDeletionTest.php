@@ -79,7 +79,9 @@ final class SoftDeletionTest extends WebTestCase
     public function testSignedContractIsProtectedAndDeletingSuccessorKeepsSharedSpace(): void
     {
         $body = $this->input();
-        $first = $this->call('POST', '/api/contracts', [...$body, 'isSigned' => true]);
+        $sign = [...$body, 'isSigned' => true];
+        $preview = $this->call('POST', '/api/contracts/signing-preview', $sign);
+        $first = $this->call('POST', '/api/contracts', [...$sign, 'signingConfirmation' => $preview['confirmation']]);
         $this->call('DELETE', '/api/contracts/'.$first['id']);
         $protected = $this->client->getResponse()->getStatusCode();
         $next = $this->call('POST', '/api/contracts', [...$body, 'previousContractId' => $first['id'], 'contractDate' => '2027-12-01', 'expiryDate' => '2028-11-30']);
@@ -104,4 +106,75 @@ final class SoftDeletionTest extends WebTestCase
 
         self::assertSame([204, true, 0, 409], [$status, $marked, $list['total'], $this->client->getResponse()->getStatusCode()]);
     }
+
+    public function testOnlyAdminCanListAndRestoreDeletedDraftAndItsSpace(): void
+    {
+        $body = $this->input();
+        $draft = $this->call('POST', '/api/contracts', $body);
+        $path = '/api/contracts/'.$draft['id'];
+        $list = '/api/contracts?showDeleted=1&query=SIGN-1';
+        $this->call('DELETE', $path);
+
+        $this->call('GET', $list);
+        self::assertResponseStatusCodeSame(403);
+        $this->call('POST', $path.'/restore');
+        self::assertResponseStatusCodeSame(403);
+
+        $admin = new User(bin2hex(random_bytes(8)).'@restore.test');
+        $admin->setRoles(['ROLE_ADMIN']);
+        $admin->setActive(true);
+        $this->token = bin2hex(random_bytes(32));
+        $this->em->persist($admin);
+        $this->em->persist(new AccessToken($admin, $this->token, new \DateTimeImmutable('+1 hour')));
+        $this->em->flush();
+        $result = $this->call('GET', $list);
+        self::assertResponseIsSuccessful();
+        self::assertSame(1, $result['total']);
+        self::assertTrue($result['items'][0]['isDeleted']);
+        $this->call('POST', $path.'/restore');
+        self::assertResponseStatusCodeSame(204);
+        self::assertSame($draft['space']['id'], $this->call('GET', $path)['space']['id']);
+        self::assertSame('60', $this->call('GET', '/api/objects/'.$body['objectId'].'/spaces')['availableSquare']);
+    }
+
+    public function testRestoringDraftWithInsufficientSpaceRollsBackBothFlags(): void
+    {
+        $this->actor->setRoles(['ROLE_ADMIN']);
+        $this->em->flush();
+        $body = $this->input();
+        $draft = $this->call('POST', '/api/contracts', $body);
+        $path = '/api/contracts/'.$draft['id'];
+        $this->call('DELETE', $path);
+        $this->call('POST', '/api/contracts', [...$body, 'square' => '90', 'contractNum' => 'Occupied']);
+        $this->call('POST', $path.'/restore');
+        self::assertResponseStatusCodeSame(422);
+        self::assertSame(['contract_deleted' => true, 'space_deleted' => true], $this->em->getConnection()->fetchAssociative(
+            'SELECT c.is_deleted AS contract_deleted, s.is_deleted AS space_deleted FROM contracts c JOIN spaces s ON s.id = c.space_id WHERE c.id = ?', [$draft['id']],
+        ));
+    }
+
+    public function testRestoreRequiresActiveParentAndKeepsOriginalId(): void
+    {
+        $this->actor->setRoles(['ROLE_ADMIN']);
+        $this->em->flush();
+        $owner = $this->call('POST', '/api/land-lords', ['name' => 'Restore owner']);
+        $object = $this->call('POST', '/api/objects', ['name' => 'Restore office', 'address' => 'Адрес', 'square' => '12.5', 'landLordId' => $owner['id']]);
+        $objectPath = '/api/objects/'.$object['id'];
+        $ownerPath = '/api/land-lords/'.$owner['id'];
+        $this->call('DELETE', $objectPath);
+        $this->call('DELETE', $ownerPath);
+        $this->call('POST', $objectPath.'/restore');
+        self::assertResponseStatusCodeSame(409);
+        $list = $this->call('GET', '/api/objects?query=Restore&showDeleted=1');
+        self::assertSame([$object['id']], array_column($list['items'], 'id'));
+        self::assertTrue($list['items'][0]['isDeleted']);
+        $this->call('POST', $ownerPath.'/restore');
+        self::assertResponseStatusCodeSame(204);
+        $this->call('POST', $objectPath.'/restore');
+        self::assertResponseStatusCodeSame(204);
+        $this->call('POST', $objectPath.'/restore');
+        self::assertResponseStatusCodeSame(204);
+        self::assertSame($object['id'], $this->call('GET', $objectPath)['id']);
+    }
+
 }

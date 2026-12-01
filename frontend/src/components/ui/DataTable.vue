@@ -1,6 +1,7 @@
 <script setup lang="ts" generic="T extends TableRecord">
 import { computed, shallowRef, ref } from 'vue';
-import { IconTrash } from '@tabler/icons-vue';
+import { useAuthStore } from '../../store/auth';
+import { IconRestore, IconTrash } from '@tabler/icons-vue';
 import Pagination from './Pagination.vue';
 import DeleteConfirmModal from './DeleteConfirmModal.vue';
 import useApi from '../../use/api';
@@ -19,13 +20,47 @@ const props = withDefaults(defineProps<DataTableProps<T>>(), {
   clientPagination: undefined,
   emptyText: 'Записи не найдены.',
 });
-const emit = defineEmits<{ pageChange: [page: number]; deleted: [row: T] }>();
+const showDeleted = defineModel<boolean>('showDeleted', { default: false });
+const auth = useAuthStore();
+const emit = defineEmits<{
+  pageChange: [page: number];
+  deleted: [row: T];
+  restored: [];
+  visibilityChanged: [];
+}>();
 
 const slots = defineSlots<DataTableSlots<T>>();
 const router = useRouter();
 const { fromTable } = useCreateNavigation();
 const selected = shallowRef<T | null>(null);
 const deleting = ref(false);
+const restoring = ref(false);
+const restoreError = ref('');
+const canRestore = computed(() => auth.isAdmin && !!props.deleteEndpoint);
+
+function toggleDeleted() {
+  localPage.value = 1;
+  showDeleted.value = !showDeleted.value;
+  restoreError.value = '';
+  emit('visibilityChanged');
+}
+
+async function restore(row: T) {
+  if (!canRestore.value || restoring.value) return;
+
+  restoring.value = true;
+  restoreError.value = '';
+
+  try {
+    await api(props.deleteEndpoint + '/' + row.id + '/restore', { method: 'POST' });
+    emit('restored');
+  } catch (error) {
+    restoreError.value = errorText(error);
+  } finally {
+    restoring.value = false;
+  }
+}
+
 const deleteError = ref('');
 const { api, errorText } = useApi();
 const localPage = ref(1);
@@ -87,10 +122,10 @@ const tableRows = computed(() =>
   visibleRows.value.map((record) => ({
     record,
     key: record.id,
-    clickable: !!(props.rowRoute || props.rowAction) && !props.loading,
-    tabIndex: (props.rowRoute || props.rowAction) && !props.loading ? 0 : undefined,
+    clickable: !!(props.rowRoute || props.rowAction) && !props.loading && !record.isDeleted,
+    tabIndex: (props.rowRoute || props.rowAction) && !props.loading && !record.isDeleted ? 0 : undefined,
     label:
-      props.rowRoute || props.rowAction
+      !record.isDeleted && (props.rowRoute || props.rowAction)
         ? (props.rowLabel?.(record) ?? 'Открыть карточку записи')
         : undefined,
   })),
@@ -114,7 +149,7 @@ function cellValue(row: T, column: TableColumn<T>) {
 }
 
 function openRow(row: T) {
-  if (props.loading) return;
+  if (props.loading || row.isDeleted) return;
 
   if (props.rowAction) {
     props.rowAction(row);
@@ -162,12 +197,31 @@ function rowKeydown(event: KeyboardEvent, row: T) {
 
 <template>
   <div class="card-header data-table-header">
-    <div class="data-table-header-content">
+    <div
+      class="data-table-header-content"
+      :class="{ 'flex-wrap flex-md-nowrap': canRestore }"
+    >
       <slot name="header">
         <h2 class="card-title">
           {{ caption }}
         </h2>
       </slot>
+      <label
+        v-if="canRestore"
+        class="form-check form-switch flex-shrink-0 text-nowrap mt-2 mb-0"
+      >
+        <input
+          type="checkbox"
+          class="form-check-input"
+          role="switch"
+          :checked="showDeleted"
+          :disabled="loading || deleting || restoring"
+          @change="toggleDeleted"
+        />
+        <span class="form-check-label">
+          Показывать удаленные
+        </span>
+      </label>
     </div>
     <div
       v-if="$slots.actions"
@@ -176,6 +230,13 @@ function rowKeydown(event: KeyboardEvent, row: T) {
       <slot name="actions">
       </slot>
     </div>
+  </div>
+  <div
+    v-if="restoreError"
+    class="alert alert-danger m-3"
+    role="alert"
+  >
+    {{ restoreError }}
   </div>
   <div class="table-responsive data-table-container">
     <table
@@ -211,7 +272,7 @@ function rowKeydown(event: KeyboardEvent, row: T) {
           v-for="entry in tableRows"
           :key="entry.key"
           role="row"
-          :class="{ 'data-table-row': entry.clickable }"
+          :class="{ 'data-table-row': entry.clickable, 'data-table-deleted': entry.record.isDeleted }"
           :tabindex="entry.tabIndex"
           :aria-label="entry.label"
           @click="rowClicked($event, entry.record)"
@@ -225,6 +286,12 @@ function rowKeydown(event: KeyboardEvent, row: T) {
             :class="[column.class, { 'data-table-primary': index === 0 }]"
           >
             <div class="data-table-cell">
+              <span
+                v-if="index === 0 && entry.record.isDeleted"
+                class="small fw-semibold text-danger-emphasis me-2"
+              >
+                Удалено
+              </span>
               <slot
                 name="cell"
                 :row="entry.record"
@@ -240,14 +307,28 @@ function rowKeydown(event: KeyboardEvent, row: T) {
             class="text-end"
           >
             <div class="d-inline-flex align-items-center gap-1 text-nowrap">
+              <button
+                v-if="entry.record.isDeleted && canRestore"
+                type="button"
+                class="btn btn-sm"
+                :disabled="loading || restoring"
+                @click.stop="restore(entry.record)"
+              >
+                <IconRestore
+                  :size="16"
+                  aria-hidden="true"
+                />
+                Восстановить
+              </button>
               <slot
+                v-if="!entry.record.isDeleted"
                 name="rowActions"
                 :row="entry.record"
               />
               <button
                 type="button"
                 class="btn btn-sm btn-icon text-danger"
-                v-if="deleteEndpoint && (!deleteAllowed || deleteAllowed(entry.record))"
+                v-if="!entry.record.isDeleted && deleteEndpoint && (!deleteAllowed || deleteAllowed(entry.record))"
                 aria-label="Удалить запись"
                 title="Удалить"
                 :disabled="loading || deleting"

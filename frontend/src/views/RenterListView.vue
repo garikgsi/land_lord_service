@@ -13,6 +13,7 @@ import type { TableColumn } from '../types/components/ui/DataTable';
 const { fromTable } = useCreateNavigation();
 const auth = useAuthStore();
 const deleteEndpoint = computed(() => (auth.canManageRentalRegistry ? '/api/renters' : undefined));
+const showDeleted = ref(false);
 const { api, errorText } = useApi();
 const items = ref<Renter[]>([]);
 const query = ref('');
@@ -33,7 +34,7 @@ function rowRoute(row: Renter) {
 }
 
 function deleted() {
-  if (items.value.length === 1 && page.value > 1) page.value--;
+  if (!showDeleted.value && items.value.length === 1 && page.value > 1) page.value--;
 
   void load();
 }
@@ -48,7 +49,11 @@ async function load() {
 
   try {
     const result = await api<RegistryList<Renter>>(
-      '/api/renters?' + new URLSearchParams({ query: query.value, page: String(page.value) }),
+      '/api/renters?' + new URLSearchParams({
+        ...(showDeleted.value ? { showDeleted: '1' } : {}),
+        query: query.value,
+        page: String(page.value),
+      }),
       { signal: current.signal },
     );
 
@@ -104,6 +109,9 @@ onBeforeUnmount(() => {
   </div>
   <section class="card">
     <DataTable
+      v-model:show-deleted="showDeleted"
+      @visibility-changed="changePage(1)"
+      @restored="load()"
       :delete-endpoint="deleteEndpoint"
       @deleted="deleted"
       :rows="items"

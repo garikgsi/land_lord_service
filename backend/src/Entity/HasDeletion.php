@@ -16,6 +16,11 @@ trait HasDeletion
         return $this->isDeleted;
     }
 
+    public function restore(): void
+    {
+        $this->isDeleted = false;
+    }
+
     public function markDeleted(): void
     {
         $this->isDeleted = true;

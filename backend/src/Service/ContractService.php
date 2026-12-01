@@ -69,7 +69,7 @@ final readonly class ContractService
         $today = new \DateTimeImmutable('today');
         $status = $end < $record->getContractDate() ? 'cancelled' : ($end < $today ? 'finished' : ($record->getContractDate() > $today ? 'upcoming' : 'active'));
 
-        return [
+        return [...($record->isDeleted() ? ['isDeleted' => true] : []),
             'validFrom' => $record->getValidFrom()?->format('Y-m-d\TH:i:s.u\Z'),
             'isSigned' => $record->isSigned(),
             'indexationOnRenewal' => $record->isIndexationOnRenewal(),
@@ -92,7 +92,7 @@ final readonly class ContractService
 
     public function list(ContractListQuery $input): array
     {
-        $query = $this->em->getRepository(Contract::class)->createQueryBuilder('c')
+        $query = $this->em->getRepository(Contract::class)->createQueryBuilder('c', showDeleted: $input->showDeleted)
             ->addSelect('s', 'o', 'r', 't', 'l', 'w')->join('c.space', 's')->join('s.object', 'o')
             ->join('c.renter', 'r')->join('r.ownership', 'w')->join('c.contractType', 't')->join('c.landLord', 'l');
         if ('' !== trim($input->query)) {
@@ -315,6 +315,27 @@ final readonly class ContractService
             $record->markDeleted();
             $this->em->flush();
             $this->spaces->removeIfUnused($record->getSpace());
+            $this->em->flush();
+
+            return $record;
+        });
+    }
+
+    public function restore(Contract $record): void
+    {
+        $this->withLockedContract($record, function () use ($record): Contract {
+            if (!$record->isDeleted()) {
+                return $record;
+            }
+            $space = $record->getSpace();
+            $object = $space->getObject();
+            SoftDeletionGuard::assertActive($this->em, $object, $record->getLandLord(), $record->getRenter(), $record->getContractType());
+            if ($object->getLandLord() !== $record->getLandLord()) {
+                throw new ConflictHttpException('Арендодатель объекта изменился.');
+            }
+            $this->validatePeriods($space, $record->getContractDate(), $record->getExpiryDate(), $record->getAnnulmentDate(), $record->getId());
+            $space->restore();
+            $record->restore();
             $this->em->flush();
 
             return $record;

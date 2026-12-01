@@ -35,7 +35,11 @@ final class ObjectEgrnFileTest extends TestCase
             self::assertFalse($file->canDelete($other, false));
             self::assertTrue($file->canDelete($other, true));
             $service->delete($file);
-            self::assertFileDoesNotExist($path);
+            self::assertTrue($file->isDeleted());
+            self::assertFileExists($path);
+            $file->restore();
+            self::assertFalse($file->isDeleted());
+            self::assertSame('sample document', file_get_contents($service->path($file)));
         } finally {
             $fs->remove($dir);
         }

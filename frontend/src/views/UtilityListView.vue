@@ -15,6 +15,7 @@ const { fromTable } = useCreateNavigation();
 const props = defineProps<UtilityRegistryProps>();
 const auth = useAuthStore();
 const deleteEndpoint = computed(() => (auth.canManageMeters ? '/api/' + props.kind : undefined));
+const showDeleted = ref(false);
 const { api, errorText } = useApi();
 const items = ref<(Unity | UnityProvider)[]>([]);
 const query = ref('');
@@ -50,7 +51,10 @@ async function load() {
 
   try {
     const result = await api<RegistryList<Unity | UnityProvider>>(
-      '/api/' + props.kind + '?' + new URLSearchParams({ query: query.value }),
+      '/api/' + props.kind + '?' + new URLSearchParams({
+        ...(showDeleted.value ? { showDeleted: '1' } : {}),
+        query: query.value,
+      }),
     );
 
     items.value = result.items;
@@ -79,6 +83,9 @@ onMounted(load);
   </div>
   <section class="card">
     <DataTable
+      v-model:show-deleted="showDeleted"
+      @visibility-changed="load()"
+      @restored="load()"
       :delete-endpoint="deleteEndpoint"
       @deleted="load"
       :rows="items"

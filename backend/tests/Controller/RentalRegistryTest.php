@@ -76,6 +76,7 @@ final class RentalRegistryTest extends WebTestCase
         $author = $this->token(['ROLE_ACCOUNTANT']);
         $viewer = $this->token(['ROLE_TECHNICIAN']);
         $ids = [];
+        $paths = [];
         try {
             foreach (['2026-05-10', '2026-11-29'] as $date) {
                 $temporary = tempnam(sys_get_temp_dir(), 'egrn-');
@@ -84,7 +85,9 @@ final class RentalRegistryTest extends WebTestCase
                     $file = new \Symfony\Component\HttpFoundation\File\UploadedFile($temporary, 'Выписка.docx', test: true);
                     $this->client->request('POST', $path, ['date' => $date], ['file' => $file], ['HTTP_AUTHORIZATION' => 'Bearer '.$author]);
                     self::assertResponseStatusCodeSame(201);
-                    $ids[] = json_decode($this->client->getResponse()->getContent(), true, flags: JSON_THROW_ON_ERROR)['id'];
+                    $id = json_decode($this->client->getResponse()->getContent(), true, flags: JSON_THROW_ON_ERROR)['id'];
+                    $ids[] = $id;
+                    $paths[] = static::getContainer()->get(\App\Service\ObjectEgrnFileService::class)->path($this->em->find(\App\Entity\ObjectEgrnFile::class, $id));
                 } finally {
                     if (is_file($temporary)) {
                         unlink($temporary);
@@ -103,15 +106,28 @@ final class RentalRegistryTest extends WebTestCase
             self::assertResponseStatusCodeSame(404);
             $this->client->request('DELETE', $path.'/'.$ids[0], server: ['HTTP_AUTHORIZATION' => 'Bearer '.$viewer]);
             self::assertResponseStatusCodeSame(403);
-            foreach ([$author, $this->token] as $token) {
-                $this->client->request('DELETE', $path.'/'.$ids[0], server: ['HTTP_AUTHORIZATION' => 'Bearer '.$token]);
+            foreach ($ids as $index => $id) {
+                $this->client->request('DELETE', $path.'/'.$id, server: ['HTTP_AUTHORIZATION' => 'Bearer '.(0 === $index ? $author : $this->token)]);
                 self::assertResponseStatusCodeSame(204);
-                array_shift($ids);
             }
             self::assertSame([], $this->call('GET', $path)['items']);
+            self::assertSame([true, true], array_column($this->call('GET', $path.'?showDeleted=1')['items'], 'isDeleted'));
+            $this->client->request('GET', $path.'/'.$ids[0], server: ['HTTP_AUTHORIZATION' => 'Bearer '.$viewer]);
+            self::assertResponseStatusCodeSame(404);
+            $this->client->request('POST', $path.'/'.$ids[0].'/restore', server: ['HTTP_AUTHORIZATION' => 'Bearer '.$author]);
+            self::assertResponseStatusCodeSame(403);
+            $this->client->request('POST', '/api/objects/'.$otherObject['id'].'/egrn/'.$ids[0].'/restore', server: ['HTTP_AUTHORIZATION' => 'Bearer '.$this->token]);
+            self::assertResponseStatusCodeSame(404);
+            $this->client->request('POST', $path.'/'.$ids[0].'/restore', server: ['HTTP_AUTHORIZATION' => 'Bearer '.$this->token]);
+            self::assertResponseStatusCodeSame(204);
+            $this->client->request('GET', $path.'/'.$ids[0], server: ['HTTP_AUTHORIZATION' => 'Bearer '.$viewer]);
+            self::assertResponseIsSuccessful();
+            self::assertSame('test 2026-05-10', file_get_contents($this->client->getResponse()->getFile()->getPathname()));
         } finally {
-            foreach ($ids as $id) {
-                $this->client->request('DELETE', $path.'/'.$id, server: ['HTTP_AUTHORIZATION' => 'Bearer '.$this->token]);
+            foreach ($paths as $stored) {
+                if (is_file($stored)) {
+                    unlink($stored);
+                }
             }
         }
     }

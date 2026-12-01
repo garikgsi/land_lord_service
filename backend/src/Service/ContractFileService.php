@@ -27,12 +27,12 @@ final readonly class ContractFileService
 
     public function present(ContractFile $file): array
     {
-        return ['id' => $file->getId(), 'name' => $file->getOriginalName(), 'sizeBytes' => $file->getSizeBytes(), 'createdAt' => $file->getCreatedAt()->format(DATE_ATOM)];
+        return [...($file->isDeleted() ? ['isDeleted' => true] : []), 'id' => $file->getId(), 'name' => $file->getOriginalName(), 'sizeBytes' => $file->getSizeBytes(), 'createdAt' => $file->getCreatedAt()->format(DATE_ATOM)];
     }
 
-    public function list(Contract $contract): array
+    public function list(Contract $contract, bool $showDeleted = false): array
     {
-        return ['items' => array_map($this->present(...), $this->em->getRepository(ContractFile::class)->findBy(['contract' => $contract], ['id' => 'DESC']))];
+        return ['items' => array_map($this->present(...), $this->em->getRepository(ContractFile::class)->createQueryBuilder('f', showDeleted: $showDeleted)->andWhere('f.contract = :contract')->setParameter('contract', $contract)->orderBy('f.id', 'DESC')->getQuery()->getResult())];
     }
 
     public function store(Contract $contract, ?UploadedFile $upload): ContractFile
@@ -71,9 +71,7 @@ final readonly class ContractFileService
 
     public function delete(ContractFile $file): void
     {
-        $path = $this->directory.'/'.$file->getStorageName();
-        $this->em->remove($file);
+        $file->markDeleted();
         $this->em->flush();
-        $this->files->remove($path);
     }
 }

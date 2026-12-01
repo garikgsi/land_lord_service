@@ -31,7 +31,7 @@ final readonly class MeterService
     {
         $installation = $this->installations->present($meter);
 
-        return [
+        return [...($meter->isDeleted() ? ['isDeleted' => true] : []),
             'id' => $meter->getId(), 'name' => $meter->getUtility()->getName().' · '.($meter->getSerialNumber() ?? '#'.$meter->getId()),
             'utility' => $this->unities->present($meter->getUtility()),
             'model' => $meter->getModel(), 'comment' => $meter->getComment(),
@@ -45,7 +45,7 @@ final readonly class MeterService
 
     public function list(MeterListQuery $input): array
     {
-        $query = $this->em->getRepository(Meter::class)->createQueryBuilder('m')
+        $query = $this->em->getRepository(Meter::class)->createQueryBuilder('m', showDeleted: $input->showDeleted)
             ->join('m.utility', 'u')->addSelect('u')
             ->leftJoin(ObjectMeter::class, 'om', 'WITH', 'om.meter = m')->leftJoin('om.object', 'o')
             ->leftJoin(SpaceMeter::class, 'sm', 'WITH', 'sm.meter = m')->leftJoin('sm.space', 's')->leftJoin('s.object', 'so');

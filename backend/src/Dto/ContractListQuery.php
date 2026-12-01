@@ -27,6 +27,7 @@ final readonly class ContractListQuery
         public ?string $expiryTo = null,
         #[Assert\Choice(choices: ['all', 'active', 'upcoming', 'finished', 'cancelled'])]
         public string $status = 'all',
+        public bool $showDeleted = false,
     ) {
     }
 

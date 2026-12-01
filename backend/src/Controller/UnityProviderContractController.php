@@ -8,12 +8,14 @@ use App\Dto\UnityProviderContractInput;
 use App\Dto\UnityProviderContractListQuery;
 use App\Entity\RentalObject;
 use App\Entity\UnityProviderContract;
+use App\Service\RegistryRestoration;
 use App\Service\UnityProviderContractService;
 use Nelmio\ApiDocBundle\Attribute\Model;
 use OpenApi\Attributes as OA;
 use Symfony\Bridge\Doctrine\Attribute\MapEntity;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\JsonResponse;
+use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Attribute\MapQueryString;
 use Symfony\Component\HttpKernel\Attribute\MapRequestPayload;
 use Symfony\Component\Routing\Attribute\Route;
@@ -31,6 +33,10 @@ final class UnityProviderContractController extends AbstractController
         UnityProviderContractService $contracts
     ): JsonResponse
     {
+        if ($input->showDeleted) {
+            $this->denyAccessUnlessGranted('ROLE_ADMIN');
+        }
+
         return $this->json($contracts->list($input));
     }
 
@@ -45,6 +51,10 @@ final class UnityProviderContractController extends AbstractController
         UnityProviderContractService $contracts
     ): JsonResponse
     {
+        if ($input->showDeleted) {
+            $this->denyAccessUnlessGranted('ROLE_ADMIN');
+        }
+
         return $this->json($contracts->list($input, $object->getId()));
     }
 
@@ -113,5 +123,21 @@ final class UnityProviderContractController extends AbstractController
         $records->remove($record);
 
         return new \Symfony\Component\HttpFoundation\Response(status: 204);
+    }
+
+    #[Route('/api/unity-provider-contracts/{id}/restore', requirements: ['id' => '\d+'], methods: ['POST'])]
+    #[IsGranted('ROLE_ADMIN')]
+    #[OA\Post(summary: 'Восстановить удалённую запись')]
+    #[OA\Response(response: 204, description: 'Запись активна')]
+    #[OA\Response(ref: '#/components/responses/Forbidden', response: 403)]
+    #[OA\Response(response: 409, description: 'Восстановлению препятствуют связанные записи')]
+    public function restore(
+        int $id,
+        RegistryRestoration $restoration
+    ): Response
+    {
+        $restoration->restore(UnityProviderContract::class, $id);
+
+        return new Response(null, 204);
     }
 }

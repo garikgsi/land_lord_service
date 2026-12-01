@@ -21,6 +21,7 @@ const auth = useAuthStore();
 const deleteEndpoint = computed(() =>
   auth.canManageRentalRegistry ? '/api/' + props.kind : undefined,
 );
+const showDeleted = ref(false);
 const { api, errorText } = useApi();
 const items = ref<(RentalObject | LandLord)[]>([]);
 const query = ref('');
@@ -49,6 +50,7 @@ const rows = computed<RegistryTableRow[]>(() =>
 
     return {
       id: item.id,
+      isDeleted: item.isDeleted,
       name: item.name,
       address: 'address' in item ? item.address : '',
       square: 'square' in item ? item.square : '',
@@ -85,7 +87,7 @@ let controller: AbortController | undefined;
 let timer: ReturnType<typeof setTimeout> | undefined;
 
 function deleted() {
-  if (items.value.length === 1 && page.value > 1) page.value--;
+  if (!showDeleted.value && items.value.length === 1 && page.value > 1) page.value--;
 
   void load();
 }
@@ -103,7 +105,11 @@ async function load() {
       '/api/' +
         props.kind +
         '?' +
-        new URLSearchParams({ query: query.value, page: String(page.value) }),
+        new URLSearchParams({
+          ...(showDeleted.value ? { showDeleted: '1' } : {}),
+          query: query.value,
+          page: String(page.value),
+        }),
       { signal: current.signal },
     );
 
@@ -162,6 +168,9 @@ onBeforeUnmount(() => {
   </div>
   <section class="card">
     <DataTable
+      v-model:show-deleted="showDeleted"
+      @visibility-changed="changePage(1)"
+      @restored="load()"
       :delete-endpoint="deleteEndpoint"
       @deleted="deleted"
       :rows="rows"

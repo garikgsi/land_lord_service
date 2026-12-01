@@ -21,6 +21,7 @@ final readonly class UnityProviderContractListQuery
         #[Assert\Choice(choices: ['all', 'active', 'suspended', 'finished'])]
         public string $status = 'all',
         public bool $withMeters = false,
+        public bool $showDeleted = false,
     ) {
     }
 }

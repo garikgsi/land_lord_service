@@ -9,6 +9,16 @@ use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 
 final class SoftDeletionGuard
 {
+    public static function assertActive(EntityManagerInterface $em, object ...$parents): void
+    {
+        foreach ($parents as $parent) {
+            $em->refresh($parent, \Doctrine\DBAL\LockMode::PESSIMISTIC_READ);
+            if ($parent->isDeleted()) {
+                throw new ConflictHttpException('Сначала восстановите связанную запись.');
+            }
+        }
+    }
+
     public static function assertUnused(EntityManagerInterface $em, object $record): void
     {
         $db = $em->getConnection();

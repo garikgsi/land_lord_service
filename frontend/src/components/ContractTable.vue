@@ -12,7 +12,8 @@ const deleteEndpoint = computed(() =>
   auth.canManageRentalRegistry ? '/api/contracts' : undefined,
 );
 const props = defineProps<ContractTableProps>();
-const emit = defineEmits<{ pageChange: [page: number]; deleted: [] }>();
+const showDeleted = defineModel<boolean>('showDeleted', { default: false });
+const emit = defineEmits<{ pageChange: [page: number]; deleted: []; restored: []; visibilityChanged: [] }>();
 const rows = computed<ContractTableRow[]>(() =>
   props.items.map((record) => ({
     ...record,
@@ -46,6 +47,9 @@ function rowLabel(row: ContractTableRow) {
 
 <template>
   <DataTable
+    v-model:show-deleted="showDeleted"
+    @visibility-changed="emit('visibilityChanged')"
+    @restored="emit('restored')"
     :delete-endpoint="deleteEndpoint"
     :delete-allowed="deletable"
     @deleted="emit('deleted')"

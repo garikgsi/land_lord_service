@@ -34,6 +34,7 @@ const mainTabActive = computed(() => activeTab.value === 'main');
 const metersTabActive = computed(() => activeTab.value === 'meters');
 const contractsTabActive = computed(() => activeTab.value === 'contracts');
 const auth = useAuthStore();
+const showDeleted = ref(false);
 const { api, errorText } = useApi();
 const record = ref<Space>();
 const name = ref('');
@@ -105,7 +106,11 @@ async function loadContracts() {
   try {
     const result = await api<RegistryList<Contract>>(
       '/api/contracts?' +
-        new URLSearchParams({ spaceId: String(route.params.id), page: String(page.value) }),
+        new URLSearchParams({
+          ...(showDeleted.value ? { showDeleted: '1' } : {}),
+          spaceId: String(route.params.id),
+          page: String(page.value),
+        }),
       { signal: current.signal },
     );
 
@@ -151,7 +156,7 @@ async function contractDeleted() {
 
   record.value = space;
 
-  if (contracts.value.length === 1 && page.value > 1) page.value--;
+  if (!showDeleted.value && contracts.value.length === 1 && page.value > 1) page.value--;
 
   await loadContracts();
 }
@@ -341,6 +346,9 @@ onBeforeUnmount(() => controller?.abort());
             </button>
           </div>
           <ContractTable
+            v-model:show-deleted="showDeleted"
+            @visibility-changed="changePage(1)"
+            @restored="loadContracts()"
             :items="contracts"
             :total="total"
             :page="page"

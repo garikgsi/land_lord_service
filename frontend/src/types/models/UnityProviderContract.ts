@@ -3,6 +3,7 @@ import type { NamedRecord } from './NamedRecord';
 import type { Meter } from './Meter';
 
 export interface UnityProviderContract {
+  isDeleted?: boolean;
   id: number;
   object: NamedRecord & Colorable;
   unityProvider: NamedRecord;
