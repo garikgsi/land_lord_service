@@ -146,15 +146,12 @@ onMounted(load);
       </template>
       <template #cell="{ row, column }">
         <a
-          v-if="column.key === 'name' && !row.isDeleted"
+          v-if="column.key === 'name'"
           :href="endpoint + '/' + row.id"
           @click.prevent="download(row)"
         >
           {{ row.name }}
         </a>
-        <template v-else-if="column.key === 'name'">
-          {{ row.name }}
-        </template>
         <template v-else-if="column.key === 'date'">
           {{ meterReadingDate(row.date) }}
         </template>

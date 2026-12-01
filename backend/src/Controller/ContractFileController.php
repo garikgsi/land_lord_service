@@ -67,14 +67,14 @@ final class ContractFileController extends AbstractController
 
     #[Route('/api/contract-files/{id}', requirements: ['id' => '\\d+'], methods: ['GET'])]
     #[OA\Get(summary: 'Скачать вложение с Bearer-авторизацией')]
-    #[OA\Response(response: 200, description: 'Содержимое файла, Content-Disposition: attachment')]
+    #[OA\Response(response: 200, description: 'Содержимое файла, в том числе при скрытой строке в таблице')]
     #[OA\Response(ref: '#/components/responses/Unauthorized', response: 401)]
     public function download(
-        #[MapEntity(id: 'id')]
-        ContractFile $file,
+        int $id,
         ContractFileService $files
     ): BinaryFileResponse
     {
+        $file = $files->getForDownload($id);
         $response = new BinaryFileResponse($files->path($file));
         $response->headers->set('Content-Type', 'application/octet-stream');
         $response->headers->set('X-Content-Type-Options', 'nosniff');

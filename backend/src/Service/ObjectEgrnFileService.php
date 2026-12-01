@@ -54,6 +54,16 @@ final readonly class ObjectEgrnFileService
         return $file;
     }
 
+    public function getForDownload(RentalObject $object, int $id): ObjectEgrnFile
+    {
+        $file = $this->em->find(ObjectEgrnFile::class, $id);
+        if (null === $file || $file->object->getId() !== $object->getId()) {
+            throw new NotFoundHttpException('Файл не найден.');
+        }
+
+        return $file;
+    }
+
     public function path(ObjectEgrnFile $file): string
     {
         $path = $this->directory.'/'.$file->storageName;

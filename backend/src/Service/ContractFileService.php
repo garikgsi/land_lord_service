@@ -59,6 +59,16 @@ final readonly class ContractFileService
         return $file;
     }
 
+    public function getForDownload(int $id): ContractFile
+    {
+        $file = $this->em->find(ContractFile::class, $id);
+        if (null === $file) {
+            throw new NotFoundHttpException('Файл не найден.');
+        }
+
+        return $file;
+    }
+
     public function path(ContractFile $file): string
     {
         $path = $this->directory.'/'.$file->getStorageName();

@@ -158,15 +158,17 @@ defineExpose({ saving });
         Добавить файлы
       </button>
     </template>
-    <template #rowActions="{ row }">
-      <button
-        type="button"
-        class="btn btn-sm"
-        :disabled="saving"
-        @click.stop="download(row)"
+    <template #cell="{ row, column }">
+      <a
+        v-if="column.key === 'name'"
+        :href="'/api/contract-files/' + row.id"
+        @click.prevent="download(row)"
       >
-        Скачать
-      </button>
+        {{ row.name }}
+      </a>
+      <template v-else>
+        {{ row.sizeLabel }}
+      </template>
     </template>
   </DataTable>
 </template>

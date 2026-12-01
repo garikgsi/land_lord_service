@@ -113,7 +113,7 @@ final class RentalRegistryTest extends WebTestCase
             self::assertSame([], $this->call('GET', $path)['items']);
             self::assertSame([true, true], array_column($this->call('GET', $path.'?showDeleted=1')['items'], 'isDeleted'));
             $this->client->request('GET', $path.'/'.$ids[0], server: ['HTTP_AUTHORIZATION' => 'Bearer '.$viewer]);
-            self::assertResponseStatusCodeSame(404);
+            self::assertResponseIsSuccessful();
             $this->client->request('POST', $path.'/'.$ids[0].'/restore', server: ['HTTP_AUTHORIZATION' => 'Bearer '.$author]);
             self::assertResponseStatusCodeSame(403);
             $this->client->request('POST', '/api/objects/'.$otherObject['id'].'/egrn/'.$ids[0].'/restore', server: ['HTTP_AUTHORIZATION' => 'Bearer '.$this->token]);

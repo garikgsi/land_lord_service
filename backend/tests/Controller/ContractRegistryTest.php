@@ -389,7 +389,7 @@ final class ContractRegistryTest extends WebTestCase
             self::assertCount(0, $this->call('GET', '/api/contracts/'.$created['id'].'/files')['items']);
             self::assertTrue($this->call('GET', '/api/contracts/'.$created['id'].'/files?showDeleted=1')['items'][0]['isDeleted']);
             $this->client->request('GET', $path, server: ['HTTP_AUTHORIZATION' => 'Bearer '.$director]);
-            self::assertResponseStatusCodeSame(404);
+            self::assertResponseIsSuccessful();
             $this->client->request('POST', $path.'/restore', server: ['HTTP_AUTHORIZATION' => 'Bearer '.$this->token]);
             self::assertResponseStatusCodeSame(204);
             $this->client->request('GET', $path, server: ['HTTP_AUTHORIZATION' => 'Bearer '.$director]);

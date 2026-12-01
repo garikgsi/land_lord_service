@@ -28,7 +28,7 @@ class ObjectEgrnFile
         #[ORM\JoinColumn(name: 'author_id', nullable: false, onDelete: 'RESTRICT')]
         public readonly User $author,
         #[ORM\Column(name: 'document_date', type: Types::DATE_IMMUTABLE)]
-        public readonly \DateTimeImmutable $date,
+        public private(set) \DateTimeImmutable $date,
         #[ORM\Column(type: Types::TEXT)]
         public readonly string $name,
         #[ORM\Column(name: 'storage_name', type: Types::TEXT, unique: true)]

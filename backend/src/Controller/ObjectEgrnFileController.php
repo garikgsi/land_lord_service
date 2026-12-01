@@ -68,15 +68,15 @@ final class ObjectEgrnFileController extends AbstractController
 
     #[Route('/{id}', methods: ['GET'])]
     #[OA\Get(summary: 'Скачать документ ЕГРН')]
-    #[OA\Response(response: 200, description: 'Файл для скачивания')]
+    #[OA\Response(response: 200, description: 'Содержимое файла, в том числе при скрытой строке в таблице')]
     public function download(
         #[MapEntity(id: 'objectId')]
         RentalObject $object,
-        #[MapEntity(mapping: ['id' => 'id', 'objectId' => 'object'])]
-        ObjectEgrnFile $file,
+        int $id,
         ObjectEgrnFileService $files
     ): BinaryFileResponse
     {
+        $file = $files->getForDownload($object, $id);
         $response = $this->file($files->path($file), $file->name, ResponseHeaderBag::DISPOSITION_ATTACHMENT);
         $response->headers->set('Content-Type', 'application/octet-stream');
         $response->headers->set('X-Content-Type-Options', 'nosniff');
