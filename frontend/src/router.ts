@@ -50,7 +50,7 @@ export const sections: Section[] = [
     group: 'catalogues',
   },
   { path: '/meters', title: 'Приборы учёта', icon: IconGauge },
-  { path: '/payments', title: 'Платежи', icon: IconCreditCard },
+  { path: '/payments', title: 'Платежи', icon: IconCreditCard, hiddenFromNavigation: true },
   { path: '/calendar', title: 'Календарь', icon: IconCalendarMonth },
   { path: '/notifications', title: 'Уведомления', icon: IconBell },
   { path: '/admin/users', title: 'Пользователи', icon: IconUsers, admin: true },

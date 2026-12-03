@@ -36,6 +36,7 @@ const visibleSections = computed(() =>
   sections
     .filter(
       (section) =>
+        !section.hiddenFromNavigation &&
         (!section.admin || auth.isAdmin) &&
         (!section.notificationSettings || auth.canManageNotificationTypes),
     )
