@@ -18,6 +18,8 @@ function contract(
   value: ContractDraft,
   editableSquare: boolean,
   availableSquare?: string,
+  showAreaLimit = false,
+  editableHoliday = true,
 ): ApiErrors {
   const errors: ApiErrors = {};
 
@@ -35,6 +37,16 @@ function contract(
   else if (value.expiryDate < value.contractDate)
     errors.expiryDate = 'Окончание не может быть раньше начала.';
 
+  if (editableHoliday && value.hasHoliday) {
+    if (!date(value.holidayUntil)) errors.holidayUntil = 'Укажите дату окончания каникул.';
+    else if (
+      !errors.contractDate &&
+      !errors.expiryDate &&
+      (value.holidayUntil < value.contractDate || value.holidayUntil > value.expiryDate)
+    )
+      errors.holidayUntil = 'Дата окончания каникул должна быть в пределах срока аренды.';
+  }
+
   if (!decimal(value.monthlyPayment.replace(',', '.')))
     errors.monthlyPayment = 'Введите неотрицательную сумму.';
 
@@ -51,11 +63,18 @@ function contract(
     availableSquare !== undefined &&
     compareDecimal(value.square, availableSquare) > 0
   ) {
-    errors.square = 'Недостаточно свободной площади на объекте.';
+    const maximum = availableSquare.startsWith('-') ? '0' : availableSquare.replace('.', ',');
+
+    errors.square = showAreaLimit
+      ? 'Недостаточно свободной площади на объекте (макс ' + maximum + ' кв.м)'
+      : 'Недостаточно свободной площади на объекте.';
   }
 
-  if (value.increaseDate || value.increasePercent) {
-    if (!date(value.increaseDate)) errors.increaseDate = 'Укажите дату индексации.';
+  const increaseDate = value.indexationOnRenewal ? '' : value.increaseDate;
+
+  if (increaseDate || value.increasePercent) {
+    if (!value.indexationOnRenewal && !date(increaseDate))
+      errors.increaseDate = 'Укажите дату индексации.';
 
     if (!decimal(value.increasePercent.replace(',', '.')))
       errors.increasePercent = 'Укажите неотрицательный процент.';

@@ -16,6 +16,8 @@ final readonly class NotificationListQuery
         public string $query = '',
         #[Assert\Choice(choices: ['all', 'unread'])]
         public string $status = 'all',
+        #[Assert\Regex('/^-?[a-zA-Z][a-zA-Z0-9]{0,40}$/D')]
+        public ?string $sort = null,
     ) {
     }
 }

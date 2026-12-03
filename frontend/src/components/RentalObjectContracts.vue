@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useServerTableSort } from '../use/tableSort';
 import useCreateNavigation from '../use/createNavigation';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { RouterLink } from 'vue-router';
@@ -17,6 +18,7 @@ const auth = useAuthStore();
 const { api, errorText } = useApi();
 const items = ref<Contract[]>([]);
 const page = ref(1);
+const { sortQuery, changeSort } = useServerTableSort(() => void reload(1));
 const total = ref(0);
 const loading = ref(false);
 const error = ref('');
@@ -39,7 +41,7 @@ async function reload(value = page.value) {
 
   try {
     const result = await api<RegistryList<Contract>>(
-      '/api/objects/' + props.objectId + '/contracts?page=' + page.value,
+      '/api/objects/' + props.objectId + '/contracts?' + new URLSearchParams({ page: String(page.value), ...sortQuery.value }),
       { signal: current.signal },
     );
 
@@ -88,7 +90,9 @@ defineExpose({ reload });
     :show-object="false"
     show-actions
     caption="Арендаторы объекта"
+    hide-heading
     @page-change="reload"
+    @sort-change="changeSort"
     @updated="updated"
   >
     <template

@@ -63,6 +63,7 @@ final class MeterNotificationTest extends KernelTestCase
             static::getContainer()->get(MeterScheduleService::class),
             static::getContainer()->get(NotificationService::class),
             static::getContainer()->get(\App\Service\NotificationTypeService::class),
+            static::getContainer()->get(\App\Service\ServiceSettingsService::class),
             ['db'],
         );
     }

@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import { computed } from 'vue';
 import Badge from '../components/ui/Badge.vue';
-import LegalDashboard from '../components/LegalDashboard.vue';
+import { useServiceSettingsStore } from '../store/serviceSettings';
 import { useAuthStore } from '../store/auth';
 import ContractInterventionsTable from '../components/ContractInterventionsTable.vue';
 import {
@@ -12,7 +13,18 @@ import {
 } from '@tabler/icons-vue';
 
 const auth = useAuthStore();
-const summaries = [
+const settings = useServiceSettingsStore();
+const description = computed(() =>
+  settings.meterReadingsEnabled
+    ? 'Договоры, показания и платежи по вашим объектам.'
+    : 'Договоры и платежи по вашим объектам.',
+);
+const upcomingDescription = computed(() =>
+  settings.meterReadingsEnabled
+    ? 'Здесь появятся сроки договоров и передачи показаний.'
+    : 'Здесь появятся сроки договоров и поверок.',
+);
+const summaryCards = [
   {
     title: 'Договоры аренды',
     description: 'Реестр по объектам',
@@ -38,6 +50,9 @@ const summaries = [
     path: '/payments',
   },
 ];
+const summaries = computed(() =>
+  summaryCards.filter(({ path }) => settings.meterReadingsEnabled || path !== '/meters'),
+);
 </script>
 
 <template>
@@ -47,7 +62,7 @@ const summaries = [
         Обзор
       </h1>
       <p>
-        Договоры, показания и платежи по вашим объектам.
+        {{ description }}
       </p>
     </div>
     <RouterLink
@@ -58,8 +73,6 @@ const summaries = [
       Календарь
     </RouterLink>
   </div>
-
-  <LegalDashboard v-if="auth.canViewLegalDashboard" />
 
   <div
     v-if="!auth.canViewLegalDashboard"
@@ -199,9 +212,7 @@ const summaries = [
           Событий пока нет
         </h3>
         <p>
-          Здесь появятся сроки договоров
-          <br />
-          и передачи показаний.
+          {{ upcomingDescription }}
         </p>
         <RouterLink
           to="/calendar"

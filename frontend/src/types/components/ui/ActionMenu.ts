@@ -1,6 +1,12 @@
+import type { Component } from 'vue';
+
 export interface ActionMenuItem<T extends string> {
   value: T;
   label: string;
+  description?: string;
+  icon?: Component;
+  iconColor?: 'primary' | 'success' | 'danger' | 'secondary' | 'orange';
+  disabled?: boolean;
 }
 
 export interface ActionMenuProps<T extends string> {

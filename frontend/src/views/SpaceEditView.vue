@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useServerTableSort } from '../use/tableSort';
 import FormBackButton from '../components/ui/FormBackButton.vue';
 import useCreateNavigation from '../use/createNavigation';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
@@ -50,6 +51,7 @@ const contractsLoading = ref(false);
 const contractsError = ref('');
 const total = ref(0);
 const page = ref(1);
+const { sortQuery, changeSort } = useServerTableSort(() => changePage(1));
 const title = computed(() => record.value?.name ?? 'Загрузка…');
 const objectRoute = computed(() =>
   record.value ? '/objects/' + record.value.object.id : '/objects',
@@ -107,6 +109,7 @@ async function loadContracts() {
     const result = await api<RegistryList<Contract>>(
       '/api/contracts?' +
         new URLSearchParams({
+          ...sortQuery.value,
           ...(showDeleted.value ? { showDeleted: '1' } : {}),
           spaceId: String(route.params.id),
           page: String(page.value),
@@ -244,7 +247,7 @@ onBeforeUnmount(() => controller?.abort());
       {{ notice }}
     </div>
     <section class="card">
-      <div class="card-header border-bottom-0">
+      <div class="card-header">
         <div
           class="nav nav-tabs card-header-tabs"
           role="tablist"
@@ -355,6 +358,7 @@ onBeforeUnmount(() => controller?.abort());
             :loading="contractsLoading"
             :error="!!contractsError"
             @page-change="changePage"
+            @sort-change="changeSort"
             @deleted="contractDeleted"
           >
             <template #header>

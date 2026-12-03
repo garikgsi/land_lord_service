@@ -254,7 +254,7 @@ a:focus-visible {
   font-size: 0.875rem;
   border-radius: 7px;
 }
-.btn:not(.btn-primary, .btn-danger, .btn-secondary) {
+.btn:not(.btn-primary, .btn-danger, .btn-secondary, .btn-success) {
   --tblr-btn-bg: var(--tblr-bg-surface);
   --tblr-btn-color: var(--tblr-body-color);
 }
@@ -269,6 +269,19 @@ a:focus-visible {
   align-items: center;
   gap: 15px;
   min-height: 68px;
+}
+.card-header:has(> .nav-tabs.card-header-tabs) {
+  min-height: 0;
+  padding-block: 0;
+}
+.nav-tabs.card-header-tabs {
+  margin-block: 0;
+  --tblr-nav-link-font-size: calc(var(--tblr-body-font-size) + 2pt);
+  --tblr-nav-link-color: var(--tblr-body-color);
+  --tblr-nav-link-hover-color: var(--tblr-primary-text-emphasis);
+}
+.nav-tabs.card-header-tabs .nav-link.active {
+  font-weight: 600;
 }
 .card-title {
   font-size: 1rem;
@@ -778,6 +791,9 @@ a:focus-visible {
 }
 .data-table-header {
   align-items: flex-start;
+  column-gap: .75rem;
+  flex-wrap: wrap;
+  row-gap: .5rem;
 }
 .data-table-header-content {
   display: flex;
@@ -788,7 +804,39 @@ a:focus-visible {
   gap: 12px;
 }
 .data-table-actions {
+  display: flex;
+  align-items: flex-start;
   flex-shrink: 0;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+.data-table-header--restorable {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    'content actions'
+    'deleted deleted';
+  row-gap: 8px;
+}
+.data-table-header--restorable > .data-table-header-content {
+  grid-area: content;
+}
+.data-table-header--restorable > .data-table-actions {
+  grid-area: actions;
+  align-self: start;
+  justify-self: end;
+}
+.data-table-deleted-toggle {
+  grid-area: deleted;
+  align-self: end;
+  justify-self: end;
+}
+@media (min-width: 768px) {
+  .data-table-header--restorable {
+    grid-template-areas:
+      'content actions'
+      'content deleted';
+  }
 }
 .user-filters {
   flex: 1;
@@ -1145,15 +1193,11 @@ a:focus-visible {
 /* Shared Tabler Basic badge; rem sizing prevents context-dependent text sizes. */
 .badge.project-badge {
   --tblr-badge-font-size: 0.75rem;
-  --tblr-badge-color: light-dark(#fff, #182433);
+  --tblr-badge-color: #182433;
   color: var(--tblr-badge-color);
-  background-color: light-dark(
-    oklch(from var(--project-badge-base) min(l, 0.50) c h),
-    oklch(from var(--project-badge-base) clamp(0.72, l, 0.78) calc(c * 0.55) h)
-  );
+  background-color: oklch(from var(--project-badge-base) 0.88 calc(c * 0.34) h);
 }
 .badge.project-badge--entity {
-  --tblr-badge-color: #182433;
   background-color: var(--project-badge-base);
 }
 .project-badge {
@@ -1207,4 +1251,101 @@ a:focus-visible {
 .data-table tr.data-table-deleted,
 .data-table tr.data-table-deleted > td {
   background-color: var(--tblr-danger-bg-subtle, color-mix(in srgb, var(--tblr-danger) 12%, var(--tblr-bg-surface)));
+}
+
+.data-table-heading-cell {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+}
+
+.data-table-columns {
+  flex-shrink: 0;
+  margin-inline-start: auto;
+}
+
+.data-table-columns > summary {
+  list-style: none;
+}
+
+.data-table-columns > summary::-webkit-details-marker {
+  display: none;
+}
+
+.data-table-columns-menu {
+  position: fixed;
+  z-index: 1080;
+  min-width: 13rem;
+  max-width: min(20rem, 85vw);
+  max-height: calc(100dvh - 1rem);
+  margin: 0;
+  overflow-y: auto;
+  font-weight: normal;
+  letter-spacing: normal;
+  text-transform: none;
+  white-space: normal;
+}
+
+.data-table-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: start;
+  text-transform: inherit;
+}
+
+.data-table-sort:hover,
+.data-table-sort:focus-visible,
+th[aria-sort] .data-table-sort {
+  color: var(--tblr-primary);
+}
+
+.data-table-mobile-sort,
+.data-table-mobile-column-label {
+  display: none;
+}
+
+@media (max-width: 767px) {
+  .data-table-with-column-options > thead {
+    position: static;
+    display: block;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    clip-path: none;
+  }
+
+  .data-table-with-column-options > thead > tr {
+    display: flex;
+    justify-content: flex-end;
+  }
+
+  .data-table-with-column-options > thead th:not(.data-table-options-heading),
+  .data-table-options-heading .data-table-heading-cell > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .data-table-options-heading {
+    width: auto !important;
+  }
+
+  .data-table-mobile-sort,
+  .data-table-mobile-column-label {
+    display: block;
+  }
+
+  .data-table-sort {
+    display: none;
+  }
 }

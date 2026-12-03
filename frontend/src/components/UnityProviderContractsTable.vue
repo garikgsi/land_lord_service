@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useServerTableSort } from '../use/tableSort';
 import { providerContractExpiry } from '../use/providerContractExpiry';
 import useCreateNavigation from '../use/createNavigation';
 import { entityColor } from '../store/colors';
@@ -21,6 +22,7 @@ import { IconPlus } from '@tabler/icons-vue';
 import DataTable from './ui/DataTable.vue';
 import useApi from '../use/api';
 import { useAuthStore } from '../store/auth';
+import { useServiceSettingsStore } from '../store/serviceSettings';
 import type { RegistryList } from '../types/api/Registry';
 import type { UnityProviderContract } from '../types/models/UnityProviderContract';
 import type {
@@ -32,6 +34,7 @@ import type { TableColumn } from '../types/components/ui/DataTable';
 const { fromTable } = useCreateNavigation();
 const props = defineProps<UnityProviderContractsTableProps>();
 const auth = useAuthStore();
+const settings = useServiceSettingsStore();
 const deleteEndpoint = computed(() =>
   auth.canManageRentalRegistry && !props.dashboard ? '/api/unity-provider-contracts' : undefined,
 );
@@ -39,6 +42,7 @@ const showDeleted = ref(false);
 const { api, errorText } = useApi();
 const items = ref<UnityProviderContract[]>([]);
 const page = ref(1);
+const { sortQuery, changeSort } = useServerTableSort(() => void load(1));
 const total = ref(0);
 const loading = ref(false);
 const error = ref('');
@@ -83,9 +87,9 @@ const rows = computed<UnityProviderContractRow[]>(() =>
     meterColors: Object.fromEntries(
       item.meters.map((meter) => [
         meter.id,
-        meter.verificationExpired || meter.readingAttention
+        meter.verificationExpired || (settings.meterReadingsEnabled && meter.readingAttention)
           ? 'orange'
-          : meter.readingSubmitted
+          : settings.meterReadingsEnabled && meter.readingSubmitted
             ? 'green'
             : 'secondary',
       ]),
@@ -166,7 +170,7 @@ async function load(value = page.value) {
     const endpoint = props.objectId
       ? '/api/objects/' + props.objectId + '/unity-provider-contracts'
       : '/api/unity-provider-contracts';
-    const params = new URLSearchParams({ page: String(page.value) });
+    const params = new URLSearchParams({ ...sortQuery.value, page: String(page.value) });
 
     if (showDeleted.value) params.set('showDeleted', '1');
 
@@ -232,6 +236,7 @@ onBeforeRouteLeave(() => !auth.user || !readingModal.value?.saving);
     :row-action="rowAction"
     :empty-text="emptyText"
     @page-change="load"
+    @sort-change="changeSort"
   >
     <template #header>
       <div class="w-100">
@@ -434,7 +439,7 @@ onBeforeRouteLeave(() => !auth.user || !readingModal.value?.saving);
     @close="selectedMeterId = null"
   />
   <MeterReadingCreateModal
-    v-if="readingMeter"
+    v-if="auth.canEditMeterReadings && readingMeter"
     ref="readingModal"
     :meter="readingMeter"
     @close="readingMeter = null"

@@ -42,7 +42,8 @@ final readonly class RenterContactService
                 ->setParameter('query', '%'.mb_strtolower(trim($input->query)).'%');
         }
         $total = (int) (clone $query)->select('COUNT(c.id)')->getQuery()->getSingleScalarResult();
-        $records = $query->orderBy('c.lastName', 'ASC')->addOrderBy('c.name', 'ASC')->addOrderBy('c.id', 'DESC')
+        ListSort::apply($query, $input->sort, ['fullName' => "LOWER(CONCAT(COALESCE(c.lastName, ''), ' ', c.name))", 'phone' => 'c.phone', 'email' => 'LOWER(c.email)']);
+        $records = $query->addOrderBy('c.lastName', 'ASC')->addOrderBy('c.name', 'ASC')->addOrderBy('c.id', 'DESC')
             ->setFirstResult(($input->page - 1) * 20)->setMaxResults(20)->getQuery()->getResult();
 
         return ['items' => array_map($this->present(...), $records), 'total' => $total, 'page' => $input->page, 'pageSize' => 20];

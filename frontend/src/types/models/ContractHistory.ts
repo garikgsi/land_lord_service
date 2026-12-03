@@ -1,9 +1,12 @@
+import type { ContractUtilityPayment } from './Contract';
+
 export interface ContractHistoryState {
   contractNum: string;
   square: string;
   contractDate: string;
   expiryDate: string;
   monthlyPayment: string;
+  utilityPayment: ContractUtilityPayment;
   indexationOnRenewal: boolean;
   securityPayment: string;
   annulmentDate: string | null;
@@ -18,10 +21,38 @@ export interface ContractHistoryState {
 
 export interface ContractHistory {
   id: number;
-  type: 'created' | 'amendment' | 'termination' | 'indexation';
+  type:
+    | 'created'
+    | 'amendment'
+    | 'termination'
+    | 'indexation'
+    | 'accrual_created'
+    | 'accrual_recalculated'
+    | 'discount_applied'
+    | 'holiday_granted'
+    | 'payment_recorded'
+    | 'payment_cancelled'
+    | 'accrual_restored'
+    | 'deposit_charged'
+    | 'deposit_received'
+    | 'deposit_credited'
+    | 'deposit_receipt_cancelled'
+    | 'deposit_credit_cancelled'
+    | 'utility_accrual_created'
+    | 'utility_partial_payment'
+    | 'utility_full_payment'
+    | 'utility_accrual_cancelled';
   validFrom: string | null;
   validTo: string | null;
   current: boolean;
   previousData: Partial<ContractHistoryState>;
-  nextData: ContractHistoryState;
+  nextData: Partial<ContractHistoryState>;
+  actor: { id: number; name: string; email: string } | null;
+  details: {
+    periodMonth: string | null;
+    amount: `${number}` | null;
+    previousAmount: `${number}` | null;
+    paymentDate: string | null;
+    percentage: `${number}` | null;
+  } | null;
 }

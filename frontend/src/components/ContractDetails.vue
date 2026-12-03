@@ -3,7 +3,7 @@ import { entityColor } from '../store/colors';
 import { computed } from 'vue';
 import Badge from './ui/Badge.vue';
 import DetailsGrid from './ui/DetailsGrid.vue';
-import { contractStatusColors, contractStatusLabels } from '../store/contracts';
+import { contractStatusColors, contractStatusLabels, contractUtilityPaymentLabels } from '../store/contracts';
 import { meterReadingDate } from '../use/meterReading';
 import type { ContractDetailsProps } from '../types/components/ContractDetails';
 import type { DetailField } from '../types/components/ui/DetailsGrid';
@@ -41,6 +41,7 @@ const fields = computed<DetailField[]>(() => {
       label: 'Дата аннулирования',
       value: contract.annulmentDate ? meterReadingDate(contract.annulmentDate) : '—',
     },
+    { label: 'Оплата коммуналки', value: contractUtilityPaymentLabels[contract.utilityPayment] },
     { label: 'Ежемесячный платёж', value: contract.monthlyPayment.replace('.', ',') + ' ₽' },
     { label: 'Индексация при перезаключении', value: contract.indexationOnRenewal ? 'Да' : 'Нет' },
     { label: 'Обеспечительный платёж', value: contract.securityPayment.replace('.', ',') + ' ₽' },

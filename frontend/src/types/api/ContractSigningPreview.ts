@@ -4,6 +4,7 @@ export interface ContractSigningPeriod {
   periodEnd: string;
   monthlyPayment: string;
   amount: string;
+  isHoliday: boolean;
 }
 
 export interface ContractSigningPreview {

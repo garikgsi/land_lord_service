@@ -17,6 +17,7 @@ final readonly class MeterNotificationService
         private MeterScheduleService $schedule,
         private NotificationService $notifications,
         private NotificationTypeService $types,
+        private ServiceSettingsService $settings,
         #[Autowire('%env(csv:NOTIFICATION_CHANNELS)%')]
         private array $channels,
     ) {
@@ -24,6 +25,10 @@ final readonly class MeterNotificationService
 
     public function generate(?\DateTimeImmutable $today = null): int
     {
+        if (!$this->settings->meterReadingsEnabled()) {
+            return 0;
+        }
+
         $today = ($today ?? new \DateTimeImmutable('today'))->setTime(0, 0);
         $type = $this->types->configuration(NotificationKind::MeterReading);
         if (null === $type || !$type->isActive()) {

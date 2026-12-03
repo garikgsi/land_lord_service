@@ -5,7 +5,7 @@ import { useAuthStore } from '../store/auth';
 import DataTable from './ui/DataTable.vue';
 import { contractStatusColors, contractStatusLabels } from '../store/contracts';
 import type { ContractTableProps, ContractTableRow } from '../types/components/ContractTable';
-import type { TableColumn } from '../types/components/ui/DataTable';
+import type { TableColumn, TableSort } from '../types/components/ui/DataTable';
 
 const auth = useAuthStore();
 const deleteEndpoint = computed(() =>
@@ -13,7 +13,7 @@ const deleteEndpoint = computed(() =>
 );
 const props = defineProps<ContractTableProps>();
 const showDeleted = defineModel<boolean>('showDeleted', { default: false });
-const emit = defineEmits<{ pageChange: [page: number]; deleted: []; restored: []; visibilityChanged: [] }>();
+const emit = defineEmits<{ pageChange: [page: number]; sortChange: [value: TableSort | null]; deleted: []; restored: []; visibilityChanged: [] }>();
 const rows = computed<ContractTableRow[]>(() =>
   props.items.map((record) => ({
     ...record,
@@ -64,6 +64,7 @@ function rowLabel(row: ContractTableRow) {
     :row-label="rowLabel"
     empty-text="Договоров пока нет."
     @page-change="emit('pageChange', $event)"
+    @sort-change="emit('sortChange', $event)"
   >
     <template
       v-if="$slots.header"

@@ -1,12 +1,12 @@
 <script setup lang="ts">
+import { useServerTableSort } from '../use/tableSort';
 import useCreateNavigation from '../use/createNavigation';
 import Badge from './ui/Badge.vue';
-import { computed, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { onBeforeRouteLeave, RouterLink } from 'vue-router';
 import { IconPencilPlus, IconPlus } from '@tabler/icons-vue';
-import { objectUtilityRows } from '../use/objectUtilities';
-import type { ObjectUtilityRow } from '../types/components/ObjectUtilities';
-import type { UnityProviderContract } from '../types/models/UnityProviderContract';
+import { presentObjectUtilityRow } from '../use/objectUtilities';
+import type { ObjectUtilityData, ObjectUtilityRow } from '../types/components/ObjectUtilities';
 import type { Meter } from '../types/models/Meter';
 import type { FormState } from '../types/components/FormState';
 import DataTable from './ui/DataTable.vue';
@@ -17,19 +17,19 @@ import SelectInput from './ui/SelectInput.vue';
 import { unityProviderContractStatusLabels } from '../store/unityProviderContracts';
 import type { SelectOption } from '../types/components/ui/SelectInput';
 import { useAuthStore } from '../store/auth';
+import { useServiceSettingsStore } from '../store/serviceSettings';
 import useApi from '../use/api';
 import type { ObjectUnityProvidersProps } from '../types/forms/Meter';
-import type { ObjectUnityProvider } from '../types/models/Unity';
 import type { RegistryList } from '../types/api/Registry';
 import type { TableColumn } from '../types/components/ui/DataTable';
 
 const { fromTable } = useCreateNavigation();
 const props = defineProps<ObjectUnityProvidersProps>();
 const auth = useAuthStore();
+const settings = useServiceSettingsStore();
 const { api, errorText } = useApi();
-const providers = ref<ObjectUnityProvider[]>([]);
-const meters = ref<Meter[]>([]);
-const contracts = ref<UnityProviderContract[]>([]);
+const items = ref<ObjectUtilityData[]>([]);
+const total = ref(0);
 const providerId = ref<number | null>(null);
 const unityId = ref<number | null>(null);
 const status = ref('all');
@@ -39,19 +39,8 @@ const statusOptions: SelectOption[] = [
   ...Object.entries(unityProviderContractStatusLabels).map(([value, label]) => ({ value, label })),
 ];
 const page = ref(1);
-const pageSize = 20;
-const rows = computed(() =>
-  objectUtilityRows(providers.value, meters.value, contracts.value).filter(
-    (row) =>
-      (!providerId.value || row.unityProvider.id === providerId.value) &&
-      (!unityId.value || row.unity?.id === unityId.value) &&
-      (status.value === 'all' || row.contract?.status === status.value) &&
-      (!withMeters.value || row.meters.length > 0),
-  ),
-);
-const visibleRows = computed(() =>
-  rows.value.slice((page.value - 1) * pageSize, page.value * pageSize),
-);
+const { sortQuery, changeSort } = useServerTableSort(() => void load(1));
+const rows = computed(() => items.value.map((row) => presentObjectUtilityRow(row, settings.meterReadingsEnabled)));
 const filtered = computed(
   () => !!(providerId.value || unityId.value || status.value !== 'all' || withMeters.value),
 );
@@ -66,7 +55,7 @@ const createRoute = computed(() =>
 );
 const loading = ref(false);
 const error = ref('');
-const endpoint = computed(() => '/api/objects/' + props.objectId + '/unity-providers');
+let controller: AbortController | undefined;
 const columns: TableColumn<ObjectUtilityRow>[] = [
   { key: 'unity', label: 'Коммуникация', value: (row) => row.unity?.name ?? '—' },
   { key: 'unityProvider', label: 'Поставщик' },
@@ -90,7 +79,6 @@ function resetFilters() {
   unityId.value = null;
   status.value = 'all';
   withMeters.value = false;
-  page.value = 1;
 }
 
 async function readingCreated() {
@@ -98,61 +86,52 @@ async function readingCreated() {
   await load();
 }
 
-async function loadAll<T>(path: string, filters: Record<string, string> = {}): Promise<T[]> {
-  const items: T[] = [];
-  let nextPage = 1;
-  let total = 0;
+async function load(nextPage = page.value) {
+  controller?.abort();
+  const current = new AbortController();
 
-  do {
-    const result = await api<RegistryList<T>>(
-      path +
-        '?' +
-        new URLSearchParams({
-          ...filters,
-          page: String(nextPage),
-        }),
-    );
-
-    items.push(...result.items);
-    total = result.total;
-    nextPage++;
-
-    if (!result.items.length) break;
-  } while (items.length < total);
-
-  return items;
-}
-
-async function load() {
+  controller = current;
   loading.value = true;
   error.value = '';
 
   try {
-    const [links, installed, providerContracts] = await Promise.all([
-      api<RegistryList<ObjectUnityProvider>>(endpoint.value),
-      loadAll<Meter>('/api/meters', {
-        objectId: String(props.objectId),
-        objectOnly: '1',
-        state: 'installed',
-      }),
-      loadAll<UnityProviderContract>(
-        '/api/objects/' + props.objectId + '/unity-provider-contracts',
-      ),
-    ]);
+    const params = new URLSearchParams({
+      ...sortQuery.value,
+      page: String(nextPage),
+      ...(providerId.value ? { unityProviderId: String(providerId.value) } : {}),
+      ...(unityId.value ? { unityId: String(unityId.value) } : {}),
+      status: status.value,
+      withMeters: withMeters.value ? '1' : '0',
+    });
+    const result = await api<RegistryList<ObjectUtilityData>>(
+      '/api/objects/' + props.objectId + '/unity-providers/table?' + params,
+      { signal: current.signal },
+    );
 
-    providers.value = links.items;
-    meters.value = installed;
-    contracts.value = providerContracts;
-    page.value = Math.min(page.value, Math.max(1, Math.ceil(rows.value.length / pageSize)));
+    if (current.signal.aborted) return;
+
+    const lastPage = Math.max(1, Math.ceil(result.total / result.pageSize));
+
+    if (nextPage > lastPage) {
+      await load(lastPage);
+
+      return;
+    }
+
+    items.value = result.items;
+    total.value = result.total;
+    page.value = result.page;
   } catch (e) {
-    error.value = errorText(e);
+    if (!current.signal.aborted) error.value = errorText(e);
   } finally {
-    loading.value = false;
+    if (!current.signal.aborted) loading.value = false;
   }
 }
 
+watch([providerId, unityId, status, withMeters, () => props.objectId], () => void load(1));
+onBeforeUnmount(() => controller?.abort());
 onBeforeRouteLeave(() => !auth.user || !readingModal.value?.saving);
-onMounted(load);
+onMounted(() => void load());
 </script>
 
 <template>
@@ -165,16 +144,16 @@ onMounted(load);
       {{ error }}
     </div>
     <DataTable
-      :rows="visibleRows"
+      :rows="rows"
       :columns="columns"
       caption="Поставщики и счетчики"
       :row-route="rowRoute"
       :loading="loading"
       :error="!!error"
-      :total="rows.length"
+      :total="total"
       :page="page"
-      :page-size="pageSize"
-      @page-change="page = $event"
+      @page-change="load"
+      @sort-change="changeSort"
     >
       <template #header>
         <div class="w-100">
@@ -189,7 +168,6 @@ onMounted(load);
                 :allow-create="false"
                 :required="false"
                 :validate-on-blur="false"
-                @update:model-value="page = 1"
               />
             </div>
             <div class="col-12 col-md-6 col-xl-3">
@@ -202,7 +180,6 @@ onMounted(load);
                 :allow-create="false"
                 :required="false"
                 :validate-on-blur="false"
-                @update:model-value="page = 1"
               />
             </div>
             <div class="col-12 col-md-6 col-xl-3">
@@ -217,7 +194,6 @@ onMounted(load);
                 v-model="status"
                 label="Статус договора"
                 :options="statusOptions"
-                @update:model-value="page = 1"
               />
             </div>
             <div class="col-12 col-md-6 col-xl-3">
@@ -228,7 +204,6 @@ onMounted(load);
                     type="checkbox"
                     role="switch"
                     class="form-check-input"
-                    @change="page = 1"
                   />
                   <span class="form-check-label">
                     Со счетчиком
@@ -331,7 +306,7 @@ onMounted(load);
     </DataTable>
   </div>
   <MeterReadingCreateModal
-    v-if="readingMeter"
+    v-if="auth.canEditMeterReadings && readingMeter"
     ref="readingModal"
     :meter="readingMeter"
     @close="readingMeter = null"

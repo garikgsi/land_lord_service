@@ -12,6 +12,7 @@ use OpenApi\Attributes as OA;
 use Symfony\Bridge\Doctrine\Attribute\MapEntity;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\JsonResponse;
+use Symfony\Component\HttpKernel\Attribute\MapQueryParameter;
 use Symfony\Component\HttpKernel\Attribute\MapRequestPayload;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Security\Http\Attribute\IsGranted;
@@ -25,10 +26,12 @@ final class NotificationTypeController extends AbstractController
     #[OA\Get(summary: 'Настройки типов системных уведомлений')]
     #[OA\Response(response: 200, description: 'Настройки', content: new OA\JsonContent(ref: '#/components/schemas/NotificationTypeList'))]
     public function list(
-        NotificationTypeService $types
+        NotificationTypeService $types,
+        #[MapQueryParameter]
+        ?string $sort = null
     ): JsonResponse
     {
-        return $this->json($types->list());
+        return $this->json($types->list($sort));
     }
 
     #[Route('/{id}', requirements: ['id' => '\d+'], methods: ['GET'])]

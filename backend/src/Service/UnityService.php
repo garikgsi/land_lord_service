@@ -34,7 +34,8 @@ final readonly class UnityService
         if ($input->meterOnly) {
             $query->andWhere('u.useMeter = true');
         }
-        $items = array_map($this->present(...), $query->orderBy('u.name', 'ASC')->addOrderBy('u.id', 'ASC')->getQuery()->getResult());
+        ListSort::apply($query, $input->sort, ['name' => 'LOWER(u.name)', 'id' => 'CASE WHEN u.useMeter = true THEN 1 ELSE 0 END']);
+        $items = array_map($this->present(...), $query->addOrderBy('u.name', 'ASC')->addOrderBy('u.id', 'ASC')->getQuery()->getResult());
 
         return ['items' => $items, 'total' => count($items), 'page' => 1, 'pageSize' => count($items)];
     }

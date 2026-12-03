@@ -7,6 +7,7 @@ namespace App\Service;
 use App\Entity\NotificationDelivery;
 use App\Notification\ChannelUnavailable;
 use App\Notification\NotificationChannel;
+use App\Notification\NotificationKind;
 use App\Notification\NotificationSenderInterface;
 use Doctrine\ORM\EntityManagerInterface;
 use Psr\Log\LoggerInterface;
@@ -21,6 +22,7 @@ final readonly class NotificationDeliveryService
     public function __construct(
         private EntityManagerInterface $em,
         private LoggerInterface $logger,
+        private ServiceSettingsService $settings,
         #[AutowireIterator('app.notification_sender')]
         private iterable $senders,
     ) {
@@ -44,11 +46,17 @@ final readonly class NotificationDeliveryService
     public function run(int $limit = 100, bool $retryDeferred = false): array
     {
         $result = ['sent' => 0, 'failed' => 0, 'deferred' => 0];
+        $scoped = '';
+        $parameters = [self::MAX_ATTEMPTS];
+        if (!$this->settings->meterReadingsEnabled()) {
+            $scoped = ' AND notification_id NOT IN (SELECT id FROM notifications WHERE kind = ?)';
+            $parameters[] = NotificationKind::MeterReading->code();
+        }
         for ($index = 0; $index < $limit; ++$index) {
             $deferred = $retryDeferred ? " OR (status = 'deferred' AND next_attempt_at <= (clock_timestamp() AT TIME ZONE 'UTC'))" : '';
             $claim = $this->em->getConnection()->fetchAssociative(
-                "UPDATE notification_deliveries SET status = 'processing', attempt_count = attempt_count + 1, locked_until = (clock_timestamp() AT TIME ZONE 'UTC') + INTERVAL '5 minutes' WHERE id = (SELECT id FROM notification_deliveries WHERE attempt_count < ? AND ((status IN ('pending', 'failed') AND next_attempt_at <= (clock_timestamp() AT TIME ZONE 'UTC')) OR (status = 'processing' AND locked_until <= (clock_timestamp() AT TIME ZONE 'UTC'))".$deferred.') ORDER BY next_attempt_at, id FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING id, attempt_count',
-                [self::MAX_ATTEMPTS],
+                "UPDATE notification_deliveries SET status = 'processing', attempt_count = attempt_count + 1, locked_until = (clock_timestamp() AT TIME ZONE 'UTC') + INTERVAL '5 minutes' WHERE id = (SELECT id FROM notification_deliveries WHERE attempt_count < ? AND ((status IN ('pending', 'failed') AND next_attempt_at <= (clock_timestamp() AT TIME ZONE 'UTC')) OR (status = 'processing' AND locked_until <= (clock_timestamp() AT TIME ZONE 'UTC'))".$deferred.')'.$scoped.' ORDER BY next_attempt_at, id FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING id, attempt_count',
+                $parameters,
             );
             if (false === $claim) {
                 break;

@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue';
 import FormModal from './ui/FormModal.vue';
 import { useAuthStore } from '../store/auth';
+import { useServiceSettingsStore } from '../store/serviceSettings';
 import useApi from '../use/api';
 import type { Meter } from '../types/models/Meter';
 import type { MeterInstallationProps } from '../types/components/MeterInstallation';
@@ -10,6 +11,12 @@ const props = defineProps<MeterInstallationProps>();
 const emit = defineEmits<{ updated: [meter: Meter]; close: [] }>();
 const auth = useAuthStore();
 const { api, errorText } = useApi();
+const settings = useServiceSettingsStore();
+const description = computed(() =>
+  settings.meterReadingsEnabled
+    ? 'Показания и поверки сохранятся. Передача показаний больше не потребуется.'
+    : 'История поверок сохранится.',
+);
 const error = ref('');
 const saving = ref(false);
 const disabled = computed(() => saving.value || props.disabled);
@@ -53,7 +60,7 @@ async function detach() {
     @close="close"
   >
     <div class="modal-body">
-      Показания и поверки сохранятся. Передача показаний больше не потребуется.
+      {{ description }}
       <div
         v-if="error"
         class="alert alert-danger mt-3"

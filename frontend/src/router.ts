@@ -6,9 +6,11 @@ import {
   IconCalendarMonth,
   IconChartBar,
   IconCreditCard,
+  IconReceipt,
   IconFileText,
   IconGauge,
   IconUsers,
+  IconSettings,
 } from '@tabler/icons-vue';
 import { workspaceHistory } from './router/workspaceHistory';
 import { configureLegacyReturns } from './use/createNavigation';
@@ -39,6 +41,7 @@ export const sections: Section[] = [
     group: 'catalogues',
   },
   { path: '/contracts', title: 'Договоры', icon: IconFileText },
+  { path: '/accruals', title: 'Начисления', icon: IconReceipt },
   { path: '/catalogues/unities', title: 'Коммуникации', icon: IconGauge, group: 'catalogues' },
   {
     path: '/catalogues/unity-providers',
@@ -51,6 +54,7 @@ export const sections: Section[] = [
   { path: '/calendar', title: 'Календарь', icon: IconCalendarMonth },
   { path: '/notifications', title: 'Уведомления', icon: IconBell },
   { path: '/admin/users', title: 'Пользователи', icon: IconUsers, admin: true },
+  { path: '/settings', title: 'Настройки', icon: IconSettings, admin: true, group: 'settings' },
   {
     path: '/settings/notification-types',
     title: 'Настройки уведомлений',
@@ -93,6 +97,11 @@ export const router = createRouter({
             path: section.path.slice(1),
             component: () => import('./views/RegisterView.vue'),
           })),
+        {
+          path: 'settings',
+          component: () => import('./views/ServiceSettingsView.vue'),
+          meta: { admin: true },
+        },
         {
           path: 'settings/notification-types',
           component: () => import('./views/NotificationTypeListView.vue'),
@@ -157,6 +166,11 @@ export const router = createRouter({
         {
           path: 'contracts',
           component: () => import('./views/ContractListView.vue'),
+          meta: { rentalRegistry: true },
+        },
+        {
+          path: 'accruals',
+          component: () => import('./views/AccrualRegistryView.vue'),
           meta: { rentalRegistry: true },
         },
         {

@@ -1,1 +1,1 @@
-export type ContractTab = 'main' | 'meters' | 'history';
+export type ContractTab = 'main' | 'meters' | 'accruals' | 'history';

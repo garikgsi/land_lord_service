@@ -65,11 +65,19 @@ final readonly class SpaceService
         return ['today' => (new \DateTimeImmutable('today'))->format('Y-m-d'), 'square' => $object->getSquare(), 'occupiedSquare' => $area['occupied'], 'availableSquare' => $area['available']];
     }
 
-    public function assertAvailable(RentalObject $object): void
+    public function assertAvailable(RentalObject $object, ?int $newContractId = null): void
     {
-        if (str_starts_with($this->area($object)['availableSquare'], '-')) {
+        if (!str_starts_with($this->area($object)['availableSquare'], '-')) {
+            return;
+        }
+        if (null === $newContractId) {
             throw new InputException('square', 'Недостаточно свободной площади на объекте. Обновите данные и уменьшите площадь.');
         }
+
+        $remaining = $this->area($object, $newContractId)['availableSquare'];
+        $maximum = str_starts_with($remaining, '-') ? '0' : str_replace('.', ',', $remaining);
+
+        throw new InputException('square', 'Недостаточно свободной площади на объекте (макс '.$maximum.' кв.м)');
     }
 
     public function present(Space $space): array

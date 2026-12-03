@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useServerTableSort } from '../use/tableSort';
 import { computed, onMounted, ref } from 'vue';
 import { IconPlus } from '@tabler/icons-vue';
 import FormModal from './ui/FormModal.vue';
@@ -26,6 +27,7 @@ const adding = ref(false);
 const uploadError = ref('');
 const error = ref('');
 const loading = ref(false);
+const { sortQuery, changeSort } = useServerTableSort(() => void load());
 const saving = ref(false);
 const fileError = computed(() =>
   file.value && file.value.size > 20 * 1024 * 1024 ? 'Размер файла не должен превышать 20 МБ.' : '',
@@ -54,7 +56,7 @@ async function load() {
   error.value = '';
 
   try {
-    rows.value = (await api<{ items: ObjectEgrnFile[] }>(endpoint.value + (showDeleted.value ? '?showDeleted=1' : ''))).items;
+    rows.value = (await api<{ items: ObjectEgrnFile[] }>(endpoint.value + '?' + new URLSearchParams({ ...sortQuery.value, ...(showDeleted.value ? { showDeleted: '1' } : {}) }))).items;
   } catch (e) {
     error.value = errorText(e);
   } finally {
@@ -118,12 +120,15 @@ onMounted(load);
       </button>
     </div>
     <DataTable
+      server-sorting
+      @sort-change="changeSort"
       v-model:show-deleted="showDeleted"
       @visibility-changed="load()"
       @restored="load()"
       :rows="rows"
       :columns="columns"
       caption="Документы ЕГРН"
+      hide-heading
       :loading="loading"
       client-pagination
       :delete-endpoint="endpoint"

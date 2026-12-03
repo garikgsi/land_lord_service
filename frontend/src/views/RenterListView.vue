@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useServerTableSort } from '../use/tableSort';
 import useCreateNavigation from '../use/createNavigation';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { RouterLink } from 'vue-router';
@@ -18,6 +19,7 @@ const { api, errorText } = useApi();
 const items = ref<Renter[]>([]);
 const query = ref('');
 const page = ref(1);
+const { sortQuery, changeSort } = useServerTableSort(() => changePage(1));
 const total = ref(0);
 const loading = ref(false);
 const error = ref('');
@@ -49,7 +51,7 @@ async function load() {
 
   try {
     const result = await api<RegistryList<Renter>>(
-      '/api/renters?' + new URLSearchParams({
+      '/api/renters?' + new URLSearchParams({ ...sortQuery.value,
         ...(showDeleted.value ? { showDeleted: '1' } : {}),
         query: query.value,
         page: String(page.value),
@@ -123,6 +125,7 @@ onBeforeUnmount(() => {
       :error="!!error"
       :row-route="rowRoute"
       @page-change="changePage"
+      @sort-change="changeSort"
     >
       <template #header>
         <input

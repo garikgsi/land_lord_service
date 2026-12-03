@@ -5,15 +5,18 @@ declare(strict_types=1);
 namespace App\Tests\Controller;
 
 use App\Entity\AccessToken;
+use App\Entity\Contract;
 use App\Entity\LandLord;
 use App\Entity\Ownership;
 use App\Entity\RentalObject;
 use App\Entity\Renter;
 use App\Entity\User;
+use App\Service\ContractAccrualService;
 use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
+use Symfony\Component\Clock\MockClock;
 
 final class ContractSigningTest extends WebTestCase
 {
@@ -26,6 +29,7 @@ final class ContractSigningTest extends WebTestCase
     {
         $this->client = static::createClient();
         $this->client->disableReboot();
+        static::getContainer()->set('clock', new MockClock('2026-11-30 12:00:00 +03:00'));
         $this->em = static::getContainer()->get(EntityManagerInterface::class);
         if (!str_ends_with($this->em->getConnection()->getDatabase(), '_test')) { throw new \LogicException('Test database required.'); }
         $this->em->getConnection()->beginTransaction();
@@ -129,12 +133,12 @@ final class ContractSigningTest extends WebTestCase
     public function testNewContractCannotOverbookAnObjectAndLeavesNoOrphanSpace(): void
     {
         $body = $this->input();
-        $this->call('POST', '/api/contracts', [...$body, 'square' => '80']);
+        $this->call('POST', '/api/contracts', [...$body, 'square' => '80.125']);
         $error = $this->call('POST', '/api/contracts', [...$body, 'square' => '21']);
 
         self::assertSame(
-            [422, true, 1, 1],
-            [$this->client->getResponse()->getStatusCode(), isset($error['errors']['square']), (int) $this->em->getConnection()->fetchOne('SELECT COUNT(*) FROM spaces'), (int) $this->em->getConnection()->fetchOne('SELECT COUNT(*) FROM contracts')],
+            [422, 'Недостаточно свободной площади на объекте (макс 19,875 кв.м)', 1, 1],
+            [$this->client->getResponse()->getStatusCode(), $error['errors']['square'] ?? null, (int) $this->em->getConnection()->fetchOne('SELECT COUNT(*) FROM spaces'), (int) $this->em->getConnection()->fetchOne('SELECT COUNT(*) FROM contracts')],
         );
     }
 
@@ -229,14 +233,20 @@ final class ContractSigningTest extends WebTestCase
         self::assertSame([409, '23514'], [$status, $state]);
     }
 
-    public function testUnsignedContractCannotReceiveAnAccrual(): void
+    public function testUnsignedContractCannotReceiveOrdinaryAccrualThroughTheService(): void
     {
         $created = $this->call('POST', '/api/contracts', $this->input());
-        $db = $this->em->getConnection();
-        $db->createSavepoint('unsigned_accrual');
-        $state = null;
-        try { $db->insert('contract_accruals', ['contract_id' => $created['id'], 'period_month' => '2026-12-01', 'period_start' => '2026-12-01', 'period_end' => '2026-12-31', 'monthly_payment' => '50000', 'amount' => '50000']); } catch (\Doctrine\DBAL\Exception\DriverException $e) { $state = $e->getSQLState(); } finally { $db->rollbackSavepoint('unsigned_accrual'); }
+        $contract = $this->em->find(Contract::class, $created['id']);
 
-        self::assertSame('23514', $state);
+        $this->expectException(\LogicException::class);
+        $this->expectExceptionMessage('An unsigned contract can receive only holiday accruals.');
+        static::getContainer()->get(ContractAccrualService::class)->postPlannedAccruals($contract, [[
+            'periodMonth' => '2026-12-01',
+            'periodStart' => '2026-12-01',
+            'periodEnd' => '2026-12-31',
+            'monthlyPayment' => '50000',
+            'amount' => '50000',
+            'isHoliday' => false,
+        ]], $this->actor);
     }
 }

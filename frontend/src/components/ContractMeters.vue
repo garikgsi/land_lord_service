@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useServerTableSort } from '../use/tableSort';
 import useCreateNavigation from '../use/createNavigation';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { RouterLink } from 'vue-router';
@@ -10,6 +11,7 @@ import MeterDetachModal from './MeterDetachModal.vue';
 import MeterDetailsModal from './MeterDetailsModal.vue';
 import MeterReadingCreateModal from './MeterReadingCreateModal.vue';
 import { useAuthStore } from '../store/auth';
+import { useServiceSettingsStore } from '../store/serviceSettings';
 import useApi from '../use/api';
 import { meterReadingDate } from '../use/meterReading';
 import type {
@@ -26,10 +28,12 @@ import type { TableColumn } from '../types/components/ui/DataTable';
 const { fromTable } = useCreateNavigation();
 const props = defineProps<ContractMetersProps>();
 const auth = useAuthStore();
+const settings = useServiceSettingsStore();
 const { api, errorText } = useApi();
 const items = ref<Meter[]>([]);
 const total = ref(0);
 const page = ref(1);
+const { sortQuery, changeSort } = useServerTableSort(() => changePage(1));
 const loading = ref(false);
 const error = ref('');
 const selectedMeterId = ref<number | null>(null);
@@ -48,9 +52,9 @@ const rows = computed<ContractMeterRow[]>(() =>
     verificationLabel: meterReadingDate(meter.nextVerificationDate),
     readingLabel: meter.nextReadingDueDate ? meterReadingDate(meter.nextReadingDueDate) : '—',
     badgeColor:
-      meter.verificationExpired || meter.readingAttention
+      meter.verificationExpired || (settings.meterReadingsEnabled && meter.readingAttention)
         ? 'orange'
-        : meter.readingSubmitted
+        : settings.meterReadingsEnabled && meter.readingSubmitted
           ? 'green'
           : 'secondary',
   })),
@@ -64,7 +68,7 @@ const createRoute = computed(() =>
     },
   }),
 );
-const columns: TableColumn<ContractMeterRow>[] = [
+const meterColumns: TableColumn<ContractMeterRow>[] = [
   { key: 'utility', label: 'Коммуникация', value: (row) => row.utility.name },
   { key: 'serialNumber', label: 'Номер', value: (row) => row.serialNumber ?? '—' },
   { key: 'verificationLabel', label: 'Дата поверки', value: (row) => row.verificationLabel },
@@ -75,6 +79,9 @@ const columns: TableColumn<ContractMeterRow>[] = [
   },
   { key: 'name', label: 'Счетчик' },
 ];
+const columns = computed(() =>
+  meterColumns.filter(({ key }) => settings.meterReadingsEnabled || key !== 'readingLabel'),
+);
 let controller: AbortController | undefined;
 
 async function load() {
@@ -88,7 +95,7 @@ async function load() {
   try {
     const result = await api<RegistryList<Meter>>(
       '/api/meters?' +
-        new URLSearchParams({
+        new URLSearchParams({ ...sortQuery.value,
           objectId: String(props.objectId),
           spaceId: String(props.spaceId),
           state: 'installed',
@@ -163,6 +170,7 @@ defineExpose({ saving });
     :total="total"
     :page="page"
     @page-change="changePage"
+    @sort-change="changeSort"
   >
     <template
       v-if="auth.canInstallMeters"
@@ -217,7 +225,7 @@ defineExpose({ saving });
     @close="selectedMeterId = null"
   />
   <MeterReadingCreateModal
-    v-if="readingMeter"
+    v-if="auth.canEditMeterReadings && readingMeter"
     ref="readingModal"
     :meter="readingMeter"
     @close="readingMeter = null"

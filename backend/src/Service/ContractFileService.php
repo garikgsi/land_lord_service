@@ -30,9 +30,12 @@ final readonly class ContractFileService
         return [...($file->isDeleted() ? ['isDeleted' => true] : []), 'id' => $file->getId(), 'name' => $file->getOriginalName(), 'sizeBytes' => $file->getSizeBytes(), 'createdAt' => $file->getCreatedAt()->format(DATE_ATOM)];
     }
 
-    public function list(Contract $contract, bool $showDeleted = false): array
+    public function list(Contract $contract, bool $showDeleted = false, ?string $sort = null): array
     {
-        return ['items' => array_map($this->present(...), $this->em->getRepository(ContractFile::class)->createQueryBuilder('f', showDeleted: $showDeleted)->andWhere('f.contract = :contract')->setParameter('contract', $contract)->orderBy('f.id', 'DESC')->getQuery()->getResult())];
+        $query = $this->em->getRepository(ContractFile::class)->createQueryBuilder('f', showDeleted: $showDeleted)->andWhere('f.contract = :contract')->setParameter('contract', $contract);
+        ListSort::apply($query, $sort, ['name' => 'LOWER(f.originalName)', 'sizeLabel' => 'f.sizeBytes']);
+
+        return ['items' => array_map($this->present(...), $query->addOrderBy('f.id', 'DESC')->getQuery()->getResult())];
     }
 
     public function store(Contract $contract, ?UploadedFile $upload): ContractFile

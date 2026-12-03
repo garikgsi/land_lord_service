@@ -77,6 +77,77 @@ final class ContractInterventionTest extends WebTestCase
         return $contract;
     }
 
+    public function testUpcomingFilterAndExcelIncludeBothBoundaryDaysAndIgnorePagination(): void
+    {
+        $today = new \DateTimeImmutable('today', new \DateTimeZone('Europe/Moscow'));
+        $supplier = new UnityProvider('Поставщик & партнёры');
+        $this->em->persist($supplier);
+        foreach ([-1, ...range(0, 21), 45, 46] as $offset) {
+            $date = $today->modify(sprintf('%+d days', $offset));
+            $number = 45 === $offset ? '=45' : 'Договор '.$offset;
+            $this->em->persist(new UnityProviderContract($this->object, $supplier, $date, $number));
+        }
+        $user = new User(bin2hex(random_bytes(8)).'@intervention-export.test');
+        $user->setRoles(['ROLE_DIRECTOR']);
+        $user->setActive(true);
+        $token = bin2hex(random_bytes(32));
+        $this->em->persist($user);
+        $this->em->persist(new AccessToken($user, $token, new \DateTimeImmutable('+1 hour')));
+        $this->em->flush();
+
+        $headers = ['HTTP_AUTHORIZATION' => 'Bearer '.$token];
+        $filter = '?page=2&upcomingOnly=1&contractType=utility&objectId='.$this->object->getId();
+        $this->client->request('GET', '/api/contracts/interventions'.$filter, server: $headers);
+        self::assertResponseIsSuccessful();
+        $page = json_decode($this->client->getResponse()->getContent(), true, flags: JSON_THROW_ON_ERROR);
+        self::assertSame(23, $page['total']);
+        self::assertSame(['Договор 20', 'Договор 21', '=45'], array_column($page['items'], 'contractNum'));
+
+        $this->client->request('GET', '/api/contracts/interventions/export'.$filter, server: $headers);
+        self::assertResponseIsSuccessful();
+        self::assertResponseHeaderSame('content-type', \App\Service\ExcelWorkbook::MEDIA_TYPE);
+        self::assertResponseHeaderSame('content-disposition', 'attachment; filename=contracts.xlsx');
+        $file = tempnam(sys_get_temp_dir(), 'test-xlsx-');
+        try {
+            file_put_contents($file, $this->client->getInternalResponse()->getContent());
+            $zip = new \ZipArchive();
+            self::assertTrue($zip->open($file));
+            $sheet = new \DOMDocument();
+            self::assertTrue($sheet->loadXML($zip->getFromName('xl/worksheets/sheet1.xml')));
+            $zip->close();
+            $xml = new \DOMXPath($sheet);
+            $xml->registerNamespace('s', 'http://schemas.openxmlformats.org/spreadsheetml/2006/main');
+            self::assertSame(24.0, $xml->evaluate('count(//s:row)'));
+            self::assertSame('Дата вмешательства', $xml->evaluate('string(//s:c[@r="A1"]//s:t)'));
+            self::assertSame($today->format('d.m.Y'), $xml->evaluate('string(//s:c[@r="A2"]//s:t)'));
+            self::assertSame($today->modify('+45 days')->format('d.m.Y'), $xml->evaluate('string(//s:c[@r="A24"]//s:t)'));
+            self::assertSame("=45\nКоммуналка", $xml->evaluate('string(//s:c[@r="C24"]//s:t)'));
+            self::assertSame('Поставщик & партнёры', $xml->evaluate('string(//s:c[@r="F24"]//s:t)'));
+            self::assertSame(0.0, $xml->evaluate('count(//s:f)'));
+
+            $order = '&sort=-interventionDate';
+            $this->client->request('GET', '/api/contracts/interventions'.$filter.$order, server: $headers);
+            self::assertResponseIsSuccessful();
+            $page = json_decode($this->client->getResponse()->getContent(), true, flags: JSON_THROW_ON_ERROR);
+            self::assertSame(['Договор 2', 'Договор 1', 'Договор 0'], array_column($page['items'], 'contractNum'));
+
+            $this->client->request('GET', '/api/contracts/interventions/export'.$filter.$order.'&columns=interventionDate,partyLabel', server: $headers);
+            self::assertResponseIsSuccessful();
+            file_put_contents($file, $this->client->getInternalResponse()->getContent());
+            self::assertTrue($zip->open($file));
+            self::assertTrue($sheet->loadXML($zip->getFromName('xl/worksheets/sheet1.xml')));
+            $zip->close();
+            $xml = new \DOMXPath($sheet);
+            $xml->registerNamespace('s', 'http://schemas.openxmlformats.org/spreadsheetml/2006/main');
+            self::assertSame(24.0, $xml->evaluate('count(//s:row)'));
+            self::assertSame(2.0, $xml->evaluate('count(//s:row[@r="1"]/s:c)'));
+            self::assertSame('Арендатор / поставщик', $xml->evaluate('string(//s:c[@r="B1"]//s:t)'));
+            self::assertSame($today->modify('+45 days')->format('d.m.Y'), $xml->evaluate('string(//s:c[@r="A2"]//s:t)'));
+        } finally {
+            unlink($file);
+        }
+    }
+
     public function testAttentionReportExcludesUnsignedContractsFromEventsAndTotals(): void
     {
         $signed = $this->contract('2027-12-31', '2027-03-01', 'Signed');
@@ -373,8 +444,8 @@ final class ContractInterventionTest extends WebTestCase
     public function testAttentionCombinesKindsAndFiltersBeforePagination(): void
     {
         $rental = $this->contract('2027-12-31', '2027-01-31');
-        $provider = new \App\Entity\UnityProvider('Attention supplier');
-        $utility = new \App\Entity\UnityProviderContract($this->object, $provider, new \DateTimeImmutable('2028-01-01'), 'Utility-1');
+        $provider = new UnityProvider('Attention supplier');
+        $utility = new UnityProviderContract($this->object, $provider, new \DateTimeImmutable('2028-01-01'), 'Utility-1');
         foreach ([$provider, $utility] as $entity) {
             $this->em->persist($entity);
         }

@@ -15,6 +15,8 @@ final readonly class RegistryListQuery
         #[Assert\Length(max: 120)]
         public string $query = '',
         public bool $showDeleted = false,
+        #[Assert\Regex('/^-?[a-zA-Z][a-zA-Z0-9]{0,40}$/D')]
+        public ?string $sort = null,
     ) {
     }
 }

@@ -48,6 +48,9 @@ const titles = {
   indexation: 'Индексация договора',
 };
 const title = computed(() => (action.value ? titles[action.value] : ''));
+const amendmentIndexationErrorId = computed(() =>
+  errors.value.indexationOnRenewal ? 'amend-indexation-error' : undefined,
+);
 const menuLabel = computed(() => (props.table ? 'Действия' : 'Действия с договором'));
 const original = ref('');
 const payload = computed(() => {
@@ -281,12 +284,22 @@ defineExpose({ busy, open });
                 v-model="form.indexationOnRenewal"
                 type="checkbox"
                 class="form-check-input"
+                :class="{ 'is-invalid': errors.indexationOnRenewal }"
+                :aria-invalid="!!errors.indexationOnRenewal"
+                :aria-describedby="amendmentIndexationErrorId"
                 :disabled="busy"
               />
               <span class="form-check-label">
                 Индексация при перезаключении
               </span>
             </label>
+            <div
+              v-if="errors.indexationOnRenewal"
+              id="amend-indexation-error"
+              class="invalid-feedback d-block"
+            >
+              {{ errors.indexationOnRenewal }}
+            </div>
           </div>
         </div>
         <TextInput

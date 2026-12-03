@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'vite';
+import { createPinia } from 'pinia';
 import { createSSRApp, h } from 'vue';
 import { renderToString } from 'vue/server-renderer';
 import { createRouter, createMemoryHistory } from 'vue-router';
@@ -44,15 +45,26 @@ test('meter details show complete information and warnings without editable cont
       },
     };
 
-    async function render(value) {
+    const { useServiceSettingsStore } = await server.ssrLoadModule('/src/store/serviceSettings.ts');
+
+    async function render(value, readingsEnabled = true) {
       const app = createSSRApp({ render: () => h(MeterDetails, { meter: value }) });
 
+      const pinia = createPinia();
+
+      app.use(pinia);
+      useServiceSettingsStore(pinia).meterReadingsEnabled = readingsEnabled;
       app.use(createRouter({ history: createMemoryHistory(), routes: [] }));
 
       return renderToString(app);
     }
 
     const html = await render(meter);
+    const disabled = await render(meter, false);
+
+    assert.match(disabled, /Следующая поверка/);
+    assert.match(disabled, /Начальные показания/);
+    assert.doesNotMatch(disabled, /Последние показания|Следующий срок передачи|Показания переданы/);
     const removed = await render({
       ...meter,
       installation: null,

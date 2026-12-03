@@ -1,6 +1,7 @@
 import type { Router } from 'vue-router';
 import type { Pinia } from 'pinia';
 import { useAuthStore } from '../store/auth.ts';
+import { useServiceSettingsStore } from '../store/serviceSettings.ts';
 import { watch } from 'vue';
 
 export function configureAuthentication(router: Router, pinia: Pinia) {
@@ -22,7 +23,11 @@ export function configureAuthentication(router: Router, pinia: Pinia) {
 
     if (to.meta.meterInstall && !auth.canInstallMeters) return '/meters';
 
-    if (to.meta.meterReadingEdit && !auth.canEditMeterReadings) return '/meters';
+    if (to.meta.meterReadingEdit) {
+      await useServiceSettingsStore(pinia).refresh().catch(() => {});
+
+      if (!auth.canEditMeterReadings) return '/meters';
+    }
 
     if (to.meta.meterEdit && !auth.canManageMeters) return '/meters';
 

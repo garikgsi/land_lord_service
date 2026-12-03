@@ -24,9 +24,12 @@ final readonly class ObjectEgrnFileService
     ) {
     }
 
-    public function list(RentalObject $object, bool $showDeleted = false): array
+    public function list(RentalObject $object, bool $showDeleted = false, ?string $sort = null): array
     {
-        return $this->em->getRepository(ObjectEgrnFile::class)->createQueryBuilder('f', showDeleted: $showDeleted)->andWhere('f.object = :object')->setParameter('object', $object)->orderBy('f.date', 'DESC')->addOrderBy('f.id', 'DESC')->getQuery()->getResult();
+        $query = $this->em->getRepository(ObjectEgrnFile::class)->createQueryBuilder('f', showDeleted: $showDeleted)->andWhere('f.object = :object')->setParameter('object', $object);
+        ListSort::apply($query, $sort, ['name' => 'LOWER(f.name)', 'date' => 'f.date']);
+
+        return $query->addOrderBy('f.date', 'DESC')->addOrderBy('f.id', 'DESC')->getQuery()->getResult();
     }
 
     public function store(RentalObject $object, User $author, string $inputDate, ?UploadedFile $upload): ObjectEgrnFile

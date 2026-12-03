@@ -10,13 +10,18 @@ use App\Dto\ContractInput;
 use App\Dto\ContractListQuery;
 use App\Dto\RegistryListQuery;
 use App\Entity\Contract;
+use App\Entity\ContractUtilityPayment;
 use App\Entity\RentalObject;
 use App\Entity\Space;
+use App\Entity\User;
+use App\Event\ContractHistoryAction;
+use App\Event\ContractHistoryEvent;
 use App\Exception\InputException;
 use Doctrine\DBAL\LockMode;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
+use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
 
 final readonly class ContractService
 {
@@ -29,6 +34,7 @@ final readonly class ContractService
         private RentIndexationCalculator $numbers,
         private ContractAccrualService $accruals,
         private ContractInterventionService $interventions,
+        private EventDispatcherInterface $events,
         #[Autowire('%kernel.secret%')]
         private string $signingSecret,
     ) {
@@ -47,8 +53,7 @@ final readonly class ContractService
 
     public function effectiveEnd(Contract $record): \DateTimeImmutable
     {
-        return null !== $record->getAnnulmentDate() && $record->getAnnulmentDate() < $record->getExpiryDate()
-            ? $record->getAnnulmentDate() : $record->getExpiryDate();
+        return $record->getEffectiveEnd();
     }
 
     public function canRecontract(Contract $record): bool
@@ -63,7 +68,7 @@ final readonly class ContractService
         );
     }
 
-    public function present(Contract $record): array
+    public function present(Contract $record, bool $includeSecurityBalance = false): array
     {
         $end = $this->effectiveEnd($record);
         $today = new \DateTimeImmutable('today');
@@ -72,11 +77,15 @@ final readonly class ContractService
         return [...($record->isDeleted() ? ['isDeleted' => true] : []),
             'validFrom' => $record->getValidFrom()?->format('Y-m-d\TH:i:s.u\Z'),
             'isSigned' => $record->isSigned(),
+            'hasHoliday' => null !== $record->getHolidayUntil(),
+            'holidayUntil' => $record->getHolidayUntil()?->format('Y-m-d'),
             'indexationOnRenewal' => $record->isIndexationOnRenewal(),
+            'utilityPayment' => $record->getUtilityPayment()->value,
             'id' => $record->getId(), 'contractNum' => $record->getContractNum(),
             'contractDate' => $record->getContractDate()->format('Y-m-d'), 'expiryDate' => $record->getExpiryDate()->format('Y-m-d'),
             'annulmentDate' => $record->getAnnulmentDate()?->format('Y-m-d'), 'effectiveEnd' => $end->format('Y-m-d'),
             'monthlyPayment' => $record->getMonthlyPayment(), 'securityPayment' => $record->getSecurityPayment(),
+            ...($includeSecurityBalance ? ['securityBalance' => $this->accruals->securityBalanceAt($record)] : []),
             'lastIndexationDate' => $record->getLastIndexationDate()?->format('Y-m-d'),
             'increaseDate' => $record->getIncreaseDate()?->format('Y-m-d'), 'increasePercent' => $record->getIncreasePercent(),
             'increaseIntervalMonths' => $record->getIncreaseIntervalMonths(),
@@ -127,7 +136,15 @@ final readonly class ContractService
             }
         }
         $total = (int) (clone $query)->select('COUNT(c.id)')->getQuery()->getSingleScalarResult();
-        $records = $query->orderBy('c.expiryDate', 'ASC')->addOrderBy('c.id', 'ASC')
+        if ('status' === ltrim($input->sort ?? '', '-')) {
+            $query->setParameter('today', new \DateTimeImmutable('today'));
+        }
+        ListSort::apply($query, $input->sort, [
+            'contractNum' => 'LOWER(c.contractNum)', 'space' => "LOWER(CONCAT(o.name, ' ', s.name))",
+            'renter' => 'LOWER(r.name)', 'period' => 'c.contractDate', 'payment' => 'c.monthlyPayment',
+            'status' => 'CASE WHEN c.isSigned = false THEN 0 WHEN '.$end.' < c.contractDate THEN 1 WHEN '.$end.' < :today THEN 2 WHEN c.contractDate > :today THEN 3 ELSE 4 END',
+        ]);
+        $records = $query->addOrderBy('c.expiryDate', 'ASC')->addOrderBy('c.id', 'ASC')
             ->setFirstResult(($input->page - 1) * 20)->setMaxResults(20)->getQuery()->getResult();
 
         return ['items' => array_map($this->present(...), $records), 'total' => $total, 'page' => $input->page, 'pageSize' => 20];
@@ -135,7 +152,7 @@ final readonly class ContractService
 
     public function forObject(RentalObject $object, RegistryListQuery $input): array
     {
-        $page = $this->interventions->contractPageForObject($object->getId(), $input->page);
+        $page = $this->interventions->contractPageForObject($object->getId(), $input->page, $input->sort);
         $items = [];
         if ([] !== $page['ids']) {
             $records = $this->em->getRepository(Contract::class)->createQueryBuilder('c')
@@ -158,7 +175,12 @@ final readonly class ContractService
             ->andWhere('c.contractDate <= :today AND c.expiryDate >= :today AND (c.annulmentDate IS NULL OR c.annulmentDate >= :today)')
             ->setParameter('today', new \DateTimeImmutable('today'));
         $total = (int) (clone $query)->select('COUNT(c.id)')->getQuery()->getSingleScalarResult();
-        $records = $query->orderBy('o.name', 'ASC')->addOrderBy('o.id', 'ASC')->addOrderBy('r.name', 'ASC')->addOrderBy('c.id', 'DESC')
+        ListSort::apply($query, $input->sort, [
+            'objectLabel' => 'LOWER(o.name)', 'renterLabel' => 'LOWER(r.name)', 'squareLabel' => 's.square',
+            'paymentLabel' => 'c.monthlyPayment', 'expiryLabel' => 'c.expiryDate', 'indexationLabel' => 'c.increaseDate',
+            'percentLabel' => 'c.increasePercent', 'statusLabel' => 'c.isSigned',
+        ]);
+        $records = $query->addOrderBy('o.name', 'ASC')->addOrderBy('o.id', 'ASC')->addOrderBy('r.name', 'ASC')->addOrderBy('c.id', 'DESC')
             ->setFirstResult(($input->page - 1) * 20)->setMaxResults(20)->getQuery()->getResult();
 
         return ['items' => array_map($this->present(...), $records), 'total' => $total, 'page' => $input->page, 'pageSize' => 20];
@@ -173,7 +195,13 @@ final readonly class ContractService
         if (null !== $record?->getAnnulmentDate()) {
             $end = min($end, $record->getAnnulmentDate());
         }
-        $plan = $this->accruals->plan(new \DateTimeImmutable($input->contractDate), $end, $input->monthlyPayment);
+        $plan = $this->accruals->plan(
+            new \DateTimeImmutable($input->contractDate),
+            $end,
+            $input->monthlyPayment,
+            $this->holidayUntil($input, $record),
+            includeHolidayPeriods: null === $record,
+        );
         $terms = (array) $input;
         unset($terms['signingConfirmation']);
         $plan['confirmation'] = hash_hmac('sha256', json_encode([
@@ -186,7 +214,29 @@ final readonly class ContractService
         return $plan;
     }
 
-    public function save(ContractInput $input, ?Contract $record = null): Contract
+    private function holidayUntil(ContractInput $input, ?Contract $record): ?\DateTimeImmutable
+    {
+        if (null !== $record) {
+            $saved = $record->getHolidayUntil();
+            if (null !== $input->hasHoliday && $input->holidayUntil !== $saved?->format('Y-m-d')) {
+                throw new InputException('holidayUntil', 'Условия каникул зафиксированы при создании договора.');
+            }
+
+            return $saved;
+        }
+
+        if (!$input->hasHoliday) {
+            return null;
+        }
+
+        if (null === $input->holidayUntil || $input->holidayUntil < $input->contractDate || $input->holidayUntil > $input->expiryDate) {
+            throw new InputException('holidayUntil', 'Дата окончания каникул должна быть в пределах срока аренды.');
+        }
+
+        return new \DateTimeImmutable($input->holidayUntil);
+    }
+
+    public function save(ContractInput $input, ?Contract $record = null, ?User $actor = null): Contract
     {
         $object = $this->em->getRepository(RentalObject::class)->find($input->objectId) ?? throw new InputException('objectId', 'Объект не найден.');
         $renter = $this->renters->find($input->renterId) ?? throw new InputException('renterId', 'Арендатор не найден.');
@@ -201,7 +251,7 @@ final readonly class ContractService
         $start = new \DateTimeImmutable($input->contractDate);
         $end = new \DateTimeImmutable($input->expiryDate);
 
-        return $this->em->wrapInTransaction(function () use ($input, $record, $previous, $object, $renter, $type, $start, $end): Contract {
+        return $this->em->wrapInTransaction(function () use ($input, $record, $previous, $object, $renter, $type, $start, $end, $actor): Contract {
             $originalSpace = $record?->getSpace() ?? $previous?->getSpace();
             $sourceObject = $originalSpace?->getObject();
             $objects = [$object->getId() => $object];
@@ -235,7 +285,9 @@ final readonly class ContractService
             }
             $space = $record?->getSpace() ?? $previous?->getSpace();
             $wasSigned = $record?->isSigned() ?? false;
+            $holidayUntil = $this->holidayUntil($input, $record);
             $sameSignedPeriod = $wasSigned && $start == $record->getContractDate() && $end == $record->getExpiryDate();
+            $rentChanged = $wasSigned && (!$sameSignedPeriod || !$this->numbers->same($record->getMonthlyPayment(), $input->monthlyPayment));
             if ($wasSigned && null !== $input->signingConfirmation) {
                 throw new ConflictHttpException('Договор уже подписан. Обновите карточку перед изменением реквизитов.');
             }
@@ -243,6 +295,8 @@ final readonly class ContractService
             if (null !== $signingPlan && $signingPlan['monthCount'] > 0 && !hash_equals($signingPlan['confirmation'], $input->signingConfirmation ?? '')) {
                 throw new InputException('signingConfirmation', 'Расчёт требует подтверждения. Проверьте сумму и подтвердите начисление.');
             }
+            $version = $record?->getValidFrom();
+            $resizing = false;
             if (null !== $space) {
                 $objectChanged = $space->getObject()->getId() !== $object->getId();
                 $squareChanged = null !== $input->square && (bool) $this->em->getConnection()->fetchOne('SELECT ?::numeric <> ?::numeric', [$input->square, $space->getSquare()]);
@@ -254,6 +308,7 @@ final readonly class ContractService
                 }
                 if ($wasSigned && $squareChanged) {
                     $this->spaces->resize($space, $input->square);
+                    $resizing = true;
                 } elseif (null !== $record && ($objectChanged || $squareChanged)) {
                     $this->validatePeriods($space, null, null, null, $record->getId());
                     $space = $this->spaces->reviseForDraft($space, $record->getId(), $object, $input->square ?? $space->getSquare(), $record->getRenter(), $renter);
@@ -278,6 +333,10 @@ final readonly class ContractService
                 $saved->setLandLord($object->getLandLord());
             }
             $saved->setSigned($input->isSigned);
+            if (null !== $input->utilityPayment) {
+                $saved->setUtilityPayment(ContractUtilityPayment::from($input->utilityPayment));
+            }
+            $saved->setHolidayUntil($holidayUntil);
             $saved->setRenter($renter);
             $saved->setContractType($type);
             $saved->setContractNum(trim($input->contractNum));
@@ -288,7 +347,9 @@ final readonly class ContractService
             if (null !== $input->indexationOnRenewal) {
                 $saved->setIndexationOnRenewal($input->indexationOnRenewal);
             }
-            $saved->setIncreaseDate(null === $input->increaseDate ? null : new \DateTimeImmutable($input->increaseDate));
+            $saved->setIncreaseDate($saved->isIndexationOnRenewal() || null === $input->increaseDate
+                ? null
+                : new \DateTimeImmutable($input->increaseDate));
             $saved->setIncreasePercent($input->increasePercent);
             if (null === $saved->getIncreaseDate()) {
                 $saved->setIncreaseIntervalMonths(null);
@@ -296,10 +357,27 @@ final readonly class ContractService
             $this->em->persist($saved);
             $this->em->flush();
             if (!$sameSignedPeriod) {
-                $this->spaces->assertAvailable($object);
+                $newContractId = null === $record && null === $previous ? $saved->getId() : null;
+                $this->spaces->assertAvailable($object, $newContractId);
+            }
+            $this->recordVersion($saved, $version, $actor);
+            if ($resizing && null !== ($spaceVersion = $space->getValidFrom())) {
+                $this->events->dispatch(new ContractHistoryEvent(
+                    $saved->getId(),
+                    ContractHistoryAction::SpaceVersion,
+                    $actor?->getId(),
+                    occurredAt: $spaceVersion,
+                    spaceId: $space->getId(),
+                ));
             }
             if (null !== $signingPlan) {
-                $this->accruals->postSigning($saved, $signingPlan['periods']);
+                $this->accruals->chargeSecurityDeposit($saved, $actor);
+                $this->accruals->postPlannedAccruals($saved, $signingPlan['periods'], $actor);
+            } elseif (null === $record && null !== $holidayUntil) {
+                $periods = $this->accruals->holidayPeriods($start, $holidayUntil, $input->monthlyPayment);
+                $this->accruals->postPlannedAccruals($saved, $periods, $actor);
+            } elseif ($rentChanged) {
+                $this->accruals->recalculateRent($saved, $actor);
             }
 
             return $saved;
@@ -342,31 +420,45 @@ final readonly class ContractService
         });
     }
 
-    public function amend(Contract $record, ContractAmendmentInput $input): Contract
+    public function amend(Contract $record, ContractAmendmentInput $input, ?User $actor = null): Contract
     {
         $renter = $this->renters->find($input->renterId) ?? throw new InputException('renterId', 'Арендатор не найден.');
 
-        return $this->withLockedContract($record, function () use ($record, $input, $renter): Contract {
+        return $this->withLockedContract($record, function () use ($record, $input, $renter, $actor): Contract {
+            $version = $record->getValidFrom();
             $end = new \DateTimeImmutable($input->expiryDate);
             if ($end < $record->getContractDate()) {
                 throw new InputException('expiryDate', 'Окончание не может быть раньше начала аренды.');
             }
             $this->validatePeriods($record->getSpace(), $record->getContractDate(), $end, $record->getAnnulmentDate(), $record->getId());
+            $rentChanged = $end != $record->getExpiryDate() || !$this->numbers->same($record->getMonthlyPayment(), $input->monthlyPayment);
             $record->setRenter($renter);
             $record->setExpiryDate($end);
             $record->setMonthlyPayment($input->monthlyPayment);
-            if (null !== $input->indexationOnRenewal) {
+            if (null !== $input->indexationOnRenewal && $input->indexationOnRenewal !== $record->isIndexationOnRenewal()) {
+                if (!$input->indexationOnRenewal && null === $record->getIncreaseDate() && null !== $record->getIncreasePercent()) {
+                    throw new InputException('indexationOnRenewal', 'Снимите отметку в карточке договора и укажите дату индексации либо очистите процент.');
+                }
                 $record->setIndexationOnRenewal($input->indexationOnRenewal);
+                if ($input->indexationOnRenewal) {
+                    $record->setIncreaseDate(null);
+                    $record->setIncreaseIntervalMonths(null);
+                }
             }
             $this->em->flush();
+            $this->recordVersion($record, $version, $actor);
+            if ($rentChanged) {
+                $this->accruals->recalculateRent($record, $actor);
+            }
 
             return $record;
         });
     }
 
-    public function index(Contract $record, ContractIndexationInput $input): Contract
+    public function index(Contract $record, ContractIndexationInput $input, ?User $actor = null): Contract
     {
-        return $this->withLockedContract($record, function () use ($record, $input): Contract {
+        return $this->withLockedContract($record, function () use ($record, $input, $actor): Contract {
+            $version = $record->getValidFrom();
             $date = new \DateTimeImmutable($input->increaseDate);
             if ($date < $record->getContractDate() || $date > $this->effectiveEnd($record)) {
                 throw new InputException('increaseDate', 'Дата индексации должна входить в период аренды.');
@@ -386,20 +478,43 @@ final readonly class ContractService
             $record->setIncreaseIntervalMonths($input->periodic ? $input->intervalMonths : null);
             $record->setMonthlyPayment($amount);
             $this->em->flush();
+            $this->recordVersion($record, $version, $actor);
+            if (!$this->numbers->same($current, $amount)) {
+                $this->accruals->recalculateRent($record, $actor);
+            }
 
             return $record;
         });
     }
 
-    public function annul(Contract $record, \DateTimeImmutable $date): Contract
+    public function annul(Contract $record, \DateTimeImmutable $date, ?User $actor = null): Contract
     {
-        return $this->withLockedContract($record, function () use ($record, $date): Contract {
+        return $this->withLockedContract($record, function () use ($record, $date, $actor): Contract {
+            $version = $record->getValidFrom();
             $this->validatePeriods($record->getSpace(), $record->getContractDate(), $record->getExpiryDate(), $date, $record->getId());
+            $oldEnd = $record->getEffectiveEnd();
             $record->setAnnulmentDate($date);
             $this->em->flush();
+            $this->recordVersion($record, $version, $actor);
+            if ($oldEnd != $record->getEffectiveEnd()) {
+                $this->accruals->recalculateRent($record, $actor);
+            }
 
             return $record;
         });
+    }
+
+    private function recordVersion(Contract $record, ?\DateTimeImmutable $previous, ?User $actor): void
+    {
+        $version = $record->getValidFrom();
+        if ($record->isSigned() && null !== $version && $version != $previous) {
+            $this->events->dispatch(new ContractHistoryEvent(
+                $record->getId(),
+                ContractHistoryAction::ContractVersion,
+                $actor?->getId(),
+                occurredAt: $version,
+            ));
+        }
     }
 
     public function calendar(\DateTimeImmutable $start, \DateTimeImmutable $end): array

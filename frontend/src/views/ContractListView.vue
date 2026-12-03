@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useServerTableSort } from '../use/tableSort';
 import useCreateNavigation from '../use/createNavigation';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { RouterLink, useRoute } from 'vue-router';
@@ -25,6 +26,7 @@ const expiryFrom = ref('');
 const expiryTo = ref('');
 const status = ref('all');
 const page = ref(1);
+const { sortQuery, changeSort } = useServerTableSort(() => changePage(1));
 const total = ref(0);
 const loading = ref(false);
 const error = ref('');
@@ -52,7 +54,7 @@ async function load() {
   }
 
   const current = new AbortController();
-  const params = new URLSearchParams({
+  const params = new URLSearchParams({ ...sortQuery.value,
     ...(showDeleted.value ? { showDeleted: '1' } : {}),
     query: query.value,
     page: String(page.value),
@@ -164,6 +166,7 @@ onBeforeUnmount(() => {
       :loading="loading"
       :error="!!error"
       @page-change="changePage"
+      @sort-change="changeSort"
     >
       <template #header>
         <div class="w-100">

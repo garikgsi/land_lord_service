@@ -23,9 +23,11 @@ final readonly class MeterVerificationService
         return ['nextVerificationDate' => $due->format('Y-m-d'), 'verificationExpired' => $due < ($today ?? new \DateTimeImmutable('today'))];
     }
 
-    public function list(Meter $meter): array
+    public function list(Meter $meter, ?string $sort = null): array
     {
-        $items = array_map($this->present(...), $this->em->getRepository(MeterVerification::class)->findBy(['meter' => $meter], ['verificationDate' => 'DESC', 'id' => 'DESC']));
+        $query = $this->em->getRepository(MeterVerification::class)->createQueryBuilder('v')->andWhere('v.meter = :meter')->setParameter('meter', $meter);
+        ListSort::apply($query, $sort, ['date' => 'v.verificationDate', 'nextVerification' => 'v.nextVerificationDate']);
+        $items = array_map($this->present(...), $query->addOrderBy('v.verificationDate', 'DESC')->addOrderBy('v.id', 'DESC')->getQuery()->getResult());
 
         return ['items' => $items, 'total' => count($items), 'page' => 1, 'pageSize' => count($items)];
     }

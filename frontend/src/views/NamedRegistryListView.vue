@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useServerTableSort } from '../use/tableSort';
 import useCreateNavigation from '../use/createNavigation';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { RouterLink } from 'vue-router';
@@ -26,6 +27,7 @@ const basePath = computed(() => '/catalogues/' + props.kind);
 const items = ref<NamedRecord[]>([]);
 const query = ref('');
 const loading = ref(false);
+const { sortQuery, changeSort } = useServerTableSort(() => void load());
 const error = ref('');
 const columns: TableColumn<NamedRecord>[] = [{ key: 'name', label: 'Наименование' }];
 let controller: AbortController | undefined;
@@ -46,6 +48,7 @@ async function load() {
   try {
     const result = await api<RegistryList<NamedRecord>>(
       '/api/' + props.kind + '?' + new URLSearchParams({
+        ...sortQuery.value,
         ...(showDeleted.value ? { showDeleted: '1' } : {}),
         query: query.value,
       }),
@@ -97,6 +100,8 @@ onBeforeUnmount(() => {
   </div>
   <section class="card">
     <DataTable
+      server-sorting
+      @sort-change="changeSort"
       v-model:show-deleted="showDeleted"
       @visibility-changed="load()"
       @restored="load()"

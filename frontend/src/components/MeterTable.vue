@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useServerTableSort } from '../use/tableSort';
 import useCreateNavigation from '../use/createNavigation';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { RouterLink } from 'vue-router';
@@ -10,6 +11,7 @@ import ReferenceSelect from './ui/ReferenceSelect.vue';
 import SelectInput from './ui/SelectInput.vue';
 import type { SelectOption } from '../types/components/ui/SelectInput';
 import { useAuthStore } from '../store/auth';
+import { useServiceSettingsStore } from '../store/serviceSettings';
 import useApi from '../use/api';
 import { meterSubmissionBadge } from '../use/meterReading';
 import type { MeterTableRow } from '../types/components/MeterTable';
@@ -21,6 +23,7 @@ import type { MeterTableProps } from '../types/forms/Meter';
 const { fromTable } = useCreateNavigation();
 const props = defineProps<MeterTableProps>();
 const auth = useAuthStore();
+const settings = useServiceSettingsStore();
 const deleteEndpoint = computed(() => (auth.canManageMeters ? '/api/meters' : undefined));
 const showDeleted = ref(false);
 const { api, errorText } = useApi();
@@ -33,6 +36,7 @@ const rows = computed<MeterTableRow[]>(() =>
 );
 const total = ref(0);
 const page = ref(1);
+const { sortQuery, changeSort } = useServerTableSort(() => changePage(1));
 const query = ref('');
 const state = ref('all');
 const objectId = ref<number | null>(null);
@@ -71,13 +75,18 @@ const createRoute = computed(() =>
     query: { objectId: props.objectId, spaceId: props.spaceId },
   }),
 );
-const columns: TableColumn<MeterTableRow>[] = [
+const meterColumns: TableColumn<MeterTableRow>[] = [
   { key: 'name', label: 'Прибор' },
   { key: 'installation', label: 'Место установки' },
   { key: 'lastReading', label: 'Показание' },
   { key: 'nextVerificationDate', label: 'Поверка' },
   { key: 'readingDueDate', label: 'Показания' },
 ];
+const columns = computed(() =>
+  meterColumns.filter(({ key }) =>
+    settings.meterReadingsEnabled || (key !== 'lastReading' && key !== 'readingDueDate'),
+  ),
+);
 let controller: AbortController | undefined;
 let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -99,7 +108,7 @@ async function load() {
   loading.value = true;
   error.value = '';
 
-  const params = new URLSearchParams({
+  const params = new URLSearchParams({ ...sortQuery.value,
     ...(showDeleted.value ? { showDeleted: '1' } : {}),
     query: query.value,
     state: uninstalledOnly.value ? 'uninstalled' : state.value,
@@ -202,6 +211,7 @@ defineExpose({ reload: load });
     :page="page"
     :row-route="rowRoute"
     @page-change="changePage"
+    @sort-change="changeSort"
   >
     <template #header>
       <div class="w-100">

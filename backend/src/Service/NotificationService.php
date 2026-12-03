@@ -8,14 +8,19 @@ use App\Dto\NotificationListQuery;
 use App\Entity\Notification;
 use App\Entity\User;
 use App\Notification\NotificationChannel;
+use App\Notification\NotificationKind;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Query;
+use Doctrine\ORM\QueryBuilder;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 final readonly class NotificationService
 {
-    public function __construct(private EntityManagerInterface $em, private NotificationDeliveryService $deliveries)
-    {
+    public function __construct(
+        private EntityManagerInterface $em,
+        private NotificationDeliveryService $deliveries,
+        private ServiceSettingsService $settings,
+    ) {
     }
 
     /** @param list<NotificationChannel> $channels First creation wins for a deduplication key. */
@@ -72,8 +77,8 @@ final readonly class NotificationService
 
     public function owned(int $id, User $user): Notification
     {
-        $record = $this->em->getRepository(Notification::class)->findOneBy(['id' => $id, 'user' => $user])
-            ?? throw new NotFoundHttpException('Уведомление не найдено.');
+        $record = $this->visibleFor($user)->andWhere('n.id = :id')->setParameter('id', $id)
+            ->getQuery()->getOneOrNullResult() ?? throw new NotFoundHttpException('Уведомление не найдено.');
         $this->em->refresh($record);
 
         return $record;
@@ -81,13 +86,12 @@ final readonly class NotificationService
 
     public function unreadCount(User $user): int
     {
-        return (int) $this->em->getConnection()->fetchOne('SELECT COUNT(*) FROM notifications WHERE user_id = ? AND read_at IS NULL', [$user->getId()]);
+        return (int) $this->visibleFor($user)->select('COUNT(n.id)')->andWhere('n.readAt IS NULL')->getQuery()->getSingleScalarResult();
     }
 
     public function list(User $user, NotificationListQuery $input): array
     {
-        $query = $this->em->getRepository(Notification::class)->createQueryBuilder('n')
-            ->andWhere('n.user = :user')->setParameter('user', $user);
+        $query = $this->visibleFor($user);
         if ('unread' === $input->status) {
             $query->andWhere('n.readAt IS NULL');
         }
@@ -96,7 +100,8 @@ final readonly class NotificationService
                 ->setParameter('query', '%'.mb_strtolower(trim($input->query)).'%');
         }
         $total = (int) (clone $query)->select('COUNT(n.id)')->getQuery()->getSingleScalarResult();
-        $items = $query->orderBy('n.createdAt', 'DESC')->addOrderBy('n.id', 'DESC')
+        ListSort::apply($query, $input->sort, ['title' => 'LOWER(n.title)', 'dateLabel' => 'n.createdAt', 'dueLabel' => 'n.dueDate', 'readAt' => 'CASE WHEN n.readAt IS NULL THEN 0 ELSE 1 END']);
+        $items = $query->addOrderBy('n.createdAt', 'DESC')->addOrderBy('n.id', 'DESC')
             ->setFirstResult(($input->page - 1) * 20)->setMaxResults(20)->getQuery()->setHint(Query::HINT_REFRESH, true)->getResult();
 
         return ['items' => array_map($this->present(...), $items), 'total' => $total, 'page' => $input->page, 'pageSize' => 20];
@@ -116,17 +121,19 @@ final readonly class NotificationService
 
     public function markAllRead(User $user): void
     {
-        $this->em->getConnection()->executeStatement(
-            "UPDATE notifications SET read_at = clock_timestamp() AT TIME ZONE 'UTC' WHERE user_id = ? AND read_at IS NULL",
-            [$user->getId()],
-        );
+        $sql = "UPDATE notifications SET read_at = clock_timestamp() AT TIME ZONE 'UTC' WHERE user_id = ? AND read_at IS NULL";
+        $parameters = [$user->getId()];
+        if (!$this->settings->meterReadingsEnabled()) {
+            $sql .= ' AND kind <> ?';
+            $parameters[] = NotificationKind::MeterReading->code();
+        }
+        $this->em->getConnection()->executeStatement($sql, $parameters);
     }
 
     public function calendar(User $user, \DateTimeImmutable $start, \DateTimeImmutable $end): array
     {
-        $records = $this->em->getRepository(Notification::class)->createQueryBuilder('n')
-            ->andWhere('n.user = :user AND n.dueDate >= :start AND n.dueDate < :end')
-            ->setParameter('user', $user)->setParameter('start', $start)->setParameter('end', $end)
+        $records = $this->visibleFor($user)->andWhere('n.dueDate >= :start AND n.dueDate < :end')
+            ->setParameter('start', $start)->setParameter('end', $end)
             ->orderBy('n.dueDate', 'ASC')->addOrderBy('n.id', 'ASC')->getQuery()->setHint(Query::HINT_REFRESH, true)->getResult();
 
         return array_map(static fn (Notification $record): array => [
@@ -135,5 +142,16 @@ final readonly class NotificationService
             'url' => '/notifications/'.$record->getId(),
             'color' => null === $record->getReadAt() ? '#206bc4' : '#2fb344',
         ], $records);
+    }
+
+    private function visibleFor(User $user): QueryBuilder
+    {
+        $query = $this->em->getRepository(Notification::class)->createQueryBuilder('n')
+            ->andWhere('n.user = :user')->setParameter('user', $user);
+        if (!$this->settings->meterReadingsEnabled()) {
+            $query->andWhere('n.kind <> :readingKind')->setParameter('readingKind', NotificationKind::MeterReading->code());
+        }
+
+        return $query;
     }
 }

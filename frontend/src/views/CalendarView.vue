@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { useServiceSettingsStore } from '../store/serviceSettings';
 import { useRouter } from 'vue-router';
 import useApi from '../use/api';
 import type { ContractCalendar } from '../types/api/ContractCalendar';
@@ -17,6 +18,12 @@ import '@fullcalendar/vue3/themes/classic/theme.css';
 import '@fullcalendar/vue3/themes/classic/palette.css';
 
 const router = useRouter();
+const settings = useServiceSettingsStore();
+const description = computed(() =>
+  settings.meterReadingsEnabled
+    ? 'Сроки договоров, показаний, поверок и личные уведомления.'
+    : 'Сроки договоров, поверок и личные уведомления.',
+);
 const { api, errorText } = useApi();
 const error = ref('');
 const calendar = ref<InstanceType<typeof FullCalendar> | null>(null);
@@ -59,6 +66,8 @@ function retry() {
   calendar.value?.getApi().refetchEvents();
 }
 
+// Refresh the calendar widget when another session changes the service setting.
+watch(() => settings.meterReadingsEnabled, retry);
 onBeforeUnmount(() => controller?.abort());
 
 const calendarOptions: CalendarOptions = {
@@ -84,7 +93,7 @@ const calendarOptions: CalendarOptions = {
         Календарь
       </h1>
       <p>
-        Сроки договоров, показаний, поверок и личные уведомления.
+        {{ description }}
       </p>
     </div>
   </div>
@@ -123,7 +132,9 @@ const calendarOptions: CalendarOptions = {
     </span>
   </div>
   <p class="text-secondary">
-    Показания: оранжевый — ожидаются, зелёный — переданы вовремя, красный — переданы с просрочкой.
+    <template v-if="settings.meterReadingsEnabled">
+      Показания: оранжевый — ожидаются, зелёный — переданы вовремя, красный — переданы с просрочкой.
+    </template>
     Поверка — красный.
   </p>
   <section class="card calendar-surface">

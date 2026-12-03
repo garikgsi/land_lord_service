@@ -1,3 +1,4 @@
+import { IconFileX, IconPencil, IconTrendingUp } from '@tabler/icons-vue';
 import type { ContractAction } from '../types/components/ContractActions';
 import type { ActionMenuItem } from '../types/components/ui/ActionMenu';
 import type { ContractStatus } from '../types/models/Contract';
@@ -17,7 +18,13 @@ export const contractStatusColors: Record<ContractStatus, string> = {
 };
 
 export const contractActionItems: ActionMenuItem<ContractAction>[] = [
-  { value: 'amendment', label: 'Изменение' },
-  { value: 'termination', label: 'Расторжение' },
-  { value: 'indexation', label: 'Индексация' },
+  { value: 'amendment', label: 'Изменение', icon: IconPencil, iconColor: 'primary' },
+  { value: 'termination', label: 'Расторжение', icon: IconFileX, iconColor: 'danger' },
+  { value: 'indexation', label: 'Индексация', icon: IconTrendingUp, iconColor: 'success' },
 ];
+
+export const contractUtilityPaymentLabels = {
+  agent: 'Агентский договор',
+  variable: 'Переменная часть',
+  independent: 'Самостоятельно',
+};

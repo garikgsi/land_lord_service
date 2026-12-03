@@ -6,9 +6,39 @@ const props = defineProps<FormModalProps>();
 const emit = defineEmits<{ close: [] }>();
 const dialog = ref<HTMLDialogElement | null>(null);
 const titleId = useId() + '-title';
+let pressedBackdrop = false;
 
 function close() {
   if (!props.busy) emit('close');
+}
+
+function isBackdrop(event: MouseEvent): boolean {
+  if (!dialog.value || event.target !== dialog.value) return false;
+
+  const { left, top, right, bottom } = dialog.value.getBoundingClientRect();
+
+  return (
+    event.clientX < left ||
+    event.clientX >= right ||
+    event.clientY < top ||
+    event.clientY >= bottom
+  );
+}
+
+function trackBackdropPress(event: PointerEvent) {
+  pressedBackdrop = event.isPrimary && event.button === 0 && isBackdrop(event);
+}
+
+function resetBackdropPress() {
+  pressedBackdrop = false;
+}
+
+function closeOnBackdropClick(event: MouseEvent) {
+  const shouldClose = pressedBackdrop && isBackdrop(event);
+
+  resetBackdropPress();
+
+  if (shouldClose) close();
 }
 
 function escape(event: Event) {
@@ -29,7 +59,9 @@ onBeforeUnmount(() => dialog.value?.close());
       :aria-labelledby="titleId"
       :aria-busy="!!busy"
       @cancel="escape"
-      @click.self="close"
+      @pointerdown.capture="trackBackdropPress"
+      @pointercancel.capture="resetBackdropPress"
+      @click="closeOnBackdropClick"
     >
       <div class="modal-content">
         <div class="modal-header">

@@ -3,7 +3,7 @@ import { entityColor } from '../store/colors';
 import FormBackButton from '../components/ui/FormBackButton.vue';
 import Badge from '../components/ui/Badge.vue';
 import useCreateNavigation from '../use/createNavigation';
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { RouterLink, onBeforeRouteLeave, useRoute, useRouter } from 'vue-router';
 import TextInput from '../components/ui/TextInput.vue';
 import ConfirmModal from '../components/ui/ConfirmModal.vue';
@@ -13,15 +13,16 @@ import ContractFiles from '../components/ContractFiles.vue';
 import ContractActions from '../components/ContractActions.vue';
 import ContractHistory from '../components/ContractHistory.vue';
 import ContractMeters from '../components/ContractMeters.vue';
+import ContractAccruals from '../components/ContractAccruals.vue';
 import type { ContractTab } from '../types/components/ContractTabs';
 import { useAuthStore } from '../store/auth';
-import { contractStatusColors, contractStatusLabels } from '../store/contracts';
+import { contractStatusColors, contractStatusLabels, contractUtilityPaymentLabels } from '../store/contracts';
 import useApi, { ApiError } from '../use/api';
 import { compareDecimal, signedAreaLimit } from '../use/decimal';
 import type { SpaceAvailability } from '../types/api/SpaceAvailability';
 import useContractPayments from '../use/contractPayments';
 import useContractValidation from '../use/contractValidation';
-import type { Contract } from '../types/models/Contract';
+import type { Contract, SecurityDepositBalance } from '../types/models/Contract';
 import type { ContractDraft } from '../types/forms/Contract';
 import type { Renter } from '../types/models/Renter';
 import type { NamedRecord } from '../types/models/NamedRecord';
@@ -53,6 +54,8 @@ const saving = ref(false);
 const activeTab = computed<ContractTab>(() => {
   if (record.value && route.query.tab === 'meters') return 'meters';
 
+  if (record.value && route.query.tab === 'accruals') return 'accruals';
+
   if (record.value?.isSigned && route.query.tab === 'history') return 'history';
 
   return 'main';
@@ -60,6 +63,11 @@ const activeTab = computed<ContractTab>(() => {
 const meters = ref<InstanceType<typeof ContractMeters> | null>(null);
 const actions = ref<InstanceType<typeof ContractActions> | null>(null);
 const history = ref<InstanceType<typeof ContractHistory> | null>(null);
+const accruals = ref<InstanceType<typeof ContractAccruals> | null>(null);
+
+watch(activeTab, (tab) => {
+  if (tab === 'history') void history.value?.reload();
+});
 const errors = ref<ApiErrors>({});
 const signedErrorId = computed(() => (errors.value.isSigned ? 'contract-signed-error' : undefined));
 const attachments = ref<InstanceType<typeof ContractFiles> | null>(null);
@@ -77,6 +85,9 @@ const form = reactive<ContractDraft>({
   contractDate: '',
   expiryDate: '',
   monthlyPayment: '',
+  utilityPayment: 'variable',
+  hasHoliday: false,
+  holidayUntil: '',
   securityPayment: '',
   indexationOnRenewal: false,
   square: '',
@@ -108,6 +119,30 @@ const generatedSpaceName = computed(() =>
     ? form.square + ' кв.м ' + initialRenter.value.name
     : 'Будет создано из площади и названия арендатора',
 );
+const securityCurrency = new Intl.NumberFormat('ru-RU', {
+  style: 'currency',
+  currency: 'RUB',
+  signDisplay: 'exceptZero',
+});
+const securityBadge = computed(() => {
+  const balance = record.value?.securityBalance;
+
+  if (!balance) return null;
+
+  const debt = compareDecimal(balance.debt, '0') > 0;
+  const amount = debt ? ('-' + balance.debt) as `${number}` : balance.available;
+  const belowRequiredAmount = compareDecimal(balance.available, balance.charged) < 0;
+
+  return {
+    label: 'Обеспечительный платёж ' + securityCurrency.format(amount),
+    color: debt || belowRequiredAmount ? 'red' as const : 'green' as const,
+  };
+});
+
+function updateSecurityBalance(balance: SecurityDepositBalance | null) {
+  if (record.value) record.value.securityBalance = balance;
+}
+
 const statusLabel = computed(() => (record.value ? contractStatusLabels[record.value.status] : ''));
 const statusColor = computed(() => (record.value ? contractStatusColors[record.value.status] : ''));
 const objectRoute = computed(() =>
@@ -151,8 +186,31 @@ const areaLimit = computed(() => {
 
   return sameSpace ? undefined : availability.value.availableSquare;
 });
+const needsAvailability = computed(() => {
+  if (lockedSpace.value) return false;
+
+  const saved = record.value;
+
+  return (
+    !saved?.isSigned ||
+    form.objectId !== saved.space.object.id ||
+    form.contractDate !== saved.contractDate ||
+    form.expiryDate !== saved.expiryDate ||
+    (validation.decimal(form.square.replace(',', '.')) &&
+      compareDecimal(form.square, saved.space.square) !== 0)
+  );
+});
 const validationErrors = computed(() =>
-  validation.contract(form, !lockedSpace.value, areaLimit.value),
+  validation.contract(form, !lockedSpace.value, areaLimit.value, creating.value, creating.value),
+);
+const scheduledIndexationDate = computed({
+  get: () => (form.indexationOnRenewal ? '' : form.increaseDate),
+  set: (value: string) => {
+    form.increaseDate = value;
+  },
+});
+const scheduledIndexationDateError = computed(() =>
+  form.indexationOnRenewal ? undefined : errors.value.increaseDate || validationErrors.value.increaseDate,
 );
 const payload = computed(() => ({
   isSigned: form.isSigned,
@@ -164,11 +222,14 @@ const payload = computed(() => ({
   contractDate: form.contractDate,
   expiryDate: form.expiryDate,
   monthlyPayment: form.monthlyPayment.trim().replace(',', '.'),
+  utilityPayment: form.utilityPayment,
+  hasHoliday: form.hasHoliday,
+  holidayUntil: form.hasHoliday ? form.holidayUntil : null,
   securityPayment: form.securityPayment.trim().replace(',', '.'),
   square: !lockedSpace.value ? form.square.trim().replace(',', '.') : null,
   spaceName: newSpace.value ? form.spaceName.trim() : '',
   previousContractId: creating.value ? (previous.value?.id ?? null) : null,
-  increaseDate: form.increaseDate || null,
+  increaseDate: scheduledIndexationDate.value || null,
   increasePercent: form.increasePercent.trim().replace(',', '.') || null,
 }));
 const dirty = computed(
@@ -178,8 +239,7 @@ const canSave = computed(
   () =>
     !disabled.value &&
     !loading.value &&
-    !availabilityLoading.value &&
-    !availabilityError.value &&
+    (!needsAvailability.value || (!availabilityLoading.value && !availabilityError.value)) &&
     dirty.value &&
     !Object.keys(validationErrors.value).length &&
     !Object.keys(errors.value).length,
@@ -196,8 +256,12 @@ const signingMessage = computed(() => {
   const [whole = '0', fraction = '00'] = signingPreview.value.totalAmount.split('.');
   const amount = whole.replace(/\B(?=(\d{3})+(?!\d))/g, '\u00a0') + ',' + fraction;
 
+  const message = signingPreview.value.periods.some((period) => period.isHoliday)
+    ? 'По договору будут созданы начисления за '
+    : 'По договору будет начислена задолженность за ';
+
   return (
-    'По договору будет начислена задолженность за ' +
+    message +
     signingPreview.value.monthCount +
     ' мес. в размере ' +
     amount +
@@ -209,7 +273,7 @@ let renterController: AbortController | undefined;
 let availabilityController: AbortController | undefined;
 
 async function selectTab(tab: ContractTab) {
-  if (meters.value?.saving) return;
+  if (meters.value?.saving || attachments.value?.saving) return;
 
   await router.replace({ query: { ...route.query, tab } });
 }
@@ -324,6 +388,9 @@ async function load() {
         : source.contractDate;
       form.expiryDate = creating.value ? '' : source.expiryDate;
       loadPayments(source.monthlyPayment, creating.value ? undefined : source.securityPayment);
+      form.hasHoliday = !creating.value && source.hasHoliday;
+      form.holidayUntil = creating.value ? '' : (source.holidayUntil ?? '');
+      form.utilityPayment = creating.value ? 'variable' : source.utilityPayment;
       form.indexationOnRenewal = !creating.value && source.indexationOnRenewal;
       form.increaseDate = creating.value ? '' : (source.increaseDate ?? '');
       form.increasePercent = creating.value ? '' : (source.increasePercent ?? '');
@@ -440,12 +507,14 @@ async function updated(result: Contract) {
   initialRenter.value = result.renter;
   form.expiryDate = result.expiryDate;
   loadPayments(result.monthlyPayment, result.securityPayment);
+  form.utilityPayment = result.utilityPayment;
   form.indexationOnRenewal = result.indexationOnRenewal;
   form.increaseDate = result.increaseDate ?? '';
   form.increasePercent = result.increasePercent ?? '';
   notice.value = 'Изменения сохранены.';
   original.value = JSON.stringify(payload.value);
   void history.value?.reload();
+  void accruals.value?.reload();
   await returnAfterSave();
 }
 
@@ -464,11 +533,9 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="page-heading d-block d-md-flex">
-    <div>
-      <h1>
-        {{ title }}
-      </h1>
-    </div>
+    <h1>
+      {{ title }}
+    </h1>
     <div class="d-flex flex-wrap gap-2">
       <ContractActions
         v-if="record?.isSigned && auth.canManageRentalRegistry"
@@ -521,7 +588,7 @@ onBeforeUnmount(() => {
     <section class="card">
       <div
         v-if="record"
-        class="card-header border-bottom-0"
+        class="card-header"
       >
         <div
           class="nav nav-tabs card-header-tabs"
@@ -539,6 +606,18 @@ onBeforeUnmount(() => {
             @click="selectTab('main')"
           >
             Основное
+          </button>
+          <button
+            id="contract-accruals-tab"
+            type="button"
+            class="nav-link"
+            :class="{ active: activeTab === 'accruals' }"
+            role="tab"
+            :aria-selected="activeTab === 'accruals'"
+            aria-controls="contract-accruals-panel"
+            @click="selectTab('accruals')"
+          >
+            Начисления и оплата
           </button>
           <button
             id="contract-meters-tab"
@@ -602,6 +681,13 @@ onBeforeUnmount(() => {
                 >
                   {{ spaceCaption }}
                 </Badge>
+                <Badge
+                  v-if="securityBadge"
+                  :color="securityBadge.color"
+                  wrap
+                >
+                  {{ securityBadge.label }}
+                </Badge>
               </div>
               <div
                 v-if="previous"
@@ -616,7 +702,7 @@ onBeforeUnmount(() => {
                 {{ reminderCaption }}
               </p>
               <div
-                v-if="availabilityError"
+                v-if="needsAvailability && availabilityError"
                 class="alert alert-danger"
                 role="alert"
               >
@@ -748,6 +834,63 @@ onBeforeUnmount(() => {
                     />
                   </div>
                 </div>
+                <div class="row g-3 mt-1">
+                  <div class="col-12 col-md-4">
+                    <label class="form-label"
+                           for="contract-utility-payment">
+                      Оплата коммуналки
+                    </label>
+                    <select
+                      id="contract-utility-payment"
+                      v-model="form.utilityPayment"
+                      class="form-select"
+                      :class="{ 'is-invalid': errors.utilityPayment }"
+                      :aria-invalid="!!errors.utilityPayment"
+                      aria-describedby="contract-utility-payment-error"
+                      :disabled="disabled"
+                    >
+                      <option
+                        v-for="(label, value) in contractUtilityPaymentLabels"
+                        :key="value"
+                        :value="value"
+                      >
+                        {{ label }}
+                      </option>
+                    </select>
+                    <div
+                      v-if="errors.utilityPayment"
+                      id="contract-utility-payment-error"
+                      class="invalid-feedback"
+                    >
+                      {{ errors.utilityPayment }}
+                    </div>
+                  </div>
+                  <div class="col-12 col-md-4 form-checkbox-field">
+                    <label class="d-flex align-items-center gap-2 mb-0">
+                      <input
+                        v-model="form.hasHoliday"
+                        type="checkbox"
+                        class="form-check-input m-0"
+                        :disabled="disabled || !creating"
+                      />
+                      <span class="form-check-label">
+                        Предоставляются каникулы
+                      </span>
+                    </label>
+                  </div>
+                  <div class="col-12 col-md-4">
+                    <TextInput
+                      id="contract-holiday-until"
+                      v-model="form.holidayUntil"
+                      type="date"
+                      label="Каникулы до"
+                      :required="form.hasHoliday && creating"
+                      :disabled="disabled || !creating || !form.hasHoliday"
+                      :error="errors.holidayUntil"
+                      :validation-error="validationErrors.holidayUntil"
+                    />
+                  </div>
+                </div>
               </fieldset>
               <fieldset class="mt-6">
                 <legend class="hr-text contract-divider float-none mt-0 mb-6">
@@ -782,12 +925,12 @@ onBeforeUnmount(() => {
                   <div class="col-12 col-md-6 col-lg-3">
                     <TextInput
                       id="contract-increase-date"
-                      v-model="form.increaseDate"
+                      v-model="scheduledIndexationDate"
                       type="date"
                       label="Дата индексации"
-                      :readonly="disabled"
-                      :error="errors.increaseDate"
-                      :validation-error="validationErrors.increaseDate"
+                      :disabled="disabled || form.indexationOnRenewal"
+                      :required="!form.indexationOnRenewal && !!form.increasePercent"
+                      :error="scheduledIndexationDateError"
                     />
                   </div>
                   <div class="col-12 col-md-6 col-lg-3">
@@ -797,8 +940,8 @@ onBeforeUnmount(() => {
                       inputmode="decimal"
                       label="Индексация, %"
                       :readonly="disabled"
-                      :error="errors.increasePercent"
-                      :validation-error="validationErrors.increasePercent"
+                      :required="!!scheduledIndexationDate"
+                      :error="errors.increasePercent || validationErrors.increasePercent"
                     />
                   </div>
                 </div>
@@ -859,6 +1002,21 @@ onBeforeUnmount(() => {
           </form>
         </div>
         <div
+          v-if="record && activeTab === 'accruals'"
+          id="contract-accruals-panel"
+          role="tabpanel"
+          aria-labelledby="contract-accruals-tab"
+        >
+          <ContractAccruals
+            ref="accruals"
+            :key="record.id"
+            :contract-id="record.id"
+            :monthly-payment="record.monthlyPayment"
+            :draft="!record.isSigned"
+            @balance-change="updateSecurityBalance"
+          />
+        </div>
+        <div
           v-if="record && activeTab === 'meters'"
           id="contract-meters-panel"
           role="tabpanel"
@@ -886,7 +1044,7 @@ onBeforeUnmount(() => {
       </div>
     </section>
     <section
-      v-if="record"
+      v-if="record && activeTab === 'main'"
       class="card mt-3"
     >
       <ContractFiles

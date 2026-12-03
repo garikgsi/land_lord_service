@@ -33,11 +33,16 @@ final readonly class MeterReadingService
 
     public function list(Meter $meter, RegistryListQuery $input): array
     {
-        $rows = $this->em->getConnection()->fetchAllAssociative(
-            'WITH timeline AS (SELECT id, meter_id, meter_reading_date, meter_read, LAG(meter_read) OVER (ORDER BY meter_reading_date, id) AS previous_read, LAG(meter_reading_date) OVER (ORDER BY meter_reading_date, id) AS previous_date FROM meter_readings WHERE meter_id = ?) SELECT *, meter_read - COALESCE(previous_read, ?) AS consumption, COALESCE(previous_date, ?::timestamp) AS interval_from FROM timeline ORDER BY meter_reading_date DESC, id DESC LIMIT 20 OFFSET ?',
-            [$meter->getId(), $meter->getStartRead(), $meter->getCreateDate()->format('Y-m-d'), ($input->page - 1) * 20],
-        );
         $day = $meter->getReadingDay() ?? ($this->installations->present($meter)['object']['readingDay'] ?? null);
+        $order = ListSort::sql($input->sort, [
+            'date' => 'meter_reading_date', 'value' => 'meter_read', 'previousValue' => 'previous_value',
+            'consumption' => 'consumption', 'month' => 'meter_reading_date',
+            'statusLabel' => null === $day ? 'id' : 'EXTRACT(DAY FROM meter_reading_date) > '.(int) $day,
+        ], 'meter_reading_date DESC, id DESC');
+        $rows = $this->em->getConnection()->fetchAllAssociative(
+            'WITH timeline AS (SELECT id, meter_id, meter_reading_date, meter_read, LAG(meter_read) OVER (ORDER BY meter_reading_date, id) AS previous_read, LAG(meter_reading_date) OVER (ORDER BY meter_reading_date, id) AS previous_date FROM meter_readings WHERE meter_id = ?) SELECT *, meter_read - COALESCE(previous_read, ?) AS consumption, COALESCE(previous_date, ?::timestamp) AS interval_from, COALESCE(previous_read, ?) AS previous_value FROM timeline ORDER BY '.$order.' LIMIT 20 OFFSET ?',
+            [$meter->getId(), $meter->getStartRead(), $meter->getCreateDate()->format('Y-m-d'), $meter->getStartRead(), ($input->page - 1) * 20],
+        );
         $items = array_map(function (array $row) use ($meter, $day): array {
             $date = new \DateTimeImmutable($row['meter_reading_date']);
             $due = null === $day ? null : $this->schedule->deadline($date, $day)->format('Y-m-d');

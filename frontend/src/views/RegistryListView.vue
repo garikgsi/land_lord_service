@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useServerTableSort } from '../use/tableSort';
 import useCreateNavigation from '../use/createNavigation';
 import Badge from '../components/ui/Badge.vue';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
@@ -26,6 +27,7 @@ const { api, errorText } = useApi();
 const items = ref<(RentalObject | LandLord)[]>([]);
 const query = ref('');
 const page = ref(1);
+const { sortQuery, changeSort } = useServerTableSort(() => changePage(1));
 const total = ref(0);
 const loading = ref(false);
 const error = ref('');
@@ -105,7 +107,7 @@ async function load() {
       '/api/' +
         props.kind +
         '?' +
-        new URLSearchParams({
+        new URLSearchParams({ ...sortQuery.value,
           ...(showDeleted.value ? { showDeleted: '1' } : {}),
           query: query.value,
           page: String(page.value),
@@ -184,6 +186,7 @@ onBeforeUnmount(() => {
       :total="total"
       :page="page"
       @page-change="changePage"
+      @sort-change="changeSort"
     >
       <template #header>
         <label

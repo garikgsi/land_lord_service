@@ -109,7 +109,31 @@ export interface ApexDonutOptions {
   };
 }
 
-export type ApexChartOptions = ApexRadialOptions | ApexDonutOptions;
+export interface ApexGroupedBarOptions {
+  chart: Omit<ApexRadialOptions['chart'], 'type'> & { type: 'bar'; stacked: false };
+  series: { name: string; data: number[] }[];
+  colors: string[];
+  theme: ApexRadialOptions['theme'];
+  plotOptions: { bar: { horizontal: false; columnWidth: string; borderRadius: number } };
+  grid: { borderColor: string };
+  stroke: { width: number };
+  dataLabels: { enabled: boolean };
+  xaxis: {
+    categories: string[];
+    labels: { rotate: number; rotateAlways: boolean; hideOverlappingLabels: boolean; trim: boolean };
+  };
+  yaxis: { min: number; labels: { formatter: (value: number) => string } };
+  legend: { position: 'bottom'; horizontalAlign: 'left' };
+  tooltip: {
+    shared: boolean;
+    intersect: boolean;
+    y: {
+      formatter: (value: number, context: ApexSeriesContext & { dataPointIndex: number }) => string;
+    };
+  };
+}
+
+export type ApexChartOptions = ApexRadialOptions | ApexDonutOptions | ApexGroupedBarOptions;
 
 export interface ApexChartInstance {
   render(): Promise<void>;

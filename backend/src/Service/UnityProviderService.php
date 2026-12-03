@@ -33,7 +33,8 @@ final readonly class UnityProviderService
             $query->andWhere('LOWER(p.name) LIKE :query')->setParameter('query', '%'.mb_strtolower(trim($input->query)).'%');
         }
 
-        $items = array_map($this->present(...), $query->orderBy('p.name', 'ASC')->addOrderBy('p.id', 'ASC')->getQuery()->getResult());
+        ListSort::apply($query, $input->sort, ['name' => 'LOWER(p.name)']);
+        $items = array_map($this->present(...), $query->addOrderBy('p.name', 'ASC')->addOrderBy('p.id', 'ASC')->getQuery()->getResult());
 
         return ['items' => $items, 'total' => count($items), 'page' => 1, 'pageSize' => count($items)];
     }

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useServerTableSort } from '../use/tableSort';
 import useCreateNavigation from '../use/createNavigation';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { RouterLink } from 'vue-router';
@@ -11,6 +12,7 @@ import ContractInterventionActions from './ContractInterventionActions.vue';
 import { useAuthStore } from '../store/auth';
 import type { SelectOption } from '../types/components/ui/SelectInput';
 import DataTable from './ui/DataTable.vue';
+import ExcelExportButton from './ui/ExcelExportButton.vue';
 import useApi from '../use/api';
 import type {
   ContractIntervention,
@@ -27,6 +29,7 @@ const selected = ref<ContractIntervention>();
 const objectId = ref<number | null>(null);
 const action = ref('all');
 const contractType = ref('all');
+const upcomingOnly = ref(true);
 const actionOptions: SelectOption[] = [
   { value: 'all', label: 'Все действия' },
   { value: 'indexation', label: 'Индексация' },
@@ -38,14 +41,39 @@ const typeOptions: SelectOption[] = [
   { value: 'utility', label: 'Коммуналка' },
 ];
 const filtered = computed(
-  () => !!(objectId.value || query.value || action.value !== 'all' || contractType.value !== 'all'),
+  () => !!(objectId.value || query.value || action.value !== 'all' || contractType.value !== 'all' || !upcomingOnly.value),
 );
 const items = ref<ContractIntervention[]>([]);
 const page = ref(1);
+const { sortQuery, changeSort } = useServerTableSort(() => applyFilters());
 const total = ref(0);
 const query = ref('');
 const loading = ref(false);
 const error = ref('');
+const filterParams = computed(() => new URLSearchParams({
+  ...sortQuery.value,
+  query: query.value,
+  ...(objectId.value === null ? {} : { objectId: String(objectId.value) }),
+  action: action.value,
+  contractType: contractType.value,
+  upcomingOnly: upcomingOnly.value ? '1' : '0',
+}));
+const exportableColumns = new Set(['interventionDate', 'reason', 'contractNum', 'object', 'space', 'partyLabel']);
+const visibleExportColumns = ref<string[] | null>(null);
+const exportEndpoint = computed(() => {
+  const params = new URLSearchParams(filterParams.value);
+
+  if (sortQuery.value.sort) params.set('sort', sortQuery.value.sort);
+
+  if (visibleExportColumns.value) params.set('columns', visibleExportColumns.value.join(','));
+
+  return '/api/contracts/interventions/export?' + params;
+});
+
+function updateExportColumns(keys: string[]) {
+  visibleExportColumns.value = keys.filter((key) => exportableColumns.has(key));
+}
+
 const reasonLabels: Record<ContractInterventionReason, string> = {
   expiry: 'Продление договора',
   indexation: 'Индексация',
@@ -90,6 +118,7 @@ function resetFilters() {
   query.value = '';
   action.value = 'all';
   contractType.value = 'all';
+  upcomingOnly.value = true;
   applyFilters();
 }
 
@@ -102,15 +131,11 @@ async function load() {
   error.value = '';
 
   try {
+    const params = new URLSearchParams(filterParams.value);
+
+    params.set('page', String(page.value));
     const result = await api<RegistryList<ContractIntervention>>(
-      '/api/contracts/interventions?' +
-        new URLSearchParams({
-          page: String(page.value),
-          query: query.value,
-          ...(objectId.value === null ? {} : { objectId: String(objectId.value) }),
-          action: action.value,
-          contractType: contractType.value,
-        }),
+      '/api/contracts/interventions?' + params,
       { signal: current.signal },
     );
 
@@ -160,7 +185,7 @@ onBeforeUnmount(() => {
   <DataTable
     :rows="rows"
     :columns="columns"
-    caption="Договоры: требуют внимания"
+    caption="Договоры"
     :loading="loading"
     :error="!!error"
     :total="total"
@@ -168,14 +193,16 @@ onBeforeUnmount(() => {
     :row-action="preview"
     empty-text="Договоров для вмешательства нет."
     @page-change="changePage"
+    @sort-change="changeSort"
+    @columns-change="updateExportColumns"
   >
     <template #header>
       <div class="w-100">
         <h2 class="card-title mb-3">
-          Договоры: требуют внимания
+          Договоры
         </h2>
-        <div class="row g-2">
-          <div class="col-12 col-md-6 col-xl-3">
+        <div class="row g-2 align-items-end">
+          <div class="col-12 col-md-6 col-xl">
             <label
               for="intervention-action"
               class="form-label"
@@ -190,7 +217,7 @@ onBeforeUnmount(() => {
               @update:model-value="applyFilters"
             />
           </div>
-          <div class="col-12 col-md-6 col-xl-3">
+          <div class="col-12 col-md-6 col-xl">
             <label
               for="intervention-type"
               class="form-label"
@@ -205,7 +232,7 @@ onBeforeUnmount(() => {
               @update:model-value="applyFilters"
             />
           </div>
-          <div class="col-12 col-md-6 col-xl-3">
+          <div class="col-12 col-md-6 col-xl">
             <ReferenceSelect
               id="intervention-object"
               v-model="objectId"
@@ -218,7 +245,7 @@ onBeforeUnmount(() => {
               @update:model-value="applyFilters"
             />
           </div>
-          <div class="col-12 col-md-6 col-xl-3">
+          <div class="col-12 col-md-6 col-xl">
             <label
               for="intervention-search"
               class="form-label"
@@ -234,6 +261,20 @@ onBeforeUnmount(() => {
               @input="search"
             />
           </div>
+          <div class="col-12 col-xl-auto">
+            <label class="form-check form-switch mb-2">
+              <input
+                v-model="upcomingOnly"
+                class="form-check-input"
+                type="checkbox"
+                role="switch"
+                @change="applyFilters"
+              />
+              <span class="form-check-label">
+                Только ближайшие
+              </span>
+            </label>
+          </div>
           <div
             v-if="filtered"
             class="col-12"
@@ -248,6 +289,13 @@ onBeforeUnmount(() => {
           </div>
         </div>
       </div>
+    </template>
+    <template #actions>
+      <ExcelExportButton
+        :endpoint="exportEndpoint"
+        filename="contracts.xlsx"
+        :disabled="loading || visibleExportColumns?.length === 0"
+      />
     </template>
     <template #cell="{ row, column }">
       <template v-if="column.key === 'interventionDate'">

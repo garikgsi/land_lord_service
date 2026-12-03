@@ -37,14 +37,16 @@ final class ObjectEgrnFileController extends AbstractController
         User $user,
         ObjectEgrnFileService $files,
         #[MapQueryParameter]
-        bool $showDeleted = false
+        bool $showDeleted = false,
+        #[MapQueryParameter]
+        ?string $sort = null
     ): JsonResponse
     {
         if ($showDeleted) {
             $this->denyAccessUnlessGranted('ROLE_ADMIN');
         }
 
-        return $this->json(['items' => array_map(fn (ObjectEgrnFile $file) => $this->present($file, $user), $files->list($object, $showDeleted))]);
+        return $this->json(['items' => array_map(fn (ObjectEgrnFile $file) => $this->present($file, $user), $files->list($object, $showDeleted, $sort))]);
     }
 
     #[Route('', methods: ['POST'])]

@@ -154,3 +154,24 @@ test('notification settings route is open to director and guarded for lawyer', a
     ['/settings/notification-types', '/'],
   );
 });
+
+test('super administrator can open every route guarded by a business role', async () => {
+  await openPrivate();
+  auth.user = { ...user, roles: ['ROLE_SUPER_ADMIN'] };
+  const guardedRoutes = {
+    '/contracts/new': 'rentalRegistryEdit',
+    '/meters/new': 'meterInstall',
+    '/meters/1/readings/new': 'meterReadingEdit',
+    '/meters/1/verifications/new': 'meterEdit',
+    '/settings/notification-types': 'notificationSettings',
+    '/admin/users': 'admin',
+  };
+
+  for (const [path, permission] of Object.entries(guardedRoutes)) {
+    router.addRoute({ path, component: {}, meta: { requiresAuth: true, [permission]: true } });
+    await router.push(path);
+    assert.equal(router.currentRoute.value.path, path);
+  }
+
+  assert.equal(auth.canViewLegalDashboard, true);
+});

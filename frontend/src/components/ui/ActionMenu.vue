@@ -1,5 +1,5 @@
 <script setup lang="ts" generic="T extends string">
-import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import type { CSSProperties } from 'vue';
 import type { ActionMenuProps } from '../../types/components/ui/ActionMenu';
 
@@ -10,6 +10,13 @@ const trigger = ref<HTMLButtonElement | null>(null);
 const open = ref(false);
 const menu = ref<HTMLElement | null>(null);
 const menuStyle = ref<CSSProperties>();
+const menuItems = computed(() =>
+  props.items.map((item) => ({
+    ...item,
+    iconClass: [item.iconColor && 'text-' + item.iconColor, item.disabled && 'opacity-50'],
+  })),
+);
+const enabledMenuItem = '[role="menuitem"]:not(:disabled)';
 
 async function toggle() {
   if (props.disabled) return;
@@ -45,9 +52,7 @@ async function toggle() {
       await nextTick();
     }
 
-    menu.value
-      ?.querySelector<HTMLButtonElement>('[role="menuitem"]')
-      ?.focus({ preventScroll: true });
+    menu.value?.querySelector<HTMLButtonElement>(enabledMenuItem)?.focus({ preventScroll: true });
   }
 }
 
@@ -61,7 +66,9 @@ function closeOutside(event: PointerEvent) {
 }
 
 function select(value: T) {
-  if (props.disabled) return;
+  const item = props.items.find((candidate) => candidate.value === value);
+
+  if (props.disabled || !item || item.disabled) return;
 
   open.value = false;
   trigger.value?.focus();
@@ -87,7 +94,10 @@ function keydown(event: KeyboardEvent) {
     return;
   }
 
-  const items = [...(menu.value?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? [])];
+  const items = [...(menu.value?.querySelectorAll<HTMLButtonElement>(enabledMenuItem) ?? [])];
+
+  if (!items.length) return;
+
   const current = items.indexOf(document.activeElement as HTMLButtonElement);
   const index =
     event.key === 'Home'
@@ -147,14 +157,30 @@ onBeforeUnmount(() => {
         @keydown.stop="keydown"
       >
         <button
-          v-for="item in items"
+          v-for="item in menuItems"
           :key="item.value"
           type="button"
           class="dropdown-item"
           role="menuitem"
+          :disabled="item.disabled"
           @click="select(item.value)"
         >
-          {{ item.label }}
+          <component
+            :is="item.icon"
+            v-if="item.icon"
+            class="dropdown-item-icon"
+            :class="item.iconClass"
+            aria-hidden="true"
+          />
+          <span>
+            {{ item.label }}
+            <span
+              v-if="item.description"
+              class="d-block small"
+            >
+              {{ item.description }}
+            </span>
+          </span>
         </button>
       </div>
     </Teleport>

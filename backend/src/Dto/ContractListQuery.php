@@ -28,6 +28,8 @@ final readonly class ContractListQuery
         #[Assert\Choice(choices: ['all', 'active', 'upcoming', 'finished', 'cancelled'])]
         public string $status = 'all',
         public bool $showDeleted = false,
+        #[Assert\Regex('/^-?[a-zA-Z][a-zA-Z0-9]{0,40}$/D')]
+        public ?string $sort = null,
     ) {
     }
 

@@ -6,9 +6,11 @@ namespace App\Controller;
 
 use App\Dto\ObjectUnityProviderInput;
 use App\Dto\ObjectUnityProviderListQuery;
+use App\Dto\ObjectUtilityTableQuery;
 use App\Entity\ObjectUnityProvider;
 use App\Entity\RentalObject;
 use App\Service\ObjectUnityProviderService;
+use App\Service\ObjectUtilityTable;
 use Nelmio\ApiDocBundle\Attribute\Model;
 use OpenApi\Attributes as OA;
 use Symfony\Bridge\Doctrine\Attribute\MapEntity;
@@ -35,6 +37,20 @@ final class ObjectUnityProviderController extends AbstractController
     ): JsonResponse
     {
         return $this->json($records->list($object, $input));
+    }
+
+    #[Route('/table', methods: ['GET'])]
+    #[OA\Get(summary: 'Договоры поставщиков и счётчики объекта с фильтрами и сортировкой')]
+    #[OA\Response(response: 200, description: 'Строки коммуналки объекта')]
+    public function table(
+        #[MapEntity(id: 'objectId')]
+        RentalObject $object,
+        #[MapQueryString]
+        ObjectUtilityTableQuery $input,
+        ObjectUtilityTable $table
+    ): JsonResponse
+    {
+        return $this->json($table->list($object, $input));
     }
 
     #[Route('', methods: ['POST'])]

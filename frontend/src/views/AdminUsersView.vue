@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useServerTableSort } from '../use/tableSort';
 import useCreateNavigation from '../use/createNavigation';
 import Badge from '../components/ui/Badge.vue';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
@@ -23,6 +24,7 @@ const { api, errorText } = useApi();
 const items = ref<User[]>([]);
 const total = ref(0);
 const page = ref(1);
+const { sortQuery, changeSort } = useServerTableSort(() => changePage(1));
 const pageSize = ref(20);
 const query = ref('');
 const state = ref('all');
@@ -85,7 +87,7 @@ async function load() {
 
   try {
     const result = await api<UserList>(
-      `/api/admin/users?${new URLSearchParams({ page: String(page.value), query: query.value, state: state.value })}`,
+      `/api/admin/users?${new URLSearchParams({ ...sortQuery.value, page: String(page.value), query: query.value, state: state.value })}`,
       { signal: current.signal },
     );
 
@@ -213,6 +215,7 @@ onBeforeUnmount(() => {
       :page="page"
       :page-size="pageSize"
       @page-change="changePage"
+      @sort-change="changeSort"
     >
       <template #header>
         <div class="user-filters">

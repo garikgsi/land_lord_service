@@ -12,6 +12,7 @@ use OpenApi\Attributes as OA;
 use Symfony\Bridge\Doctrine\Attribute\MapEntity;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\JsonResponse;
+use Symfony\Component\HttpKernel\Attribute\MapQueryParameter;
 use Symfony\Component\HttpKernel\Attribute\MapRequestPayload;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Security\Http\Attribute\IsGranted;
@@ -26,10 +27,12 @@ final class MeterVerificationController extends AbstractController
     public function list(
         #[MapEntity(id: 'meterId')]
         Meter $meter,
-        MeterVerificationService $records
+        MeterVerificationService $records,
+        #[MapQueryParameter]
+        ?string $sort = null
     ): JsonResponse
     {
-        return $this->json($records->list($meter));
+        return $this->json($records->list($meter, $sort));
     }
 
     #[Route('', methods: ['POST'])]

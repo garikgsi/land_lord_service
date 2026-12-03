@@ -61,7 +61,7 @@ final class NotificationTest extends WebTestCase
         return $user;
     }
 
-    private function call(string $method, string $path, ?User $user): array
+    private function call(string $method, string $path, ?User $user, ?array $body = null): array
     {
         $headers = ['CONTENT_TYPE' => 'application/json'];
         if (null !== $user) {
@@ -70,7 +70,7 @@ final class NotificationTest extends WebTestCase
             $this->em->flush();
             $headers['HTTP_AUTHORIZATION'] = 'Bearer '.$token;
         }
-        $this->client->request($method, $path, server: $headers);
+        $this->client->request($method, $path, server: $headers, content: null === $body ? null : json_encode($body, JSON_THROW_ON_ERROR));
 
         return json_decode($this->client->getResponse()->getContent(), true, flags: JSON_THROW_ON_ERROR);
     }
@@ -93,6 +93,43 @@ final class NotificationTest extends WebTestCase
     private function generator(): ContractNotificationService
     {
         return new ContractNotificationService($this->em, static::getContainer()->get(ContractService::class), $this->notifications, static::getContainer()->get(\App\Service\NotificationTypeService::class), ['db']);
+    }
+
+    public function testOnlyAdministratorsCanChangeGlobalServiceSettings(): void
+    {
+        $technician = $this->user(['ROLE_TECHNICIAN']);
+        $this->call('GET', '/api/settings', null);
+        self::assertResponseStatusCodeSame(401);
+        $settings = $this->call('GET', '/api/settings', $technician);
+        self::assertResponseIsSuccessful();
+        self::assertIsBool($settings['meterReadingsEnabled']);
+        $this->call('PUT', '/api/settings', $technician, ['meterReadingsEnabled' => false]);
+        self::assertResponseStatusCodeSame(403);
+    }
+
+    public function testGlobalSettingsHideReadingRemindersAndKeepVerificationReminders(): void
+    {
+        if (!$this->em->getConnection()->fetchOne("SELECT to_regclass('service_settings') IS NOT NULL")) {
+            self::markTestSkipped('Apply Version20261202140000 to the test database first.');
+        }
+
+        $admin = $this->user(['ROLE_ADMIN']);
+        $superAdmin = $this->user(['ROLE_SUPER_ADMIN']);
+        $technician = $this->user(['ROLE_TECHNICIAN']);
+        $date = new \DateTimeImmutable('2027-01-25');
+        $this->notifications->notify($technician, 'meter.reading', 'Передать показания', 'Срок передачи', $date);
+        $this->notifications->notify($technician, 'meter.verification', 'Поверка', 'Срок поверки', $date);
+
+        self::assertSame(['meterReadingsEnabled' => false], $this->call('PUT', '/api/settings', $admin, ['meterReadingsEnabled' => false]));
+        self::assertSame(['meterReadingsEnabled' => false], $this->call('GET', '/api/settings', $technician));
+        self::assertSame(['meter.verification'], array_column($this->call('GET', '/api/notifications', $technician)['items'], 'kind'));
+        self::assertSame(1, $this->notifications->unreadCount($technician));
+        self::assertCount(1, $this->notifications->calendar($technician, new \DateTimeImmutable('2027-01-01'), new \DateTimeImmutable('2027-02-01')));
+        self::assertSame(0, static::getContainer()->get(\App\Service\MeterNotificationService::class)->generate($date));
+
+        self::assertSame(['meterReadingsEnabled' => true], $this->call('PUT', '/api/settings', $superAdmin, ['meterReadingsEnabled' => true]));
+        self::assertSame(['meterReadingsEnabled' => true], $this->call('GET', '/api/settings', $technician));
+        self::assertSame(2, $this->notifications->unreadCount($technician));
     }
 
     public function testPersonalScopeIncludesNoAdministrativeBypass(): void
@@ -257,7 +294,7 @@ final class NotificationTest extends WebTestCase
                 ++$this->sent;
             }
         };
-        $worker = new NotificationDeliveryService($this->em, new NullLogger(), [$email, new PushNotificationSender()]);
+        $worker = new NotificationDeliveryService($this->em, new NullLogger(), static::getContainer()->get(\App\Service\ServiceSettingsService::class), [$email, new PushNotificationSender()]);
         $first = $worker->run();
         $db = $this->em->getConnection();
         $pushAttempts = $db->fetchOne("SELECT attempt_count FROM notification_deliveries WHERE notification_id = ? AND channel = 'push'", [$record->getId()]);
@@ -282,7 +319,7 @@ final class NotificationTest extends WebTestCase
 
             public function send(\App\Entity\NotificationDelivery $delivery): void {}
         };
-        $worker = new NotificationDeliveryService($this->em, new NullLogger(), [$sender]);
+        $worker = new NotificationDeliveryService($this->em, new NullLogger(), static::getContainer()->get(\App\Service\ServiceSettingsService::class), [$sender]);
         $live = $worker->run();
         $db->executeStatement("UPDATE notification_deliveries SET locked_until = '2000-01-01' WHERE notification_id = ?", [$record->getId()]);
         $expired = $worker->run();

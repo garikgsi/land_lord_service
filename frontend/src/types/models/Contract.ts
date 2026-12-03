@@ -3,11 +3,19 @@ import type { Renter } from './Renter';
 import type { LandLord } from './LandLord';
 import type { NamedRecord } from './NamedRecord';
 
+export type ContractUtilityPayment = 'agent' | 'variable' | 'independent';
+
 export type ContractStatus = 'active' | 'upcoming' | 'finished' | 'cancelled';
 
 export interface ContractAttentionDates {
   expiry: string | null;
   indexation: string | null;
+}
+
+export interface SecurityDepositBalance {
+  charged: `${number}`;
+  debt: `${number}`;
+  available: `${number}`;
 }
 
 export interface Contract {
@@ -21,8 +29,12 @@ export interface Contract {
   annulmentDate: string | null;
   effectiveEnd: string;
   monthlyPayment: string;
+  utilityPayment: ContractUtilityPayment;
+  hasHoliday: boolean;
+  holidayUntil: string | null;
   indexationOnRenewal: boolean;
   securityPayment: string;
+  securityBalance?: SecurityDepositBalance | null;
   lastIndexationDate: string | null;
   increaseDate: string | null;
   increasePercent: string | null;

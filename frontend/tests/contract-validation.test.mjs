@@ -43,6 +43,47 @@ test('required fields, dates, paired indexation and new space area are validated
   );
 });
 
+test('a draft with a new renter and holidays requires a date when indexation is entered', () => {
+  const values = {
+    ...valid,
+    renterId: 37,
+    contractDate: '2026-11-01',
+    expiryDate: '2027-12-31',
+    hasHoliday: true,
+    holidayUntil: '2027-01-30',
+    indexationOnRenewal: false,
+    increasePercent: '10',
+  };
+
+  assert.deepEqual(contract(values, true), { increaseDate: 'Укажите дату индексации.' });
+  assert.deepEqual(contract({ ...values, increaseDate: '2027-11-01' }, true), {});
+  assert.deepEqual(contract({ ...values, increasePercent: '' }, true), {});
+});
+
+test('renewal indexation permits an optional percentage without a scheduled date', () => {
+  const renewal = { ...valid, indexationOnRenewal: true };
+
+  assert.deepEqual(contract(renewal, true), {});
+  assert.deepEqual(contract({ ...renewal, increasePercent: '10' }, true), {});
+  assert.deepEqual(contract({ ...renewal, increaseDate: '2026-12-01', increasePercent: '10' }, true), {});
+  assert.deepEqual(contract({ ...renewal, increasePercent: '-10' }, true), {
+    increasePercent: 'Укажите неотрицательный процент.',
+  });
+});
+
+test('a new holiday requires an end date within the lease', () => {
+  const holiday = { ...valid, hasHoliday: true };
+
+  assert.equal(contract({ ...holiday, holidayUntil: '' }, true).holidayUntil, 'Укажите дату окончания каникул.');
+  const outside = { ...holiday, holidayUntil: '2027-01-01' };
+
+  assert.equal(contract({ ...outside, expiryDate: '' }, true).holidayUntil, undefined);
+  assert.equal(contract({ ...outside, contractDate: '' }, true).holidayUntil, undefined);
+  assert.equal(contract({ ...outside, expiryDate: '2026-02-01' }, true).holidayUntil, undefined);
+  assert.equal(contract(outside, true).holidayUntil, 'Дата окончания каникул должна быть в пределах срока аренды.');
+  assert.deepEqual(contract({ ...holiday, holidayUntil: '2026-12-31' }, true), {});
+});
+
 test('existing Space does not require a newly entered area', () => {
   assert.deepEqual(contract({ ...valid, square: '' }, false), {});
 });
@@ -68,6 +109,21 @@ test('draft area is required and exact capacity allows zero remainder but reject
       contract({ ...valid, square: '0.1' }, true, '-0.0000000000000000001'),
     ].map((errors) => Object.keys(errors)),
     [['square'], ['square'], [], ['square']],
+  );
+});
+
+test('new contract area error shows the exact maximum and handles an exhausted object', () => {
+  assert.equal(
+    contract(valid, true, '32.1234567890123456789', true).square,
+    'Недостаточно свободной площади на объекте (макс 32,1234567890123456789 кв.м)',
+  );
+  assert.equal(
+    contract(valid, true, '0', true).square,
+    'Недостаточно свободной площади на объекте (макс 0 кв.м)',
+  );
+  assert.equal(
+    contract(valid, true, '-0.1', true).square,
+    'Недостаточно свободной площади на объекте (макс 0 кв.м)',
   );
 });
 

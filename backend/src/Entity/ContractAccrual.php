@@ -9,7 +9,9 @@ use Doctrine\ORM\Mapping as ORM;
 
 #[ORM\Entity]
 #[ORM\Table(name: 'contract_accruals')]
-#[ORM\UniqueConstraint(name: 'uq_contract_accruals_month', columns: ['contract_id', 'period_month'])]
+#[ORM\UniqueConstraint(name: 'uq_contract_accruals_month', columns: ['contract_id', 'period_month', 'is_security_deposit'], options: ['where' => 'utility_status IS NULL'])]
+#[ORM\UniqueConstraint(name: 'uq_contract_utility_accruals_month', columns: ['contract_id', 'period_month'], options: ['where' => 'utility_status IS NOT NULL'])]
+#[ORM\UniqueConstraint(name: 'uq_contract_accruals_security_deposit', columns: ['contract_id'], options: ['where' => 'is_security_deposit'])]
 class ContractAccrual
 {
     #[ORM\Id]
@@ -19,6 +21,15 @@ class ContractAccrual
 
     #[ORM\Column(name: 'created_at', type: Types::DATETIME_IMMUTABLE, options: ['default' => 'CURRENT_TIMESTAMP'])]
     private \DateTimeImmutable $createdAt;
+
+    #[ORM\Column(name: 'is_holiday', options: ['default' => false])]
+    private bool $isHoliday = false;
+
+    #[ORM\Column(name: 'is_security_deposit', options: ['default' => false])]
+    private bool $isSecurityDeposit = false;
+
+    #[ORM\Column(name: 'utility_status', length: 16, nullable: true, enumType: UtilityAccrualStatus::class)]
+    private ?UtilityAccrualStatus $utilityStatus = null;
 
     public function __construct(
         #[ORM\ManyToOne]
@@ -30,10 +41,10 @@ class ContractAccrual
         private \DateTimeImmutable $periodStart,
         #[ORM\Column(name: 'period_end', type: Types::DATE_IMMUTABLE)]
         private \DateTimeImmutable $periodEnd,
-        #[ORM\Column(name: 'monthly_payment', type: Types::DECIMAL, columnDefinition: 'NUMERIC')]
-        private string $monthlyPayment,
-        #[ORM\Column(name: 'amount', type: Types::DECIMAL, columnDefinition: 'NUMERIC')]
-        private string $amount,
+        #[ORM\Column(name: 'monthly_payment', type: Types::DECIMAL, nullable: true, columnDefinition: 'NUMERIC')]
+        private ?string $monthlyPayment,
+        #[ORM\Column(name: 'amount', type: Types::DECIMAL, nullable: true, columnDefinition: 'NUMERIC')]
+        private ?string $amount,
     ) {
         $this->createdAt = new \DateTimeImmutable();
     }
@@ -83,7 +94,7 @@ class ContractAccrual
         $this->periodEnd = $periodEnd;
     }
 
-    public function getMonthlyPayment(): string
+    public function getMonthlyPayment(): ?string
     {
         return $this->monthlyPayment;
     }
@@ -93,7 +104,7 @@ class ContractAccrual
         $this->monthlyPayment = $monthlyPayment;
     }
 
-    public function getAmount(): string
+    public function getAmount(): ?string
     {
         return $this->amount;
     }

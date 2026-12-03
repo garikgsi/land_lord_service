@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useServerTableSort } from '../use/tableSort';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import DataTable from './ui/DataTable.vue';
 import { useAuthStore } from '../store/auth';
@@ -15,6 +16,7 @@ const showDeleted = ref(false);
 const { api, request, errorText } = useApi();
 const files = ref<ContractFile[]>([]);
 const loading = ref(false);
+const { sortQuery, changeSort } = useServerTableSort(() => void load());
 const saving = ref(false);
 const error = ref('');
 const input = ref<HTMLInputElement | null>(null);
@@ -23,7 +25,7 @@ const rows = computed<ContractFileRow[]>(() =>
 );
 const columns: TableColumn<ContractFileRow>[] = [
   { key: 'name', label: 'Файл' },
-  { key: 'sizeLabel', label: 'Размер' },
+  { key: 'sizeLabel', label: 'Размер', sortValue: (row) => row.sizeBytes },
 ];
 let controller: AbortController | undefined;
 
@@ -35,7 +37,7 @@ async function load() {
   loading.value = true;
 
   try {
-    const result = await api<ContractFileList>('/api/contracts/' + props.contractId + '/files' + (showDeleted.value ? '?showDeleted=1' : ''), {
+    const result = await api<ContractFileList>('/api/contracts/' + props.contractId + '/files?' + new URLSearchParams({ ...sortQuery.value, ...(showDeleted.value ? { showDeleted: '1' } : {}) }), {
       signal: current.signal,
     });
 
@@ -124,6 +126,8 @@ defineExpose({ saving });
     </button>
   </div>
   <DataTable
+    server-sorting
+    @sort-change="changeSort"
     v-model:show-deleted="showDeleted"
     @visibility-changed="load()"
     @restored="load()"

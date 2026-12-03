@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useServerTableSort } from '../use/tableSort';
 import Badge from '../components/ui/Badge.vue';
 import { computed, onMounted, ref } from 'vue';
 import DataTable from '../components/ui/DataTable.vue';
@@ -12,6 +13,7 @@ const { api, errorText } = useApi();
 const roles = useRolesStore();
 const items = ref<NotificationType[]>([]);
 const loading = ref(true);
+const { sortQuery, changeSort } = useServerTableSort(() => void load());
 const error = ref('');
 const rows = computed(() =>
   items.value.map((item) => ({
@@ -42,7 +44,7 @@ async function load() {
 
   try {
     await roles.load();
-    items.value = (await api<NotificationTypeList>('/api/notification-types')).items;
+    items.value = (await api<NotificationTypeList>('/api/notification-types?' + new URLSearchParams(sortQuery.value))).items;
   } catch (e) {
     error.value = errorText(e);
   } finally {
@@ -74,6 +76,8 @@ onMounted(load);
   </div>
   <section class="card">
     <DataTable
+      server-sorting
+      @sort-change="changeSort"
       :rows="rows"
       :columns="columns"
       caption="Настройки уведомлений"

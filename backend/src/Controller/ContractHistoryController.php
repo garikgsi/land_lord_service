@@ -18,7 +18,7 @@ use Symfony\Component\Routing\Attribute\Route;
 final class ContractHistoryController extends AbstractController
 {
     #[Route('/api/contracts/{id}/history', requirements: ['id' => '\\d+'], methods: ['GET'])]
-    #[OA\Get(description: 'Для неподписанного договора — пустой список. После подписания: архив полных прежних подписанных состояний плюс текущее состояние. Черновики не архивируются. Первая запись — создание; начальная запись не дублируется в архивной таблице. Границы [validFrom, validTo); по 20 записей, новые первыми.', summary: 'История договора')]
+    #[OA\Get(description: 'Для неподписанного договора — пустой список. После подписания: версии реквизитов и события начислений, скидок, каникул и платежей. Записи содержат автора, если он известен. Границы версий [validFrom, validTo); по 20 записей, новые первыми.', summary: 'История договора')]
     #[OA\Response(response: 200, description: 'История', content: new OA\JsonContent(ref: '#/components/schemas/ContractHistoryList'))]
     #[OA\Response(ref: '#/components/responses/Unauthorized', response: 401)]
     public function list(

@@ -15,9 +15,9 @@ final readonly class ContractInterventionService
     {
     }
 
-    public function list(ContractInterventionListQuery $input, ?\DateTimeImmutable $today = null): array
+    public function list(ContractInterventionListQuery $input, ?\DateTimeImmutable $today = null, bool $paginate = true): array
     {
-        $today ??= new \DateTimeImmutable('today');
+        $today ??= new \DateTimeImmutable('today', new \DateTimeZone('Europe/Moscow'));
         $source = $this->source().<<<'SQL'
             , intervention_records AS (
                 SELECT 'rental' AS contract_type, CASE WHEN is_signed THEN 1 ELSE 0 END AS is_signed, contract_id, contract_num, intervention_date, reason,
@@ -49,12 +49,26 @@ final readonly class ContractInterventionService
             $from .= ' AND contract_type = :contract_type';
             $params['contract_type'] = $input->contractType;
         }
+        if ($input->upcomingOnly) {
+            $from .= ' AND intervention_date BETWEEN :today AND :through';
+            $params['today'] = $today->format('Y-m-d');
+            $params['through'] = $today->modify('+45 days')->format('Y-m-d');
+        }
+
         $connection = $this->em->getConnection();
-        $total = (int) $connection->fetchOne($source.' SELECT COUNT(*)'.$from, $params);
-        $records = $connection->fetchAllAssociative(
-            $source.' SELECT e.*, (SELECT color FROM entity_colors WHERE entity_type = :owner_type AND entity_id = e.land_lord_id) AS object_color'.$from.' ORDER BY intervention_date ASC, contract_id DESC, contract_type ASC, reason ASC LIMIT 20 OFFSET :offset',
-            [...$params, 'owner_type' => LandLord::colorType(), 'offset' => ($input->page - 1) * 20],
-        );
+        $total = $paginate ? (int) $connection->fetchOne($source.' SELECT COUNT(*)'.$from, $params) : null;
+        $order = ListSort::sql($input->sort, [
+            'interventionDate' => 'intervention_date', 'reason' => 'reason', 'contractNum' => 'LOWER(contract_num)',
+            'object' => 'LOWER(object_name)', 'space' => 'LOWER(space_name)',
+            'partyLabel' => 'LOWER(COALESCE(renter_name, provider_name))',
+        ], 'intervention_date ASC, contract_id DESC, contract_type ASC, reason ASC');
+        $sql = $source.' SELECT e.*, (SELECT color FROM entity_colors WHERE entity_type = :owner_type AND entity_id = e.land_lord_id) AS object_color'.$from.' ORDER BY '.$order;
+        $parameters = [...$params, 'owner_type' => LandLord::colorType()];
+        if ($paginate) {
+            $sql .= ' LIMIT 20 OFFSET :offset';
+            $parameters['offset'] = ($input->page - 1) * 20;
+        }
+        $records = $connection->fetchAllAssociative($sql, $parameters);
         $items = array_map(static fn (array $record): array => [
             'id' => $record['contract_type'].'-'.$record['contract_id'].'-'.$record['reason'], 'contractId' => (int) $record['contract_id'],
             'contractType' => $record['contract_type'],
@@ -67,20 +81,27 @@ final readonly class ContractInterventionService
             'unityProvider' => null === $record['provider_id'] ? null : ['id' => (int) $record['provider_id'], 'name' => $record['provider_name']],
         ], $records);
 
-        return ['items' => $items, 'total' => $total, 'page' => $input->page, 'pageSize' => 20];
+        return ['items' => $items, 'total' => $total ?? count($items), 'page' => $input->page, 'pageSize' => 20];
     }
 
-    public function contractPageForObject(int $objectId, int $page): array
+    public function contractPageForObject(int $objectId, int $page, ?string $sort = null): array
     {
         $source = $this->source();
         $from = ' FROM contracts c JOIN spaces s ON s.id = c.space_id JOIN objects o ON o.id = s.object_id
+                  JOIN renters r ON r.id = c.renter_id
                   LEFT JOIN events ON events.contract_id = c.id
                   WHERE NOT c.is_deleted AND NOT s.is_deleted AND NOT o.is_deleted AND o.id = :object_id';
         $params = ['query' => '%', 'object_id' => $objectId];
         $connection = $this->em->getConnection();
         $total = (int) $connection->fetchOne($source.' SELECT COUNT(DISTINCT c.id)'.$from, $params);
+        $order = ListSort::sql($sort, [
+            'objectLabel' => 'MIN(LOWER(o.name))', 'renterLabel' => 'MIN(LOWER(r.name))', 'squareLabel' => 'MIN(s.square)',
+            'paymentLabel' => 'c.monthly_payment', 'expiryLabel' => 'LEAST(c.expiry_date, c.annulment_date)',
+            'indexationLabel' => 'MIN(CASE WHEN events.reason = \'indexation\' THEN events.intervention_date END)', 'percentLabel' => 'c.increase_percent',
+            'statusLabel' => 'CASE WHEN NOT c.is_signed THEN 0 WHEN LEAST(c.expiry_date, c.annulment_date) < CURRENT_DATE THEN 1 WHEN c.contract_date > CURRENT_DATE THEN 2 ELSE 3 END',
+        ], 'MIN(events.intervention_date) ASC NULLS LAST, c.id DESC');
         $ids = $connection->fetchFirstColumn(
-            $source.' SELECT c.id'.$from.' GROUP BY c.id ORDER BY MIN(events.intervention_date) ASC NULLS LAST, c.id DESC LIMIT 20 OFFSET :offset',
+            $source.' SELECT c.id'.$from.' GROUP BY c.id ORDER BY '.$order.' LIMIT 20 OFFSET :offset',
             [...$params, 'offset' => ($page - 1) * 20],
         );
 

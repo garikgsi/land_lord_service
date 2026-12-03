@@ -1,18 +1,18 @@
-import type { ObjectUnityProvider, UnityProvider } from '../models/Unity';
+import type { UnityProvider } from '../models/Unity';
 import type { NamedRecord } from '../models/NamedRecord';
 import type { Meter } from '../models/Meter';
 import type { UnityProviderContract } from '../models/UnityProviderContract';
 
-export interface ObjectUtilityGroup {
+export interface ObjectUtilityData {
   id: string;
-  association?: ObjectUnityProvider;
   unity: NamedRecord | null;
   unityProvider: UnityProvider;
-  meters: (Meter & { badgeColor: string })[];
+  meters: Meter[];
+  contract: UnityProviderContract | null;
 }
 
-export interface ObjectUtilityRow extends ObjectUtilityGroup {
-  contract: UnityProviderContract | null;
+export interface ObjectUtilityRow extends ObjectUtilityData {
+  meters: (Meter & { badgeColor: string })[];
   contractNumLabel: string;
   expiryLabel: string;
   statusLabel: string;

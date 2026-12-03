@@ -47,7 +47,7 @@ final readonly class NotificationTypeService
         return ['id' => $type->getId(), 'name' => $type->getName(), 'days' => $type->getDays(), 'roles' => $type->getRoles(), 'isActive' => $type->isActive(), 'timing' => NotificationKind::UnsignedContract->value === $type->getId() ? 'repeat' : 'lead'];
     }
 
-    public function list(): array
+    public function list(?string $sort = null): array
     {
         $items = [];
         foreach (NotificationKind::cases() as $kind) {
@@ -56,6 +56,13 @@ final readonly class NotificationTypeService
                 $items[] = $this->present($type);
             }
         }
+
+        ListSort::rows($items, $sort, [
+            'name' => static fn (array $item) => $item['name'],
+            'dayLabel' => static fn (array $item) => $item['days'],
+            'roleLabels' => static fn (array $item) => implode(', ', $item['roles']),
+            'statusLabel' => static fn (array $item) => (int) $item['isActive'],
+        ]);
 
         return ['items' => $items];
     }

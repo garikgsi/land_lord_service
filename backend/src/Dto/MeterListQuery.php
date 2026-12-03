@@ -24,6 +24,8 @@ final readonly class MeterListQuery
         public ?int $utilityId = null,
         public bool $objectOnly = false,
         public bool $showDeleted = false,
+        #[Assert\Regex('/^-?[a-zA-Z][a-zA-Z0-9]{0,40}$/D')]
+        public ?string $sort = null,
     ) {
     }
 }

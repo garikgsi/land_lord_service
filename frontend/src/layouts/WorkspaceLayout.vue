@@ -17,6 +17,7 @@ import {
 import TomSelect from 'tom-select';
 import { useAuthStore } from '../store/auth';
 import { useRolesStore } from '../store/roles';
+import { useServiceSettingsStore } from '../store/serviceSettings';
 import { useNotificationsStore } from '../store/notifications';
 import UserAvatar from '../components/UserAvatar.vue';
 import { sections } from '../router';
@@ -24,8 +25,10 @@ import useApi from '../use/api';
 
 const auth = useAuthStore();
 const roles = useRolesStore();
+const settings = useServiceSettingsStore();
 const notifications = useNotificationsStore();
 const roleLoadError = ref('');
+const workspaceReady = ref(false);
 
 const { api, errorText } = useApi();
 
@@ -49,6 +52,7 @@ const showPrototypeNotice = computed(
   () =>
     !route.meta.dashboard &&
     !route.meta.notificationSettings &&
+    !route.meta.admin &&
     !route.meta.rentalRegistry &&
     !route.meta.notifications &&
     !route.meta.meterRegistry &&
@@ -80,7 +84,7 @@ const primarySections = computed(() =>
   visibleSections.value.filter((section) => !section.group && !section.notificationSettings),
 );
 const bottomSections = computed(() =>
-  visibleSections.value.filter((section) => section.notificationSettings),
+  visibleSections.value.filter((section) => section.notificationSettings || section.group === 'settings'),
 );
 const catalogueSections = computed(() =>
   visibleSections.value.filter((section) => section.group === 'catalogues'),
@@ -97,14 +101,10 @@ const apiLinkClass = computed(() =>
 );
 let notificationTimer: ReturnType<typeof setInterval> | undefined;
 
-async function refreshNotifications() {
+async function refreshWorkspace() {
   if (!auth.user || !navigator.onLine) return;
 
-  try {
-    await notifications.refresh();
-  } catch {
-    // A transient outage keeps the last known count; API handles session expiration.
-  }
+  await Promise.allSettled([settings.refresh(), notifications.refresh()]);
 }
 
 let connectionTimer: ReturnType<typeof setInterval> | undefined;
@@ -224,18 +224,20 @@ onMounted(() => {
   events.on('browser-offline', connectionLost);
   connectionTimer = setInterval(checkConnection, 30000);
   void checkConnection();
-  void loadRoles();
-  void refreshNotifications();
-  notificationTimer = setInterval(refreshNotifications, 30000);
-  events.on('browser-focus', refreshNotifications);
-  events.on('browser-online', refreshNotifications);
+  void Promise.allSettled([loadRoles(), settings.refresh()]).then(() => {
+    workspaceReady.value = true;
+  });
+  void notifications.refresh().catch(() => {});
+  notificationTimer = setInterval(refreshWorkspace, 30000);
+  events.on('browser-focus', refreshWorkspace);
+  events.on('browser-online', refreshWorkspace);
 });
 
 onBeforeUnmount(() => {
   clearInterval(connectionTimer);
   clearInterval(notificationTimer);
-  events.off('browser-focus', refreshNotifications);
-  events.off('browser-online', refreshNotifications);
+  events.off('browser-focus', refreshWorkspace);
+  events.off('browser-online', refreshWorkspace);
   events.off('browser-online', checkConnection);
   events.off('browser-offline', connectionLost);
   removeNavigationListener();
@@ -547,7 +549,7 @@ onBeforeUnmount(() => {
           </button>
         </div>
         <RouterView
-          v-else-if="roles.loaded"
+          v-else-if="roles.loaded && workspaceReady"
           :key="viewKey"
         />
         <p

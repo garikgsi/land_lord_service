@@ -20,6 +20,12 @@ final readonly class ContractInterventionListQuery
         public string $contractType = 'all',
         #[Assert\Positive]
         public ?int $objectId = null,
+        public bool $upcomingOnly = false,
+        #[Assert\Regex('/^-?[a-zA-Z][a-zA-Z0-9]{0,40}$/D')]
+        public ?string $sort = null,
+        #[Assert\Length(max: 255)]
+        #[Assert\Regex('/^[a-zA-Z][a-zA-Z0-9]*(?:,[a-zA-Z][a-zA-Z0-9]*)*$/D')]
+        public ?string $columns = null,
     ) {
     }
 }

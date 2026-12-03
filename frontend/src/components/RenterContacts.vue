@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useServerTableSort } from '../use/tableSort';
 import useCreateNavigation from '../use/createNavigation';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { RouterLink } from 'vue-router';
@@ -17,6 +18,7 @@ const { api, errorText } = useApi();
 const auth = useAuthStore();
 const items = ref<RenterContact[]>([]);
 const page = ref(1);
+const { sortQuery, changeSort } = useServerTableSort(() => void reload(1));
 const total = ref(0);
 const query = ref('');
 const loading = ref(false);
@@ -53,7 +55,7 @@ async function reload(nextPage = page.value) {
       '/api/renters/' +
         props.renterId +
         '/contacts?' +
-        new URLSearchParams({ page: String(nextPage), query: query.value }),
+        new URLSearchParams({ ...sortQuery.value, page: String(nextPage), query: query.value }),
       { signal: current.signal },
     );
 
@@ -107,6 +109,7 @@ defineExpose({ reload: () => reload() });
     :page="page"
     empty-text="Контактов пока нет."
     @page-change="reload"
+    @sort-change="changeSort"
   >
     <template #header>
       <label

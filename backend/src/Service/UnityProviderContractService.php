@@ -53,7 +53,7 @@ final readonly class UnityProviderContractService
         ];
     }
 
-    public function list(UnityProviderContractListQuery $input, ?int $objectId = null): array
+    public function list(UnityProviderContractListQuery $input, ?int $objectId = null, bool $paginate = true): array
     {
         $query = $this->em->getRepository(UnityProviderContract::class)->createQueryBuilder('c', showDeleted: $input->showDeleted)
             ->join('c.object', 'o')->join('c.unityProvider', 'p')->addSelect('o', 'p');
@@ -80,10 +80,26 @@ final readonly class UnityProviderContractService
             $query->andWhere('LOWER(o.name) LIKE :query OR LOWER(p.name) LIKE :query OR LOWER(c.contractNum) LIKE :query')->setParameter('query', '%'.mb_strtolower(trim($input->query)).'%');
         }
         $total = (int) (clone $query)->select('COUNT(c.id)')->getQuery()->getSingleScalarResult();
-        $records = $query->leftJoin(EntityColor::class, 'ec', 'WITH', 'ec.entityType = :ownerType AND ec.entityId = IDENTITY(o.landLord)')
+        if (in_array(ltrim($input->sort ?? '', '-'), ['status', 'meters', 'unities', 'communicationLabel'], true)) {
+            $query->leftJoin('c.meter', 'linkedMeter');
+            if ('status' === ltrim($input->sort ?? '', '-')) {
+                $query->setParameter('sortToday', new \DateTimeImmutable('today'));
+            }
+        }
+        ListSort::apply($query, $input->sort, [
+            'object' => 'LOWER(o.name)', 'unityProvider' => 'LOWER(p.name)', 'contractNum' => 'LOWER(c.contractNum)',
+            'expiryLabel' => 'c.expiryDate',
+            'status' => 'CASE WHEN c.expiryDate < :sortToday THEN 2 WHEN c.isSuspended = true THEN 1 ELSE 0 END',
+            'communicationLabel' => '(SELECT MIN(communication.name) FROM App\Entity\Unity communication WHERE communication MEMBER OF c.unities)',
+            'meters' => 'LOWER(linkedMeter.serialNumber)', 'unities' => 'linkedMeter.nextVerificationDate',
+        ]);
+        $query->leftJoin(EntityColor::class, 'ec', 'WITH', 'ec.entityType = :ownerType AND ec.entityId = IDENTITY(o.landLord)')
             ->addSelect('ec.color AS objectColor')->setParameter('ownerType', LandLord::colorType())
-            ->orderBy('o.name', 'ASC')->addOrderBy('o.id', 'ASC')->addOrderBy('c.expiryDate', 'ASC')->addOrderBy('c.id', 'DESC')
-            ->setFirstResult(($input->page - 1) * 20)->setMaxResults(20)->getQuery()->getResult();
+            ->addOrderBy('o.name', 'ASC')->addOrderBy('o.id', 'ASC')->addOrderBy('c.expiryDate', 'ASC')->addOrderBy('c.id', 'DESC');
+        if ($paginate) {
+            $query->setFirstResult(($input->page - 1) * 20)->setMaxResults(20);
+        }
+        $records = $query->getQuery()->getResult();
 
         return ['items' => array_map(fn (array $row): array => $this->presentWithColor($row[0], $row['objectColor']), $records), 'total' => $total, 'page' => $input->page, 'pageSize' => 20];
     }

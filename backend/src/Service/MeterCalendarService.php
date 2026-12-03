@@ -14,12 +14,14 @@ final readonly class MeterCalendarService
         private MeterInstallationService $installations,
         private MeterScheduleService $schedule,
         private MeterVerificationService $verifications,
+        private ServiceSettingsService $settings,
     ) {
     }
 
     public function list(\DateTimeImmutable $start, \DateTimeImmutable $end): array
     {
         $events = [];
+        $readingsEnabled = $this->settings->meterReadingsEnabled();
 
         foreach ($this->em->getRepository(Meter::class)->findAll() as $meter) {
             $place = $this->installations->present($meter);
@@ -31,7 +33,7 @@ final readonly class MeterCalendarService
             $label = $meter->getUtility()->getName().' · '.($meter->getSerialNumber() ?? '#'.$meter->getId()).' · '.$place['name'];
             $url = '/meters/'.$meter->getId();
 
-            for ($month = $start->modify('first day of this month'); $month < $end; $month = $month->modify('+1 month')) {
+            for ($month = $start->modify('first day of this month'); $readingsEnabled && $month < $end; $month = $month->modify('+1 month')) {
                 $due = $this->schedule->deadline($month, $meter->getReadingDay() ?? $place['object']['readingDay']);
 
                 if ($due < $start || $due >= $end || $due < $meter->getCreateDate()) {

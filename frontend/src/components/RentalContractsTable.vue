@@ -13,12 +13,12 @@ import type {
   LegalContractRow,
   RentalContractsTableProps,
 } from '../types/components/LegalDashboard';
-import type { TableColumn } from '../types/components/ui/DataTable';
+import type { TableColumn, TableSort } from '../types/components/ui/DataTable';
 
 const { fromTable } = useCreateNavigation();
 const props = withDefaults(defineProps<RentalContractsTableProps>(), { showObject: true });
 const emit = defineEmits<{
-  pageChange: [page: number];
+  pageChange: [page: number]; sortChange: [value: TableSort | null];
   updated: [contract: Contract];
   preview: [contract: Contract];
 }>();
@@ -70,6 +70,7 @@ function rowRoute(row: LegalContractRow) {
     :rows="rows"
     :columns="columns"
     :caption="caption"
+    :hide-heading="hideHeading"
     :loading="loading"
     :error="error"
     :total="total"
@@ -78,12 +79,13 @@ function rowRoute(row: LegalContractRow) {
     :row-action="previewRow"
     empty-text="Договоров пока нет."
     @page-change="emit('pageChange', $event)"
+    @sort-change="emit('sortChange', $event)"
   >
-    <template #header>
+    <template
+      v-if="$slots.header"
+      #header
+    >
       <slot name="header">
-        <h2 class="card-title">
-          {{ caption }}
-        </h2>
       </slot>
     </template>
     <template

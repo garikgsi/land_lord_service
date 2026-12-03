@@ -31,7 +31,8 @@ final readonly class OwnershipService
         if ('' !== trim($input->query)) {
             $query->andWhere('LOWER(r.name) LIKE :query')->setParameter('query', '%'.mb_strtolower(trim($input->query)).'%');
         }
-        $items = array_map($this->present(...), $query->orderBy('r.id', 'ASC')->getQuery()->getResult());
+        ListSort::apply($query, $input->sort, ['name' => 'LOWER(r.name)']);
+        $items = array_map($this->present(...), $query->addOrderBy('r.id', 'ASC')->getQuery()->getResult());
 
         return ['items' => $items, 'total' => count($items), 'page' => 1, 'pageSize' => count($items)];
     }

@@ -1,0 +1,107 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Service;
+
+use App\Dto\MeterListQuery;
+use App\Dto\ObjectUnityProviderListQuery;
+use App\Dto\ObjectUtilityTableQuery;
+use App\Dto\UnityProviderContractListQuery;
+use App\Entity\RentalObject;
+
+final readonly class ObjectUtilityTable
+{
+    public function __construct(
+        private ObjectUnityProviderService $providers,
+        private MeterService $meters,
+        private UnityProviderContractService $contracts,
+    ) {
+    }
+
+    public function list(RentalObject $object, ObjectUtilityTableQuery $input): array
+    {
+        $associations = $this->providers->list($object, new ObjectUnityProviderListQuery())['items'];
+        $meters = $this->meters->list(new MeterListQuery(objectId: $object->getId(), state: 'installed', objectOnly: true), paginate: false)['items'];
+        $contracts = $this->contracts->list(new UnityProviderContractListQuery(), $object->getId(), paginate: false)['items'];
+        $rows = array_values(array_filter(
+            self::assemble($associations, $meters, $contracts),
+            static fn (array $row): bool => (null === $input->unityProviderId || $row['unityProvider']['id'] === $input->unityProviderId)
+            && (null === $input->unityId || ($row['unity']['id'] ?? null) === $input->unityId)
+            && ('all' === $input->status || ($row['contract']['status'] ?? null) === $input->status)
+            && (!$input->withMeters || [] !== $row['meters'])
+        ));
+
+        ListSort::rows($rows, $input->sort, [
+            'unity' => static fn (array $row) => $row['unity']['name'] ?? null,
+            'unityProvider' => static fn (array $row) => $row['unityProvider']['name'],
+            'contractNumLabel' => static fn (array $row) => $row['contract']['contractNum'] ?? null,
+            'expiryLabel' => static fn (array $row) => $row['contract']['expiryDate'] ?? null,
+            'statusLabel' => static fn (array $row) => $row['contract']['status'] ?? null,
+            'meters' => static fn (array $row) => [] === $row['meters'] ? null : implode(', ', array_column($row['meters'], 'name')),
+        ]);
+
+        return ['items' => array_slice($rows, ($input->page - 1) * 20, 20), 'total' => count($rows), 'page' => $input->page, 'pageSize' => 20];
+    }
+
+    public static function assemble(array $associations, array $meters, array $contracts): array
+    {
+        $groups = [];
+        foreach ($associations as $association) {
+            $groups['provider-'.$association['id']] = [
+                'id' => 'provider-'.$association['id'], 'unity' => $association['unity'],
+                'unityProvider' => $association['unityProvider'], 'meters' => [],
+            ];
+        }
+        foreach ($meters as $meter) {
+            $installation = $meter['installation'];
+            $key = 'provider-'.($installation['provider']['id'] ?? '');
+            if ('object' === ($installation['type'] ?? null) && isset($groups[$key])) {
+                $groups[$key]['meters'][] = $meter;
+            }
+        }
+
+        foreach ($contracts as $contract) {
+            foreach ($contract['unities'] ?: [null] as $unity) {
+                $provider = $contract['unityProvider'];
+                if (array_any(
+                    $groups,
+                    static fn (array $group): bool => $group['unityProvider']['id'] === $provider['id'] && (null === $unity || ($group['unity']['id'] ?? null) === $unity['id'])
+                )) {
+                    continue;
+                }
+
+                $key = 'contract-provider-'.$provider['id'].'-unity-'.($unity['id'] ?? 'none');
+                $groups[$key] = ['id' => $key, 'unity' => $unity, 'unityProvider' => $provider, 'meters' => []];
+            }
+        }
+
+        $rows = [];
+        foreach ($groups as $group) {
+            $matching = array_filter(
+                $contracts,
+                static fn (array $contract): bool => $contract['unityProvider']['id'] === $group['unityProvider']['id']
+                && ([] === $contract['unities'] || in_array($group['unity']['id'] ?? null, array_column($contract['unities'], 'id'), true))
+            );
+            if ([] === $matching) {
+                $rows[] = [...$group, 'contract' => null];
+                continue;
+            }
+
+            $assigned = array_column($matching, 'meterId');
+            foreach ($matching as $contract) {
+                $rows[] = [
+                    ...$group, 'id' => $group['id'].'-contract-'.$contract['id'], 'contract' => $contract,
+                    'meters' => array_values(array_filter($group['meters'], static fn (array $meter): bool => $meter['id'] === $contract['meterId'])),
+                ];
+            }
+
+            $unassigned = array_values(array_filter($group['meters'], static fn (array $meter): bool => !in_array($meter['id'], $assigned, true)));
+            if ([] !== $unassigned) {
+                $rows[] = [...$group, 'id' => $group['id'].'-unassigned', 'contract' => null, 'meters' => $unassigned];
+            }
+        }
+
+        return $rows;
+    }
+}

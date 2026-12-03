@@ -125,7 +125,7 @@ onMounted(load);
   >
     <div
       v-if="record"
-      class="card-header border-bottom-0"
+      class="card-header"
     >
       <div
         class="nav nav-tabs card-header-tabs"

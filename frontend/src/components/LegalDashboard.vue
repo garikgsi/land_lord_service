@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useServerTableSort } from '../use/tableSort';
 import { onMounted, ref } from 'vue';
 import RentalContractsTable from './RentalContractsTable.vue';
 import ContractDetailsModal from './ContractDetailsModal.vue';
@@ -11,6 +12,7 @@ const { api, errorText } = useApi();
 const contracts = ref<Contract[]>([]);
 const selectedContractId = ref<number | null>(null);
 const page = ref(1);
+const { sortQuery, changeSort } = useServerTableSort(() => void load(1));
 const total = ref(0);
 const loading = ref(false);
 const error = ref('');
@@ -22,7 +24,7 @@ async function load(value = page.value) {
 
   try {
     const result = await api<RegistryList<Contract>>(
-      '/api/dashboard/legal/contracts?page=' + page.value,
+      '/api/dashboard/legal/contracts?' + new URLSearchParams({ page: String(page.value), ...sortQuery.value }),
     );
 
     contracts.value = result.items;
@@ -64,6 +66,7 @@ onMounted(() => load());
       @preview="selectedContractId = $event.id"
       @updated="load()"
       @page-change="load"
+      @sort-change="changeSort"
     />
   </section>
   <section class="card mb-4">

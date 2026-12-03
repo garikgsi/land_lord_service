@@ -43,7 +43,7 @@ final readonly class MeterService
         ];
     }
 
-    public function list(MeterListQuery $input): array
+    public function list(MeterListQuery $input, bool $paginate = true): array
     {
         $query = $this->em->getRepository(Meter::class)->createQueryBuilder('m', showDeleted: $input->showDeleted)
             ->join('m.utility', 'u')->addSelect('u')
@@ -78,7 +78,18 @@ final readonly class MeterService
         }
 
         $total = (int) (clone $query)->select('COUNT(m.id)')->getQuery()->getSingleScalarResult();
-        $items = $query->orderBy('m.id', 'DESC')->setFirstResult(($input->page - 1) * 20)->setMaxResults(20)->getQuery()->getResult();
+        ListSort::apply($query, $input->sort, ['name' => "LOWER(CONCAT(u.name, ' ', COALESCE(m.serialNumber, '')))",
+            'utility' => 'LOWER(u.name)', 'serialNumber' => 'LOWER(m.serialNumber)',
+            'installation' => 'LOWER(COALESCE(o.name, so.name))',
+            'verificationLabel' => 'm.nextVerificationDate', 'nextVerificationDate' => 'm.nextVerificationDate',
+            'readingDueDate' => 'COALESCE(m.readingDay, o.readingDay, so.readingDay)',
+            'lastReading' => '(SELECT MAX(mr.meterRead) FROM App\Entity\MeterReading mr WHERE mr.meter = m)',
+            'readingLabel' => '(SELECT MAX(mr.meterRead) FROM App\Entity\MeterReading mr WHERE mr.meter = m)']);
+        $query->addOrderBy('m.id', 'DESC');
+        if ($paginate) {
+            $query->setFirstResult(($input->page - 1) * 20)->setMaxResults(20);
+        }
+        $items = $query->getQuery()->getResult();
 
         return ['items' => array_map($this->present(...), $items), 'total' => $total, 'page' => $input->page, 'pageSize' => 20];
     }

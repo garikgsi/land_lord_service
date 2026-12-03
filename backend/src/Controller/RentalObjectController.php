@@ -8,6 +8,7 @@ use App\Dto\RegistryListQuery;
 use App\Dto\RentalObjectInput;
 use App\Dto\RentalObjectMeterSettingsInput;
 use App\Entity\RentalObject;
+use App\Service\ContractAccrualService;
 use App\Service\RegistryRestoration;
 use App\Service\RentalObjectService;
 use OpenApi\Attributes as OA;
@@ -56,6 +57,18 @@ final class RentalObjectController extends AbstractController
     ): JsonResponse
     {
         return $this->json($rentalObjects->present($record));
+    }
+
+    #[Route('/{id}/finances', requirements: ['id' => '\\d+'], methods: ['GET'])]
+    #[OA\Get(description: 'Тринадцать календарных месяцев по Москве: 11 прошедших, текущий и следующий. Начисления учитывают последние корректировки, оплаты группируются по дате платежа.', summary: 'Начисления и оплаты объекта по месяцам')]
+    #[OA\Response(response: 200, description: 'Месячные суммы', content: new OA\JsonContent(ref: '#/components/schemas/RentalObjectFinances'))]
+    public function finances(
+        #[MapEntity(id: 'id')]
+        RentalObject $record,
+        ContractAccrualService $accruals
+    ): JsonResponse
+    {
+        return $this->json($accruals->objectFinances($record->getId()));
     }
 
     #[Route('', name: 'objects_create', methods: ['POST'])]
@@ -134,11 +147,11 @@ final class RentalObjectController extends AbstractController
         #[MapEntity(id: 'id')]
         RentalObject $record,
         RentalObjectService $records
-    ): \Symfony\Component\HttpFoundation\Response
+    ): Response
     {
         $records->remove($record);
 
-        return new \Symfony\Component\HttpFoundation\Response(status: 204);
+        return new Response(status: 204);
     }
 
     #[Route('/{id}/restore', requirements: ['id' => '\d+'], methods: ['POST'])]

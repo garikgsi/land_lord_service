@@ -1,0 +1,59 @@
+import type { RegistryList } from '../api/Registry';
+import type { SecurityDepositBalance } from './Contract';
+
+interface ContractAccrualPayment {
+  id: number;
+  amount: `${number}`;
+  date: string;
+}
+
+interface DeletableContractAccrualPayment extends ContractAccrualPayment {
+  deleteUntil: string | null;
+}
+
+interface ContractAccrualDetails {
+  id: number;
+  periodMonth: string;
+  adjustment: 'discount' | 'holiday' | null;
+  isHoliday: boolean;
+  isSecurityDeposit: boolean;
+  depositCreditAmount: `${number}`;
+  canCorrect: boolean;
+  discount: { amount: `${number}`; percent: `${number}` } | null;
+  contract: { id: number; contractNum: string; monthlyPayment: `${number}` };
+  objectName: string;
+  renterName: string;
+  fullAccrual: { amount: `${number}`; correctionId: number } | null;
+  payment: {
+    fullyPaid: boolean;
+    amount: `${number}`;
+    date: string;
+  } | null;
+  payments: (ContractAccrualPayment & { createdByName: string; isDepositCredit: boolean })[];
+  deletablePayments: DeletableContractAccrualPayment[];
+}
+
+export type UtilityAccrualStatus = 'unpaid' | 'partial' | 'paid' | 'cancelled';
+
+export interface UtilityContractAccrual extends ContractAccrualDetails {
+  utility: { status: UtilityAccrualStatus; canRecordPayment: boolean; canCancel: boolean };
+  amount: null;
+  remainingAmount: null;
+}
+
+export interface MonetaryContractAccrual extends ContractAccrualDetails {
+  utility: null;
+  amount: `${number}`;
+  remainingAmount: `${number}`;
+}
+
+export type ContractAccrual = MonetaryContractAccrual | UtilityContractAccrual;
+
+export interface ContractAccrualList extends RegistryList<ContractAccrual> {
+  canAddAccrual: boolean;
+  nextAccrualPeriod: string | null;
+  availableAccrualPeriods: string[];
+  canRecordPayment: boolean;
+  securityBalance: SecurityDepositBalance | null;
+  canCorrect: boolean;
+}

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useServerTableSort } from '../use/tableSort';
 import useCreateNavigation from '../use/createNavigation';
 import Badge from './ui/Badge.vue';
 import { computed, onMounted, ref } from 'vue';
@@ -26,6 +27,7 @@ const auth = useAuthStore();
 const rows = ref<MeterRecordRow[]>([]);
 const total = ref(0);
 const page = ref(1);
+const { sortQuery, changeSort } = useServerTableSort(() => changePage(1));
 const loading = ref(false);
 const error = ref('');
 const isReadings = computed(() => props.kind === 'readings');
@@ -65,7 +67,7 @@ async function load() {
 
   try {
     const result = await api<RegistryList<MeterReading | MeterVerification>>(
-      '/api' + base.value + '?page=' + page.value,
+      '/api' + base.value + '?' + new URLSearchParams({ page: String(page.value), ...sortQuery.value }),
     );
 
     rows.value = result.items.map((row) => {
@@ -127,11 +129,13 @@ onMounted(load);
     :total="total"
     :page="page"
     :page-size="pageSize"
+    server-sorting
     :client-pagination="!isReadings"
     :loading="loading"
     :error="!!error"
     :row-route="rowNavigation"
     @page-change="changePage"
+    @sort-change="changeSort"
   >
     <template #header>
       <div class="d-flex flex-wrap align-items-center gap-2">

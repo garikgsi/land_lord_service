@@ -61,7 +61,12 @@ final class AdminUserController extends AbstractController
             $query->andWhere('u.active = false AND u.blocked = false');
         }
         $total = (int) (clone $query)->select('COUNT(u.id)')->getQuery()->getSingleScalarResult();
-        $items = $query->orderBy('u.email', 'ASC')->setFirstResult(($input->page - 1) * self::PAGE_SIZE)->setMaxResults(self::PAGE_SIZE)->getQuery()->getResult();
+        \App\Service\ListSort::apply($query, $input->sort, [
+            'email' => 'LOWER(u.email)',
+            'roles' => "CONCAT(u.roles, '')",
+            'active' => 'CASE WHEN u.blocked = true THEN 2 WHEN u.active = true THEN 1 ELSE 0 END',
+        ]);
+        $items = $query->addOrderBy('u.email', 'ASC')->addOrderBy('u.id', 'ASC')->setFirstResult(($input->page - 1) * self::PAGE_SIZE)->setMaxResults(self::PAGE_SIZE)->getQuery()->getResult();
 
         return $this->json(['items' => array_map($view->present(...), $items), 'total' => $total, 'page' => $input->page, 'pageSize' => self::PAGE_SIZE]);
     }

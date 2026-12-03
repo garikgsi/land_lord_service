@@ -16,6 +16,8 @@ final readonly class UserListQuery
         public string $query = '',
         #[Assert\Choice(choices: ['all', 'active', 'blocked', 'pending'])]
         public string $state = 'all',
+        #[Assert\Regex('/^-?[a-zA-Z][a-zA-Z0-9]{0,40}$/D')]
+        public ?string $sort = null,
     ) {
     }
 }

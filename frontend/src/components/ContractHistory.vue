@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { useServerTableSort } from '../use/tableSort';
+import { contractUtilityPaymentLabels } from '../store/contracts';
+import type { ContractUtilityPayment } from '../types/models/Contract';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import DataTable from './ui/DataTable.vue';
 import useApi from '../use/api';
@@ -11,6 +14,7 @@ const props = defineProps<ContractHistoryProps>();
 const { api, errorText } = useApi();
 const entries = ref<ContractHistory[]>([]);
 const page = ref(1);
+const { sortQuery, changeSort } = useServerTableSort(() => void load(1));
 const total = ref(0);
 const loading = ref(false);
 const error = ref('');
@@ -19,12 +23,49 @@ const titles = {
   amendment: 'Изменение договора',
   termination: 'Расторжение договора',
   indexation: 'Индексация договора',
+  accrual_created: 'Создание начисления за период',
+  accrual_recalculated: 'Перерасчёт аренды за период',
+  discount_applied: 'Установка скидки за период',
+  holiday_granted: 'Предоставление каникул на период',
+  payment_recorded: 'Внесение оплаты за период',
+  payment_cancelled: 'Аннулирование оплаты за период',
+  accrual_restored: 'Восстановление полной суммы начисления',
+  deposit_charged: 'Начисление обеспечительного платежа',
+  deposit_received: 'Внесение обеспечительного платежа',
+  deposit_credited: 'Зачёт обеспечительного платежа',
+  deposit_receipt_cancelled: 'Аннулирование оплаты обеспечения',
+  deposit_credit_cancelled: 'Отмена зачёта обеспечения',
+  utility_accrual_created: 'Начисление коммуналки',
+  utility_partial_payment: 'Частичная оплата коммуналки',
+  utility_full_payment: 'Полная оплата коммуналки',
+  utility_accrual_cancelled: 'Отмена начисления коммуналки',
 };
+const period = new Intl.DateTimeFormat('ru-RU', {
+  month: 'long',
+  year: 'numeric',
+  timeZone: 'UTC',
+});
+const date = new Intl.DateTimeFormat('ru-RU', {
+  day: '2-digit',
+  month: '2-digit',
+  year: 'numeric',
+  timeZone: 'Europe/Moscow',
+});
+const time = new Intl.DateTimeFormat('ru-RU', {
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hourCycle: 'h23',
+  timeZone: 'Europe/Moscow',
+});
+const rubles = new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB' });
+const percent = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 6 });
 const columns = computed<TableColumn<ContractHistoryRow>[]>(() => [
   { key: 'title', label: 'Событие' },
   { key: 'dateLabel', label: 'Дата' },
+  { key: 'actor', label: 'Изменил' },
   ...(entries.value.some((entry) => entry.type !== 'created')
-    ? [{ key: 'changes' as const, label: 'Изменения' }]
+    ? [{ key: 'changes' as const, label: 'Изменения', sortable: false }]
     : []),
 ]);
 const labels = {
@@ -33,6 +74,7 @@ const labels = {
   contractDate: 'Начало аренды',
   expiryDate: 'Окончание аренды',
   monthlyPayment: 'Ежемесячный платёж, ₽',
+  utilityPayment: 'Оплата коммуналки',
   securityPayment: 'Обеспечительный платёж, ₽',
   annulmentDate: 'Дата аннулирования',
   increaseDate: 'Дата индексации',
@@ -47,31 +89,73 @@ const labels = {
 const rows = computed<ContractHistoryRow[]>(() =>
   entries.value.map((entry) => ({
     ...entry,
-    title: titles[entry.type],
-    dateLabel: entry.validFrom
-      ? new Date(entry.validFrom).toLocaleDateString('ru-RU')
-      : 'Дата неизвестна',
-    changes:
-      entry.type === 'created'
-        ? []
-        : Object.entries(labels).flatMap(([key, label]) => {
-            const field = key as keyof typeof labels;
-            const before = entry.previousData[field];
-            const after = entry.nextData[field];
-
-            return JSON.stringify(before) === JSON.stringify(after)
-              ? []
-              : [label + ': ' + display(before, field) + ' → ' + display(after, field)];
-          }),
+    title: historyTitle(entry),
+    dateLabel: historyDate(entry.validFrom),
+    changes: historyDetails(entry),
   })),
 );
 let controller: AbortController | undefined;
+
+function historyDate(value: string | null): string {
+  if (!value) return 'Дата неизвестна';
+
+  const timestamp = new Date(value);
+
+  return date.format(timestamp) + ' ' + time.format(timestamp);
+}
+
+function historyTitle(entry: ContractHistory): string {
+  const title = titles[entry.type];
+  const percentage = entry.details?.percentage;
+
+  if (percentage === null || percentage === undefined) return title;
+
+  if (entry.type === 'payment_recorded') {
+    return (
+      title + (percentage === '100' ? ' — полностью' : ' — ' + percent.format(percentage) + ' %')
+    );
+  }
+
+  return title + ' на ' + percent.format(percentage) + ' %';
+}
+
+function historyDetails(entry: ContractHistory): string[] {
+  if (entry.details) {
+    const { periodMonth, amount, previousAmount, paymentDate } = entry.details;
+    const periodLabel = periodMonth ? period.format(new Date(periodMonth)) : 'Обеспечительный платёж';
+
+    if (amount === null) return [periodLabel];
+
+    const amountLabel = rubles.format(amount);
+    const change =
+      previousAmount === null ? amountLabel : rubles.format(previousAmount) + ' → ' + amountLabel;
+
+    return [
+      periodLabel + ' · ' + change,
+      ...(paymentDate ? ['Дата оплаты ' + paymentDate.split('-').reverse().join('.')] : []),
+    ];
+  }
+
+  if (entry.type === 'created') return [];
+
+  return Object.entries(labels).flatMap(([key, label]) => {
+    const field = key as keyof typeof labels;
+    const before = entry.previousData[field];
+    const after = entry.nextData[field];
+
+    return JSON.stringify(before) === JSON.stringify(after)
+      ? []
+      : [label + ': ' + display(before, field) + ' → ' + display(after, field)];
+  });
+}
 
 function display(
   value: ContractHistory['previousData'][keyof ContractHistory['previousData']],
   field: keyof typeof labels,
 ) {
   if (value === null || value === undefined) return '—';
+
+  if (field === 'utilityPayment') return contractUtilityPaymentLabels[value as ContractUtilityPayment];
 
   if (typeof value === 'boolean') return value ? 'Да' : 'Нет';
 
@@ -91,7 +175,7 @@ async function load(nextPage = page.value) {
 
   try {
     const result = await api<RegistryList<ContractHistory>>(
-      '/api/contracts/' + props.contractId + '/history?page=' + nextPage,
+      '/api/contracts/' + props.contractId + '/history?' + new URLSearchParams({ page: String(nextPage), ...sortQuery.value }),
       { signal: current.signal },
     );
 
@@ -135,6 +219,7 @@ defineExpose({ reload: () => load(1) });
     :page="page"
     :total="total"
     @page-change="load"
+    @sort-change="changeSort"
   >
     <template #cell="{ row, column }">
       <template v-if="column.key === 'changes'">
@@ -144,6 +229,29 @@ defineExpose({ reload: () => load(1) });
         >
           {{ change }}
         </div>
+      </template>
+      <template v-else-if="column.key === 'actor'">
+        <div
+          v-if="row.actor"
+          class="user-table-identity"
+        >
+          <div
+            v-if="row.actor.name !== row.actor.email"
+            class="fw-semibold text-truncate"
+            :title="row.actor.name"
+          >
+            {{ row.actor.name }}
+          </div>
+          <div
+            class="text-secondary small text-truncate"
+            :title="row.actor.email"
+          >
+            {{ row.actor.email }}
+          </div>
+        </div>
+        <template v-else>
+          —
+        </template>
       </template>
       <template v-else>
         {{ row[column.key as 'title' | 'dateLabel'] }}

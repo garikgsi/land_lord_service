@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { useServerTableSort } from '../use/tableSort';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { useServiceSettingsStore } from '../store/serviceSettings';
 import { IconCheck } from '@tabler/icons-vue';
 import DataTable from '../components/ui/DataTable.vue';
 import useApi from '../use/api';
@@ -10,8 +12,10 @@ import type { TableColumn } from '../types/components/ui/DataTable';
 
 const { api, errorText } = useApi();
 const notifications = useNotificationsStore();
+const settings = useServiceSettingsStore();
 const items = ref<Notification[]>([]);
 const page = ref(1);
+const { sortQuery, changeSort } = useServerTableSort(() => void load(1));
 const total = ref(0);
 const query = ref('');
 const status = ref('all');
@@ -22,7 +26,7 @@ const columns: TableColumn<NotificationRow>[] = [
   { key: 'title', label: 'Сообщение' },
   { key: 'dateLabel', label: 'Получено' },
   { key: 'dueLabel', label: 'Дата исполнения' },
-  { key: 'actions', label: 'Статус' },
+  { key: 'readAt', label: 'Статус' },
 ];
 const rows = computed<NotificationRow[]>(() =>
   items.value.map((item) => ({
@@ -52,7 +56,7 @@ async function load(nextPage = page.value) {
   try {
     const result = await api<RegistryList<Notification>>(
       '/api/notifications?' +
-        new URLSearchParams({ page: String(nextPage), query: query.value, status: status.value }),
+        new URLSearchParams({ ...sortQuery.value, page: String(nextPage), query: query.value, status: status.value }),
       { signal: current.signal },
     );
 
@@ -104,6 +108,8 @@ async function readAll() {
   }
 }
 
+// Reload the server-filtered list when reading reminders become hidden or visible.
+watch(() => settings.meterReadingsEnabled, () => void load(1));
 onMounted(() => load());
 onBeforeUnmount(() => {
   controller?.abort();
@@ -144,6 +150,7 @@ onBeforeUnmount(() => {
       :page="page"
       empty-text="Уведомлений пока нет."
       @page-change="load"
+      @sort-change="changeSort"
     >
       <template #header>
         <label
@@ -212,7 +219,7 @@ onBeforeUnmount(() => {
         <template v-else-if="column.key === 'dueLabel'">
           {{ row.dueLabel }}
         </template>
-        <template v-else-if="column.key === 'actions'">
+        <template v-else-if="column.key === 'readAt'">
           <button
             v-if="row.unread"
             type="button"

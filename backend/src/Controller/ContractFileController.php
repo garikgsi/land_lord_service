@@ -33,14 +33,16 @@ final class ContractFileController extends AbstractController
         Contract $contract,
         ContractFileService $files,
         #[MapQueryParameter]
-        bool $showDeleted = false
+        bool $showDeleted = false,
+        #[MapQueryParameter]
+        ?string $sort = null
     ): JsonResponse
     {
         if ($showDeleted) {
             $this->denyAccessUnlessGranted('ROLE_ADMIN');
         }
 
-        return $this->json($files->list($contract, $showDeleted));
+        return $this->json($files->list($contract, $showDeleted, $sort));
     }
 
     #[Route('/api/contracts/{id}/files', requirements: ['id' => '\\d+'], methods: ['POST'])]

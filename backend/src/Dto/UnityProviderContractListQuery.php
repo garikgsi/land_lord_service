@@ -22,6 +22,8 @@ final readonly class UnityProviderContractListQuery
         public string $status = 'all',
         public bool $withMeters = false,
         public bool $showDeleted = false,
+        #[Assert\Regex('/^-?[a-zA-Z][a-zA-Z0-9]{0,40}$/D')]
+        public ?string $sort = null,
     ) {
     }
 }

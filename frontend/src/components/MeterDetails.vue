@@ -2,6 +2,7 @@
 import Badge from './ui/Badge.vue';
 import MeterConsumption from './MeterConsumption.vue';
 import { computed } from 'vue';
+import { useServiceSettingsStore } from '../store/serviceSettings';
 import DetailsGrid from './ui/DetailsGrid.vue';
 import type { MeterDetailsProps, MeterDetailGroup } from '../types/components/MeterDetails';
 
@@ -32,11 +33,12 @@ const readingColor = computed(() =>
       : 'secondary',
 );
 const verificationDate = computed(() => date(props.meter.nextVerificationDate));
+const settings = useServiceSettingsStore();
 const groups = computed<MeterDetailGroup[]>(() => {
   const meter = props.meter;
   const place = meter.installation;
 
-  return [
+  const sections: MeterDetailGroup[] = [
     {
       id: 'details',
       title: 'Сведения о счетчике',
@@ -112,6 +114,8 @@ const groups = computed<MeterDetailGroup[]>(() => {
       ],
     },
   ];
+
+  return settings.meterReadingsEnabled ? sections : sections.filter(({ id }) => id !== 'readings');
 });
 
 function date(value: string | null | undefined) {
@@ -126,8 +130,9 @@ function reading(value: number) {
 </script>
 
 <template>
-  <div class="meter-details-layout">
+  <div :class="{ 'meter-details-layout': settings.meterReadingsEnabled }">
     <MeterConsumption
+      v-if="settings.meterReadingsEnabled"
       :key="meter.id"
       :meter="meter"
       class="meter-details-widget"
@@ -137,7 +142,8 @@ function reading(value: number) {
         <Badge color="green">
           {{ installationLabel }}
         </Badge>
-        <Badge :color="readingColor">
+        <Badge v-if="settings.meterReadingsEnabled"
+               :color="readingColor">
           {{ readingLabel }}
         </Badge>
         <Badge :color="verificationColor">

@@ -32,7 +32,11 @@ final readonly class LandLordService
         }
 
         $total = (int) (clone $query)->select('COUNT(l.id)')->getQuery()->getSingleScalarResult();
-        $records = $query->orderBy('l.name', 'ASC')->addOrderBy('l.id', 'ASC')
+        if ('landLordColor' === ltrim($input->sort ?? '', '-')) {
+            $query->leftJoin(\App\Entity\EntityColor::class, 'ec', 'WITH', 'ec.entityType = :colorType AND ec.entityId = l.id')->setParameter('colorType', LandLord::colorType());
+        }
+        ListSort::apply($query, $input->sort, ['name' => 'LOWER(l.name)', 'landLordColor' => 'ec.color']);
+        $records = $query->addOrderBy('l.name', 'ASC')->addOrderBy('l.id', 'ASC')
             ->setFirstResult(($input->page - 1) * self::PAGE_SIZE)->setMaxResults(self::PAGE_SIZE)->getQuery()->getResult();
 
         return ['items' => array_map($this->present(...), $records), 'total' => $total, 'page' => $input->page, 'pageSize' => self::PAGE_SIZE];

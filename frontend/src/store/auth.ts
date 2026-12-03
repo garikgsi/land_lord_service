@@ -3,12 +3,14 @@ import { defineStore } from 'pinia';
 import useApi from '../use/api.ts';
 import useEvent from '../use/event.ts';
 import { useRolesStore } from './roles.ts';
+import { useServiceSettingsStore } from './serviceSettings.ts';
 import { useNotificationsStore } from './notifications.ts';
 import type { User } from '../types/models/User';
 import type { AuthSession, StoredSession } from '../types/api/Auth';
 
 export const useAuthStore = defineStore('auth', () => {
   const { api, setToken } = useApi();
+  const settings = useServiceSettingsStore();
   const events = useEvent();
   const storageKey = 'landlordservice.session';
   const user = ref<User | null>(null);
@@ -28,7 +30,9 @@ export const useAuthStore = defineStore('auth', () => {
   );
   const canManageMeters = computed(() => isAdmin.value);
   const canEditMeterReadings = computed(
-    () => isAdmin.value || (user.value?.roles.includes('ROLE_TECHNICIAN') ?? false),
+    () =>
+      settings.meterReadingsEnabled &&
+      (isAdmin.value || (user.value?.roles.includes('ROLE_TECHNICIAN') ?? false)),
   );
 
   const canInstallMeters = computed(

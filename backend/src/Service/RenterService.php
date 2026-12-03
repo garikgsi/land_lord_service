@@ -34,7 +34,8 @@ final readonly class RenterService
             $query->andWhere('LOWER(r.name) LIKE :query OR r.inn LIKE :query')->setParameter('query', '%'.mb_strtolower(trim($input->query)).'%');
         }
         $total = (int) (clone $query)->select('COUNT(r.id)')->getQuery()->getSingleScalarResult();
-        $records = $query->orderBy('r.name', 'ASC')->addOrderBy('r.id', 'ASC')->setFirstResult(($input->page - 1) * 20)->setMaxResults(20)->getQuery()->getResult();
+        ListSort::apply($query, $input->sort, ['name' => 'LOWER(r.name)', 'ownership' => 'LOWER(o.name)', 'inn' => 'r.inn']);
+        $records = $query->addOrderBy('r.name', 'ASC')->addOrderBy('r.id', 'ASC')->setFirstResult(($input->page - 1) * 20)->setMaxResults(20)->getQuery()->getResult();
 
         return ['items' => array_map($this->present(...), $records), 'total' => $total, 'page' => $input->page, 'pageSize' => 20];
     }

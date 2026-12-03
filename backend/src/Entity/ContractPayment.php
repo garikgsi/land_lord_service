@@ -21,6 +21,15 @@ class ContractPayment
     #[ORM\Column(name: 'created_at', type: Types::DATETIME_IMMUTABLE, options: ['default' => 'CURRENT_TIMESTAMP'])]
     private \DateTimeImmutable $createdAt;
 
+    #[ORM\Column(name: 'is_deposit_credit', options: ['default' => false])]
+    private bool $isDepositCredit = false;
+
+    #[ORM\Column(name: 'cancelled_at', type: Types::DATETIME_IMMUTABLE, nullable: true)]
+    private ?\DateTimeImmutable $cancelledAt = null;
+
+    #[ORM\Column(name: 'is_deleted', options: ['default' => false])]
+    private bool $isDeleted = false;
+
     public function __construct(
         #[ORM\ManyToOne]
         #[ORM\JoinColumn(name: 'contract_id', nullable: false, onDelete: 'RESTRICT')]

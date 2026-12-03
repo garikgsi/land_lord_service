@@ -10,6 +10,7 @@ use App\Dto\ContractIndexationInput;
 use App\Dto\ContractInput;
 use App\Dto\ContractListQuery;
 use App\Entity\Contract;
+use App\Entity\User;
 use App\Service\ContractService;
 use App\Service\RegistryRestoration;
 use OpenApi\Attributes as OA;
@@ -20,6 +21,7 @@ use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Attribute\MapQueryString;
 use Symfony\Component\HttpKernel\Attribute\MapRequestPayload;
 use Symfony\Component\Routing\Attribute\Route;
+use Symfony\Component\Security\Http\Attribute\CurrentUser;
 use Symfony\Component\Security\Http\Attribute\IsGranted;
 
 #[Route('/api/contracts')]
@@ -52,12 +54,12 @@ final class ContractController extends AbstractController
         ContractService $contracts
     ): JsonResponse
     {
-        return $this->json($contracts->present($contract));
+        return $this->json($contracts->present($contract, includeSecurityBalance: true));
     }
 
     #[Route('/signing-preview', methods: ['POST'])]
     #[IsGranted('RENTAL_REGISTRY_EDIT')]
-    #[OA\Post(description: 'Точный расчёт по месяцам до текущего месяца включительно, с начала аренды, не ранее декабря 2026. Не создаёт договор и начисления. confirmation передаётся в последующее создание; изменение условий или даты расчёта требует нового подтверждения.', summary: 'Расчёт перед созданием подписанного договора')]
+    #[OA\Post(description: 'Обычные начисления рассчитываются до текущего месяца, не ранее декабря 2026. При каникулах в расчёт включается весь договорный график, в том числе будущие месяцы. Не создаёт договор и начисления. confirmation передаётся в последующее создание; изменение условий или даты расчёта требует нового подтверждения.', summary: 'Расчёт перед созданием подписанного договора')]
     #[OA\RequestBody(required: true, content: new OA\JsonContent(ref: '#/components/schemas/ContractInput'))]
     #[OA\Response(response: 200, description: 'Расчёт и подтверждение', content: new OA\JsonContent(ref: '#/components/schemas/ContractSigningPreview'))]
     public function creationSigningPreview(
@@ -71,7 +73,7 @@ final class ContractController extends AbstractController
 
     #[Route('/{id}/signing-preview', requirements: ['id' => '\\d+'], methods: ['POST'])]
     #[IsGranted('RENTAL_REGISTRY_EDIT')]
-    #[OA\Post(description: 'Расчёт не меняет черновик. При подтверждённом сохранении подписание и начисления за все месяцы аренды до текущего выполняются в одной транзакции. Неполные месяцы — пропорционально дням, округление HALF_UP до копеек.', summary: 'Расчёт перед подписанием черновика')]
+    #[OA\Post(description: 'Расчёт не меняет черновик. При подписании обычные начисления до текущего месяца выполняются в той же транзакции. Уже созданный график каникул сохраняется. Неполные месяцы — пропорционально дням, округление HALF_UP до копеек.', summary: 'Расчёт перед подписанием черновика')]
     #[OA\RequestBody(required: true, content: new OA\JsonContent(ref: '#/components/schemas/ContractInput'))]
     #[OA\Response(response: 200, description: 'Расчёт и подтверждение', content: new OA\JsonContent(ref: '#/components/schemas/ContractSigningPreview'))]
     public function signingPreview(
@@ -87,7 +89,7 @@ final class ContractController extends AbstractController
 
     #[Route('', methods: ['POST'])]
     #[IsGranted('RENTAL_REGISTRY_EDIT')]
-    #[OA\Post(description: 'Первый договор атомарно создаёт Space; square обязательна, spaceName генерируется из площади и арендатора. previousContractId создаёт следующий договор на прежнем Space без разрыва, пока он не освобождён. Оба типа договоров занимают площадь. isSigned по умолчанию true; false создаёт редактируемый черновик без истории и начислений.', summary: 'Создать договор вместе с помещением или перезаключить')]
+    #[OA\Post(description: 'Первый договор атомарно создаёт Space; square обязательна, spaceName генерируется из площади и арендатора. previousContractId создаёт следующий договор на прежнем Space без разрыва, пока он не освобождён. Оба типа договоров занимают площадь. При нехватке площади для нового помещения ошибка square содержит максимально допустимую площадь. isSigned по умолчанию true; false создаёт редактируемый черновик. Договорные каникулы начисляются при создании в одной транзакции независимо от подписания.', summary: 'Создать договор вместе с помещением или перезаключить')]
     #[OA\RequestBody(required: true, content: new OA\JsonContent(ref: '#/components/schemas/ContractInput'))]
     #[OA\Response(response: 201, description: 'Создан', content: new OA\JsonContent(ref: '#/components/schemas/Contract'))]
     #[OA\Response(ref: '#/components/responses/ValidationError', response: 422)]
@@ -96,15 +98,17 @@ final class ContractController extends AbstractController
     public function create(
         #[MapRequestPayload(acceptFormat: 'json')]
         ContractInput $input,
+        #[CurrentUser]
+        User $actor,
         ContractService $contracts
     ): JsonResponse
     {
-        return $this->json($contracts->present($contracts->save($input)), 201);
+        return $this->json($contracts->present($contracts->save($input, actor: $actor), includeSecurityBalance: true), 201);
     }
 
     #[Route('/{id}', requirements: ['id' => '\\d+'], methods: ['PUT'])]
     #[IsGranted('RENTAL_REGISTRY_EDIT')]
-    #[OA\Put(description: 'Полная замена реквизитов. До подписания допустимо изменение объекта и площади с переносом резерва и проверкой остатка. Для общего Space создаётся отдельный Space, сохраняя другие договоры. После подписания объект фиксирован. Дату окончания аренды можно исправить с проверкой периодов договоров этого помещения. Изменение площади обновляет тот же Space. Увеличить её можно на свободный остаток объекта, уменьшить — до любого положительного значения. Черновые изменения не архивируются. Подписание isSigned=true необратимо; попытка снять подпись возвращает 409.', summary: 'Исправить договор')]
+    #[OA\Put(description: 'Полная замена реквизитов. До подписания допустимо изменение объекта и площади с переносом резерва и проверкой остатка. Для общего Space создаётся отдельный Space, сохраняя другие договоры. После подписания объект фиксирован. Дату окончания аренды можно исправить с проверкой периодов договоров этого помещения. Изменение площади обновляет тот же Space. Увеличить её можно на свободный остаток объекта, уменьшить — до любого положительного значения. Черновые изменения не архивируются. Подписание isSigned=true необратимо; попытка снять подпись возвращает 409. Изменение срока или ставки пересчитывает обычные начисления со следующего месяца.', summary: 'Исправить договор')]
     #[OA\RequestBody(required: true, content: new OA\JsonContent(ref: '#/components/schemas/ContractInput'))]
     #[OA\Response(response: 200, description: 'Сохранён', content: new OA\JsonContent(ref: '#/components/schemas/Contract'))]
     #[OA\Response(ref: '#/components/responses/Conflict', response: 409)]
@@ -114,15 +118,17 @@ final class ContractController extends AbstractController
         Contract $contract,
         #[MapRequestPayload(acceptFormat: 'json')]
         ContractInput $input,
+        #[CurrentUser]
+        User $actor,
         ContractService $contracts
     ): JsonResponse
     {
-        return $this->json($contracts->present($contracts->save($input, $contract)));
+        return $this->json($contracts->present($contracts->save($input, $contract, $actor), includeSecurityBalance: true));
     }
 
     #[Route('/{id}/annulment', requirements: ['id' => '\\d+'], methods: ['PUT'])]
     #[IsGranted('RENTAL_REGISTRY_EDIT')]
-    #[OA\Put(description: 'Дата включена в аренду; площадь освобождается на следующий день. До начала аренды договор отменяется без занятости площади.', summary: 'Аннулировать указанной датой')]
+    #[OA\Put(description: 'Дата включена в аренду; площадь освобождается на следующий день. До начала аренды договор отменяется без занятости площади. Обычная аренда пересчитывается со следующего месяца.', summary: 'Аннулировать указанной датой')]
     #[OA\RequestBody(required: true, content: new OA\JsonContent(ref: '#/components/schemas/ContractAnnulmentInput'))]
     #[OA\Response(response: 200, description: 'Договор', content: new OA\JsonContent(ref: '#/components/schemas/Contract'))]
     #[OA\Response(ref: '#/components/responses/Conflict', response: 409)]
@@ -131,15 +137,17 @@ final class ContractController extends AbstractController
         Contract $contract,
         #[MapRequestPayload(acceptFormat: 'json')]
         ContractAnnulmentInput $input,
+        #[CurrentUser]
+        User $actor,
         ContractService $contracts
     ): JsonResponse
     {
-        return $this->json($contracts->present($contracts->annul($contract, new \DateTimeImmutable($input->annulmentDate))));
+        return $this->json($contracts->present($contracts->annul($contract, new \DateTimeImmutable($input->annulmentDate), $actor)));
     }
 
     #[Route('/{id}/amendment', requirements: ['id' => '\\d+'], methods: ['PUT'])]
     #[IsGranted('RENTAL_REGISTRY_EDIT')]
-    #[OA\Put(description: 'Можно изменить арендатора, окончание аренды, ежемесячный платёж и отметку индексации при перезаключении. Изменения действуют сразу; история сохраняется только для подписанного договора.', summary: 'Изменить условия договора')]
+    #[OA\Put(description: 'Можно изменить арендатора, окончание аренды, ежемесячный платёж и отметку индексации при перезаключении. Изменения действуют сразу; история сохраняется только для подписанного договора. Обычные начисления пересчитываются со следующего месяца.', summary: 'Изменить условия договора')]
     #[OA\RequestBody(required: true, content: new OA\JsonContent(ref: '#/components/schemas/ContractAmendmentInput'))]
     #[OA\Response(response: 200, description: 'Договор', content: new OA\JsonContent(ref: '#/components/schemas/Contract'))]
     #[OA\Response(ref: '#/components/responses/ValidationError', response: 422)]
@@ -149,15 +157,17 @@ final class ContractController extends AbstractController
         Contract $contract,
         #[MapRequestPayload(acceptFormat: 'json')]
         ContractAmendmentInput $input,
+        #[CurrentUser]
+        User $actor,
         ContractService $contracts
     ): JsonResponse
     {
-        return $this->json($contracts->present($contracts->amend($contract, $input)));
+        return $this->json($contracts->present($contracts->amend($contract, $input, $actor)));
     }
 
     #[Route('/{id}/indexation', requirements: ['id' => '\\d+'], methods: ['POST'])]
     #[IsGranted('RENTAL_REGISTRY_EDIT')]
-    #[OA\Post(description: 'Сумма меняется сразу. valid_from — время сохранения; increaseDate — реквизит и начало отсчёта напоминаний. Номер и остальные реквизиты договора не меняются. Деньги округляются HALF_UP до копеек, обратный процент — до 6 знаков. Периодичность создаёт только напоминания, не автоматические повышения.', summary: 'Индексировать договор с сохранением истории')]
+    #[OA\Post(description: 'Сумма меняется сразу. valid_from — время сохранения; increaseDate — реквизит и начало отсчёта напоминаний. Номер и остальные реквизиты договора не меняются. Деньги округляются HALF_UP до копеек, обратный процент — до 6 знаков. Периодичность создаёт только напоминания, не автоматические повышения. Сохранённая обычная аренда пересчитывается со следующего месяца.', summary: 'Индексировать договор с сохранением истории')]
     #[OA\RequestBody(required: true, content: new OA\JsonContent(ref: '#/components/schemas/ContractIndexationInput'))]
     #[OA\Response(response: 200, description: 'Договор', content: new OA\JsonContent(ref: '#/components/schemas/Contract'))]
     #[OA\Response(ref: '#/components/responses/ValidationError', response: 422)]
@@ -167,10 +177,12 @@ final class ContractController extends AbstractController
         Contract $contract,
         #[MapRequestPayload(acceptFormat: 'json')]
         ContractIndexationInput $input,
+        #[CurrentUser]
+        User $actor,
         ContractService $contracts
     ): JsonResponse
     {
-        return $this->json($contracts->present($contracts->index($contract, $input)));
+        return $this->json($contracts->present($contracts->index($contract, $input, $actor)));
     }
 
     #[Route('/{id}', requirements: ['id' => '\\d+'], methods: ['DELETE'])]
@@ -182,11 +194,11 @@ final class ContractController extends AbstractController
         #[MapEntity(id: 'id')]
         Contract $contract,
         ContractService $contracts
-    ): \Symfony\Component\HttpFoundation\Response
+    ): Response
     {
         $contracts->remove($contract);
 
-        return new \Symfony\Component\HttpFoundation\Response(status: 204);
+        return new Response(status: 204);
     }
 
     #[Route('/{id}/restore', requirements: ['id' => '\d+'], methods: ['POST'])]

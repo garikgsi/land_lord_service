@@ -72,6 +72,32 @@ class Contract implements VersionedEntity
     #[ORM\Column(name: 'indexation_on_renewal', options: ['default' => false])]
     private bool $indexationOnRenewal = false;
 
+    #[ORM\Column(name: 'holiday_until', type: Types::DATE_IMMUTABLE, nullable: true)]
+    private ?\DateTimeImmutable $holidayUntil = null;
+
+    #[ORM\Column(name: 'utility_payment', length: 16, enumType: ContractUtilityPayment::class, options: ['default' => 'variable'])]
+    private ContractUtilityPayment $utilityPayment = ContractUtilityPayment::Variable;
+
+    public function getUtilityPayment(): ContractUtilityPayment
+    {
+        return $this->utilityPayment;
+    }
+
+    public function setUtilityPayment(ContractUtilityPayment $payment): void
+    {
+        $this->utilityPayment = $payment;
+    }
+
+    public function getHolidayUntil(): ?\DateTimeImmutable
+    {
+        return $this->holidayUntil;
+    }
+
+    public function setHolidayUntil(?\DateTimeImmutable $holidayUntil): void
+    {
+        $this->holidayUntil = $holidayUntil;
+    }
+
     public function isIndexationOnRenewal(): bool
     {
         return $this->indexationOnRenewal;
@@ -170,6 +196,12 @@ class Contract implements VersionedEntity
     public function getExpiryDate(): \DateTimeImmutable
     {
         return $this->expiryDate;
+    }
+
+    public function getEffectiveEnd(): \DateTimeImmutable
+    {
+        return null !== $this->annulmentDate && $this->annulmentDate < $this->expiryDate
+            ? $this->annulmentDate : $this->expiryDate;
     }
 
     public function setExpiryDate(\DateTimeImmutable $expiryDate): void

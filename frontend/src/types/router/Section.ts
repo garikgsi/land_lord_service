@@ -6,5 +6,5 @@ export interface Section {
   icon: Component;
   admin?: boolean;
   notificationSettings?: boolean;
-  group?: 'catalogues';
+  group?: 'catalogues' | 'settings';
 }

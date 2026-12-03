@@ -11,6 +11,7 @@ import MeterInstallation from '../components/MeterInstallation.vue';
 import MeterRecords from '../components/MeterRecords.vue';
 import MeterReadingCreateModal from '../components/MeterReadingCreateModal.vue';
 import { useAuthStore } from '../store/auth';
+import { useServiceSettingsStore } from '../store/serviceSettings';
 import useApi, { ApiError } from '../use/api';
 import { meterErrors } from '../use/meterValidation';
 import type { Meter } from '../types/models/Meter';
@@ -20,6 +21,7 @@ const { returnTarget, returnAfterCreate, returnAfterSave } = useCreateNavigation
 const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
+const settings = useServiceSettingsStore();
 const { api, errorText } = useApi();
 const record = ref<Meter>();
 const readingOpen = ref(false);
@@ -48,7 +50,7 @@ const title = computed(() =>
   editing.value ? 'Счетчик ' + (record.value?.name ?? 'Загрузка…') : 'Добавить счетчик',
 );
 const tab = computed(() =>
-  ['readings', 'verifications'].includes(String(route.query.tab))
+  route.query.tab === 'verifications' || (settings.meterReadingsEnabled && route.query.tab === 'readings')
     ? String(route.query.tab)
     : 'main',
 );
@@ -65,7 +67,7 @@ const payload = computed(() => ({
   readingDay: draft.value.readingDay ? Number(draft.value.readingDay) : null,
 }));
 const canEdit = computed(() => (editing.value ? auth.canManageMeters : auth.canInstallMeters));
-const showReadingDay = computed(() => editing.value || auth.canManageMeters);
+const showReadingDay = computed(() => settings.meterReadingsEnabled && (editing.value || auth.canManageMeters));
 const disabled = computed(() => saving.value || !!installation.value?.saving || !canEdit.value);
 const canSave = computed(
   () =>
@@ -94,7 +96,7 @@ const verificationDateLabel = computed(
 const tabs = computed(() =>
   [
     { id: 'main', label: 'Основное' },
-    { id: 'readings', label: 'Показания' },
+    ...(settings.meterReadingsEnabled ? [{ id: 'readings', label: 'Показания' }] : []),
     { id: 'verifications', label: 'Поверки' },
   ].map((item) => ({ ...item, current: tab.value === item.id ? ('page' as const) : undefined })),
 );
@@ -223,7 +225,7 @@ onMounted(load);
     предупреждением до проведения поверки.
   </div>
   <div
-    v-if="record?.readingSubmittedLate"
+    v-if="settings.meterReadingsEnabled && record?.readingSubmittedLate"
     class="alert alert-warning"
     role="status"
   >
@@ -260,7 +262,7 @@ onMounted(load);
     >
       Не установлен
     </Badge>
-    <Badge>
+    <Badge v-if="settings.meterReadingsEnabled">
       Показания: {{ readingDateLabel }}
     </Badge>
     <Badge>
@@ -351,7 +353,7 @@ onMounted(load);
   </section>
   <MeterReadingCreateModal
     ref="readingModal"
-    v-if="readingOpen && record"
+    v-if="auth.canEditMeterReadings && readingOpen && record"
     :meter="record"
     @close="readingOpen = false"
     @saved="readingCreated"

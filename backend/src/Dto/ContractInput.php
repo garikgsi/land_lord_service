@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Dto;
 
+use App\Entity\ContractUtilityPayment;
 use Symfony\Component\Validator\Constraints as Assert;
 use Symfony\Component\Validator\Context\ExecutionContextInterface;
 
@@ -36,7 +37,6 @@ final readonly class ContractInput
         public string $spaceName = '',
         #[Assert\Positive]
         public ?int $previousContractId = null,
-        #[Assert\Date(message: 'Укажите корректную дату.')]
         public ?string $increaseDate = null,
         #[Assert\Regex(pattern: '/^[0-9]+(?:\.[0-9]+)?$/D', message: 'Введите неотрицательный процент.')]
         public ?string $increasePercent = null,
@@ -44,6 +44,11 @@ final readonly class ContractInput
         #[Assert\Regex(pattern: '/^[a-f0-9]{64}$/D', message: 'Обновите расчёт и подтвердите начисление.')]
         public ?string $signingConfirmation = null,
         public ?bool $indexationOnRenewal = null,
+        public ?bool $hasHoliday = null,
+        #[Assert\Date(message: 'Укажите корректную дату.')]
+        public ?string $holidayUntil = null,
+        #[Assert\Choice(choices: [ContractUtilityPayment::Agent->value, ContractUtilityPayment::Variable->value, ContractUtilityPayment::Independent->value], message: 'Выберите способ оплаты коммуналки.')]
+        public ?string $utilityPayment = null,
     ) {
     }
 
@@ -53,6 +58,17 @@ final readonly class ContractInput
         if ('' !== $this->contractDate && '' !== $this->expiryDate && $this->expiryDate < $this->contractDate) {
             $context->buildViolation('Окончание не может быть раньше начала аренды.')->atPath('expiryDate')->addViolation();
         }
+        if (true === $this->hasHoliday && (null === $this->holidayUntil || '' === $this->holidayUntil)) {
+            $context->buildViolation('Укажите дату окончания каникул.')->atPath('holidayUntil')->addViolation();
+        } elseif (true !== $this->hasHoliday && null !== $this->holidayUntil) {
+            $context->buildViolation('Включите предоставление каникул.')->atPath('holidayUntil')->addViolation();
+        }
+        if (true === $this->indexationOnRenewal) {
+            return;
+        }
+
+        $context->getValidator()->inContext($context)->atPath('increaseDate')
+            ->validate($this->increaseDate, new Assert\Date(message: 'Укажите корректную дату.'));
         if ((null === $this->increaseDate) !== (null === $this->increasePercent) || '' === $this->increaseDate || '' === $this->increasePercent) {
             $context->buildViolation('Заполните дату и процент индексации вместе либо очистите оба поля.')->atPath('increaseDate')->addViolation();
         }

@@ -825,6 +825,44 @@ nelmio_api_doc:
             today:
               type: string
               format: date
+        SecurityDepositBalance:
+          type: object
+          nullable: true
+          required: [charged, debt, available]
+          properties:
+            charged:
+              type: string
+            debt:
+              type: string
+            available:
+              type: string
+        RentalObjectFinances:
+          type: object
+          required: [periods]
+          properties:
+            periods:
+              type: array
+              items:
+                type: object
+                required: [periodMonth, accrued, paid]
+                properties:
+                  periodMonth:
+                    type: string
+                    format: date
+                  accrued:
+                    type: string
+                    description: Общая сумма начислений за месяц после корректировок.
+                  paid:
+                    type: string
+                    description: Общая сумма действующих платежей по месяцу даты оплаты.
+        ServiceSettings:
+          type: object
+          required: [meterReadingsEnabled]
+          properties:
+            meterReadingsEnabled:
+              type: boolean
+              default: true
+              description: Показывать учёт передачи показаний и формировать напоминания для всех пользователей.
         ContractSigningPreview:
           type: object
           required: [asOf, monthCount, totalAmount, periods, confirmation]
@@ -845,7 +883,7 @@ nelmio_api_doc:
               type: array
               items:
                 type: object
-                required: [periodMonth, periodStart, periodEnd, monthlyPayment, amount]
+                required: [periodMonth, periodStart, periodEnd, monthlyPayment, amount, isHoliday]
                 properties:
                   periodMonth:
                     type: string
@@ -860,10 +898,27 @@ nelmio_api_doc:
                     type: string
                   amount:
                     type: string
+                  isHoliday:
+                    type: boolean
+                    description: Доля платежа за месяц договорных каникул.
         ContractInput:
           type: "object"
           required: ["objectId", "renterId", "contractNum", "contractDate", "expiryDate", "monthlyPayment"]
           properties:
+            utilityPayment:
+              type: string
+              enum: [agent, variable, independent]
+              default: variable
+              description: Способ оплаты коммуналки. При обновлении пропущенное поле сохраняет прежнее значение.
+            hasHoliday:
+              type: boolean
+              default: false
+              description: Предоставить каникулы с начала аренды. Фиксируется при создании.
+            holidayUntil:
+              type: string
+              format: date
+              nullable: true
+              description: Обязательна при hasHoliday=true. Дата должна лежать в пределах срока аренды при создании.
             indexationOnRenewal:
               type: boolean
               description: По умолчанию при создании выключен. При обновлении пропущенное поле сохраняет прежнее значение.
@@ -875,7 +930,7 @@ nelmio_api_doc:
             isSigned:
               type: boolean
               default: true
-              description: 'Подписан. Подписание доступно юристу и администратору. false: редактирование без истории и начислений; площадь резервируется сразу, до подписания и начала аренды. После подписания снять отметку нельзя (409).'
+              description: 'Подписан. Подписание доступно юристу и администратору. Черновик может иметь только договорные каникулярные начисления и исключён из долгов. Площадь резервируется сразу. После подписания снять отметку нельзя (409).'
             objectId:
               type: "integer"
               minimum: 1
@@ -922,20 +977,33 @@ nelmio_api_doc:
               type: "string"
               format: "date"
               nullable: true
+              description: Дата плановой индексации. При индексации при перезаключении не сохраняется.
             increasePercent:
               type: "string"
               pattern: "^[0-9]+(?:\\.[0-9]+)?$"
-              example: "50000.00"
-              description: "Заполняется вместе с increaseDate либо оба null."
+              example: "10.00"
+              description: Для плановой индексации задаётся вместе с датой. При индексации при перезаключении дата не нужна.
               nullable: true
         Contract:
           type: "object"
-          required: ["id", "isSigned", "indexationOnRenewal", "contractNum", "contractDate", "expiryDate", "annulmentDate", "effectiveEnd", "monthlyPayment", "securityPayment", "increaseDate", "increasePercent", "space", "renter", "landLord", "contractType", "status", "canRecontract", "validFrom", "increaseIntervalMonths", "nextIndexationReminderDate", "lastIndexationDate", "attentionDates"]
+          required: ["id", "isSigned", "utilityPayment", "hasHoliday", "holidayUntil", "indexationOnRenewal", "contractNum", "contractDate", "expiryDate", "annulmentDate", "effectiveEnd", "monthlyPayment", "securityPayment", "increaseDate", "increasePercent", "space", "renter", "landLord", "contractType", "status", "canRecontract", "validFrom", "increaseIntervalMonths", "nextIndexationReminderDate", "lastIndexationDate", "attentionDates"]
           properties:
             isDeleted: { type: boolean, default: false, description: "Помечена на удаление. В списках доступна администратору при showDeleted=1." }
+            securityBalance:
+              $ref: '#/components/schemas/SecurityDepositBalance'
+              description: Начисленная сумма, долг и доступный остаток на момент запроса карточки.
+            utilityPayment:
+              type: string
+              enum: [agent, variable, independent]
+            hasHoliday:
+              type: boolean
+            holidayUntil:
+              type: string
+              format: date
+              nullable: true
             indexationOnRenewal:
               type: boolean
-              description: Справочный признак индексации при перезаключении.
+              description: Режим индексации при перезаключении договора.
             attentionDates:
               type: object
               description: Невыполненные даты, попавшие в активное окно уведомления. Просроченные включены; завершённые действия исключены.
@@ -1039,7 +1107,7 @@ nelmio_api_doc:
           properties:
             indexationOnRenewal:
               type: boolean
-              description: Справочный признак индексации при перезаключении.
+              description: Режим индексации при перезаключении договора.
             renterId:
               type: integer
               minimum: 1
@@ -1093,7 +1161,7 @@ nelmio_api_doc:
               description: Площадь помещения в м² на момент изменения.
             indexationOnRenewal:
               type: boolean
-              description: Справочный признак индексации при перезаключении.
+              description: Режим индексации при перезаключении договора.
             contractNum:
               type: string
             contractDate:
@@ -1132,15 +1200,14 @@ nelmio_api_doc:
               type: integer
         ContractHistory:
           type: object
-          required: [id, type, validFrom, validTo, current, previousData, nextData]
+          required: [id, type, validFrom, validTo, current, previousData, nextData, actor, details]
           properties:
             id:
               type: integer
-              description: 'Порядковый номер версии внутри истории договора, не отдельный ID сущности.'
+              description: 'Положительный порядковый номер версии или отрицательный идентификатор финансового события.'
             type:
               type: string
-              enum: [created, amendment, termination, indexation]
-              description: 'Подпись определяется сравнением версий. Первая — создание, без отдельной записи в БД.'
+              enum: [created, amendment, termination, indexation, accrual_created, accrual_recalculated, discount_applied, holiday_granted, payment_recorded, payment_cancelled, accrual_restored, deposit_charged, deposit_received, deposit_credited, deposit_receipt_cancelled, deposit_credit_cancelled, utility_accrual_created, utility_partial_payment, utility_full_payment, utility_accrual_cancelled]
             validFrom:
               type: string
               format: date-time
@@ -1154,9 +1221,47 @@ nelmio_api_doc:
             current:
               type: boolean
             previousData:
-              $ref: '#/components/schemas/ContractHistoryState'
+              type: object
+              description: Предыдущие реквизиты версии, пустой объект для создания и финансовых операций.
             nextData:
-              $ref: '#/components/schemas/ContractHistoryState'
+              type: object
+              description: Новые реквизиты версии, пустой объект для финансовых операций.
+            actor:
+              type: object
+              nullable: true
+              description: Имя и email автора. Поле name содержит email, если имя отсутствует. Для неизвестного автора возвращается null.
+              required: [id, name, email]
+              properties:
+                id:
+                  type: integer
+                name:
+                  type: string
+                email:
+                  type: string
+                  format: email
+            details:
+              type: object
+              nullable: true
+              description: Данные финансового события. Для версии договора возвращается null.
+              required: [periodMonth, amount, previousAmount, paymentDate, percentage]
+              properties:
+                periodMonth:
+                  type: string
+                  format: date
+                amount:
+                  type: string
+                  nullable: true
+                previousAmount:
+                  type: string
+                  nullable: true
+                paymentDate:
+                  type: string
+                  format: date
+                  nullable: true
+                percentage:
+                  type: string
+                  nullable: true
+                  description: Процент уменьшения при скидке или доля начисления, погашенная на момент оплаты. Полная оплата возвращает '100'. Для неизвестной доли и других событий возвращается null.
         ContractHistoryList:
           type: object
           required: [items, total, page, pageSize]
@@ -1171,6 +1276,223 @@ nelmio_api_doc:
               type: integer
             pageSize:
               type: integer
+        ContractAccrualList:
+          type: object
+          required: [items, total, page, pageSize, canRecordPayment, canCorrect, canAddAccrual, nextAccrualPeriod, availableAccrualPeriods]
+          properties:
+            items:
+              type: array
+              items:
+                type: object
+                required: [id, periodMonth, amount, utility, adjustment, isHoliday, isSecurityDeposit, depositCreditAmount, canCorrect, discount, contract, objectName, renterName, fullAccrual, remainingAmount, payment, payments, deletablePayments]
+                properties:
+                  id:
+                    type: integer
+                  periodMonth:
+                    type: string
+                    format: date
+                    example: '2026-12-01'
+                  amount:
+                    type: string
+                    nullable: true
+                    description: Итоговая сумма начисления в рублях. Для коммуналки возвращается null.
+                    example: '10000.00'
+                  utility:
+                    type: object
+                    nullable: true
+                    description: Статус коммунального начисления и права на действия. Для аренды и обеспечения возвращается null.
+                    required: [status, canRecordPayment, canCancel]
+                    properties:
+                      status:
+                        type: string
+                        enum: [unpaid, partial, paid, cancelled]
+                      canRecordPayment:
+                        type: boolean
+                      canCancel:
+                        type: boolean
+                  adjustment:
+                    type: string
+                    enum: [discount, holiday]
+                    nullable: true
+                    description: Действующая скидка или ранее оформленные каникулы
+                  isHoliday:
+                    type: boolean
+                    description: Начисление сформировано по договорному графику каникул.
+                  isSecurityDeposit:
+                    type: boolean
+                    description: Начисление обеспечения при подписании договора.
+                  depositCreditAmount:
+                    type: string
+                    description: Сумма, которую текущий пользователь может зачесть из обеспечения.
+                  canCorrect:
+                    type: boolean
+                    description: Доступна скидка для этого начисления с учётом роли и срока каникул.
+                  discount:
+                    type: object
+                    nullable: true
+                    description: Сумма уменьшения и процент последней скидки относительно начисления перед ней.
+                    required: [amount, percent]
+                    properties:
+                      amount:
+                        type: string
+                        example: '500.00'
+                      percent:
+                        type: string
+                        example: '5.000000'
+                  contract:
+                    type: object
+                    required: [id, contractNum, monthlyPayment]
+                    properties:
+                      id:
+                        type: integer
+                      contractNum:
+                        type: string
+                      monthlyPayment:
+                        type: string
+                  objectName:
+                    type: string
+                  renterName:
+                    type: string
+                  fullAccrual:
+                    type: object
+                    nullable: true
+                    description: Сумма и версия для восстановления исходного начисления при наличии прав
+                    required: [amount, correctionId]
+                    properties:
+                      amount:
+                        type: string
+                        example: '12500.00'
+                      correctionId:
+                        type: integer
+                  remainingAmount:
+                    type: string
+                    nullable: true
+                    description: Непогашенный остаток по начислению. Для коммуналки возвращается null.
+                    example: '7499.50'
+                  payment:
+                    type: object
+                    nullable: true
+                    description: Сумма активных оплат за период и дата последней оплаты. Без оплат возвращается null.
+                    required: [fullyPaid, amount, date]
+                    properties:
+                      fullyPaid:
+                        type: boolean
+                      amount:
+                        type: string
+                        example: '5000.00'
+                      date:
+                        type: string
+                        format: date
+                  payments:
+                    type: array
+                    description: Активные суммы, разнесённые на этот месяц, от старых дат к новым
+                    items:
+                      type: object
+                      required: [id, amount, date, createdByName, isDepositCredit]
+                      properties:
+                        id:
+                          type: integer
+                        amount:
+                          type: string
+                          example: '2500.50'
+                        date:
+                          type: string
+                          format: date
+                        createdByName:
+                          type: string
+                          description: Имя и фамилия автора записи. Для аккаунта без имени указывается email.
+                        isDepositCredit:
+                          type: boolean
+                          description: Зачёт обеспечения в счёт аренды.
+                  deletablePayments:
+                    type: array
+                    description: Оплаты, которые текущий пользователь может удалить
+                    items:
+                      type: object
+                      required: [id, amount, date, deleteUntil]
+                      properties:
+                        id:
+                          type: integer
+                        amount:
+                          type: string
+                        date:
+                          type: string
+                          format: date
+                        deleteUntil:
+                          type: string
+                          format: date-time
+                          nullable: true
+                          description: Срок права бухгалтера на удаление. Для директора и администратора — null.
+            canRecordPayment:
+              type: boolean
+            canAddAccrual:
+              type: boolean
+              description: Доступно ли пользователю действие в карточке договора.
+            nextAccrualPeriod:
+              type: string
+              format: date
+              nullable: true
+              description: Первое число следующего неначисленного месяца или первого пропущенного месяца, если более поздних нет. При отсутствии прав или допустимых месяцев возвращается null.
+            availableAccrualPeriods:
+              type: array
+              description: Месяцы аренды, за которые можно создать начисление вручную.
+              items:
+                type: string
+                format: date
+            securityBalance:
+              $ref: '#/components/schemas/SecurityDepositBalance'
+            canCorrect:
+              type: boolean
+            total:
+              type: integer
+            page:
+              type: integer
+            pageSize:
+              type: integer
+        ContractPaymentInput:
+          type: object
+          properties:
+            full:
+              type: boolean
+              default: false
+            amount:
+              type: string
+              description: Положительная сумма в рублях, обязательна при full=false
+              example: '2500.00'
+            paymentDate:
+              type: string
+              format: date
+              description: Дата внесённой оплаты, обязательна при full=false
+        ContractPaymentCancellationInput:
+          type: object
+          required: [paymentIds]
+          properties:
+            paymentIds:
+              type: array
+              minItems: 1
+              uniqueItems: true
+              description: ID всех активных платежей начисления на момент подтверждения.
+              items:
+                type: integer
+                minimum: 1
+        ContractAccrualCorrectionInput:
+          type: object
+          required: [type, amount, expectedAmount]
+          properties:
+            type:
+              type: string
+              enum: [discount, restore]
+            amount:
+              type: string
+              description: Итоговая сумма в рублях. Для восстановления — сумма из fullAccrual.amount.
+              example: '8000.00'
+            expectedAmount:
+              type: string
+              description: Действующая сумма на момент открытия формы
+              example: '10000.00'
+            expectedCorrectionId:
+              type: integer
+              description: Обязателен для restore, ID корректировки из fullAccrual.correctionId
         ContractCalendarEvent:
           type: object
           required: [id, title, start, allDay, url, color]

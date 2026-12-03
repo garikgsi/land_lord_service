@@ -13,6 +13,7 @@ import type { FormState } from '../types/components/FormState';
 import TextInput from '../components/ui/TextInput.vue';
 import ReferenceSelect from '../components/ui/ReferenceSelect.vue';
 import { useAuthStore } from '../store/auth';
+import { useServiceSettingsStore } from '../store/serviceSettings';
 import useApi, { ApiError } from '../use/api';
 import useRentalObjectValidation from '../use/rentalObjectValidation';
 import type { ApiErrors } from '../types/use/Api';
@@ -24,6 +25,7 @@ import type { RegistryProps, RentalObjectTab } from '../types/components/Registr
 const { returnAfterCreate, returnAfterSave } = useCreateNavigation();
 const props = defineProps<RegistryProps>();
 const auth = useAuthStore();
+const settings = useServiceSettingsStore();
 const route = useRoute();
 const router = useRouter();
 const { api, errorText } = useApi();
@@ -303,7 +305,7 @@ onBeforeUnmount(() => controller?.abort());
   >
     <div
       v-if="!creating"
-      class="card-header border-bottom-0"
+      class="card-header"
     >
       <div
         class="nav nav-tabs card-header-tabs"
@@ -497,15 +499,17 @@ onBeforeUnmount(() => controller?.abort());
         aria-labelledby="object-meters-tab"
       >
         <ObjectUnityProviders :object-id="rentalObjectRecord.id" />
-        <div class="hr-text mx-3">
-          Срок передачи показаний
-        </div>
-        <RentalObjectMeterSettings
-          ref="meterSettings"
-          :object="rentalObjectRecord"
-          :disabled="saving"
-          @updated="meterSettingsUpdated"
-        />
+        <template v-if="settings.meterReadingsEnabled">
+          <div class="hr-text mx-3">
+            Срок передачи показаний
+          </div>
+          <RentalObjectMeterSettings
+            ref="meterSettings"
+            :object="rentalObjectRecord"
+            :disabled="saving"
+            @updated="meterSettingsUpdated"
+          />
+        </template>
       </div>
       <div
         v-if="rentalObjectRecord && egrnActive"

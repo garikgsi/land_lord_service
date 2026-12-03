@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import FormBackButton from '../components/ui/FormBackButton.vue';
 import useCreateNavigation from '../use/createNavigation';
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { RouterLink, useRoute, useRouter, onBeforeRouteLeave } from 'vue-router';
 import TextInput from '../components/ui/TextInput.vue';
 import MeterReadingForm from '../components/MeterReadingForm.vue';
@@ -135,6 +135,14 @@ async function readingCreated() {
 }
 
 onBeforeRouteLeave(() => !auth.user || (!saving.value && !readingForm.value?.saving));
+// A reading form may already be open when the workspace refreshes the global setting.
+watch(
+  () => auth.canEditMeterReadings,
+  (canEditReading) => {
+    if (isReadings.value && !canEditReading) void router.replace(meterPath.value);
+  },
+);
+
 onMounted(load);
 </script>
 

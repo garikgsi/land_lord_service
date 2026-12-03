@@ -4,70 +4,873 @@ declare(strict_types=1);
 
 namespace App\Service;
 
+use App\Dto\AccrualRegistryQuery;
+use App\Dto\ContractAccrualCorrectionInput;
+use App\Dto\ContractPaymentInput;
 use App\Entity\Contract;
+use App\Entity\ContractUtilityPayment;
+use App\Entity\User;
+use App\Entity\UtilityAccrualStatus;
+use App\Event\ContractHistoryAction;
+use App\Event\ContractHistoryEvent;
+use App\Exception\InputException;
+use App\Security\Role;
+use Doctrine\DBAL\LockMode;
+use Doctrine\DBAL\ParameterType;
 use Doctrine\ORM\EntityManagerInterface;
 use Psr\Clock\ClockInterface;
+use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
+use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
+use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
 
 final readonly class ContractAccrualService
 {
     private const ACCOUNTING_START = '2026-12-01';
+    private const TIME_ZONE = 'Europe/Moscow';
+    private const LEGACY_HOLIDAY_LABEL = 'Каникулы';
+    private const CONTRACT_RECALCULATION_LABEL = 'Перерасчёт по договору';
+    private const CORRECTION_LABELS = [
+        'discount' => 'Скидка',
+        'restore' => 'Полное начисление',
+    ];
 
-    public function __construct(private EntityManagerInterface $em, private ClockInterface $clock)
-    {
+    public function __construct(
+        private EntityManagerInterface $em,
+        private ClockInterface $clock,
+        private ContractPaymentService $payments,
+        private EntityHistoryService $history,
+        private EventDispatcherInterface $events,
+    ) {
     }
 
     public function today(): \DateTimeImmutable
     {
-        return $this->clock->now()->setTimezone(new \DateTimeZone('Europe/Moscow'))->setTime(0, 0);
+        return $this->clock->now()->setTimezone(new \DateTimeZone(self::TIME_ZONE))->setTime(0, 0);
     }
 
-    /** Initial signing only: advance periods through the current month at the draft rate. */
-    public function plan(\DateTimeImmutable $start, \DateTimeImmutable $end, string $monthlyPayment): array
+    public function list(?Contract $contract, int $page, User $actor, ?AccrualRegistryQuery $filters = null, bool $paginate = true, ?string $sort = null): array
+    {
+        $connection = $this->em->getConnection();
+        $pageSize = 20;
+        $paymentsAvailable = $this->payments->isAvailable();
+        $depositAvailable = $this->payments->isDepositAvailable();
+        $depositFlag = $depositAvailable ? 'a.is_security_deposit' : 'FALSE';
+        $today = $this->today();
+        $filter = 'NOT contract.is_deleted';
+        $params = [];
+        $paramTypes = [];
+        if (null !== $contract) {
+            $filter .= ' AND a.contract_id = ? AND (contract.is_signed OR a.is_holiday)';
+            $params[] = $contract->getId();
+            $paramTypes[] = ParameterType::INTEGER;
+        } else {
+            $filter .= ' AND contract.is_signed';
+        }
+
+        $paid = '';
+        $difference = 'COALESCE(c.amount, a.amount)';
+        if ($paymentsAvailable) {
+            $paid = <<<'SQL'
+                LEFT JOIN LATERAL (
+                    SELECT SUM(allocation.amount) AS amount
+                    FROM contract_payment_allocations allocation
+                    JOIN contract_payments payment ON payment.id = allocation.contract_payment_id
+                    WHERE allocation.contract_accrual_id = a.id AND NOT payment.is_deleted
+                ) paid ON true
+                SQL;
+            if (null === $contract) {
+                $difference .= ' - COALESCE(paid.amount, 0)';
+            }
+        }
+
+        if (null !== $filters) {
+            $month = $filters->periodMonth ?? $today->format('Y-m-01');
+            $filter .= " AND (a.period_month = ? OR ($depositFlag AND a.period_month <= ? AND ($difference) > 0))";
+            $params[] = $month;
+            $params[] = $month;
+            $paramTypes[] = ParameterType::STRING;
+            $paramTypes[] = ParameterType::STRING;
+            if ($filters->activeOnly) {
+                $filter .= " AND (?::date BETWEEN contract.contract_date AND LEAST(contract.expiry_date, contract.annulment_date) OR ($depositFlag AND ($difference) > 0))";
+                $params[] = $today->format('Y-m-d');
+                $paramTypes[] = ParameterType::STRING;
+            }
+            if ($filters->unpaidOnly ?? $filters->debtOnly ?? true) {
+                $filter .= " AND (($difference) > 0 OR a.utility_status IN ('unpaid', 'partial'))";
+            }
+            if (null === $filters->unpaidOnly && true === $filters->debtOnly) {
+                $filter .= " AND a.utility_status IS NULL AND CASE WHEN $depositFlag THEN a.period_start ELSE a.period_month + 4 END <= ?::date";
+                $params[] = $today->format('Y-m-d');
+                $paramTypes[] = ParameterType::STRING;
+            }
+            foreach (['contract.renter_id' => $filters->renterId, 'space.object_id' => $filters->objectId] as $column => $id) {
+                if (null !== $id) {
+                    $filter .= " AND $column = ?";
+                    $params[] = $id;
+                    $paramTypes[] = ParameterType::INTEGER;
+                }
+            }
+        }
+
+        $source = <<<SQL
+                FROM contract_accruals a
+                JOIN contracts contract ON contract.id = a.contract_id
+                JOIN spaces space ON space.id = contract.space_id
+                JOIN objects object ON object.id = space.object_id
+                JOIN renters renter ON renter.id = contract.renter_id
+                LEFT JOIN LATERAL (
+                    SELECT id, amount, comment, created_at
+                    FROM contract_accruals_correction
+                    WHERE contract_accrual_id = a.id
+                    ORDER BY created_at DESC, id DESC
+                    LIMIT 1
+                ) c ON true
+                $paid
+                WHERE $filter
+            SQL;
+        $holidayAvailable = $paginate && (bool) $connection->fetchOne("SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'contract_accruals'::regclass AND attname = 'is_holiday' AND NOT attisdropped)");
+        $holidayColumns = $holidayAvailable ? 'a.is_holiday, a.amount::text AS base_amount, contract.holiday_until,' : '';
+        $totalPaid = $paymentsAvailable ? 'COALESCE(paid.amount, 0)' : '0';
+        $order = ListSort::sql($filters?->sort ?? $sort, [
+            'contract' => 'LOWER(contract.contract_num)', 'objectName' => 'LOWER(object.name)',
+            'renterName' => 'LOWER(renter.name)',
+            'periodMonth' => "ROW(CASE WHEN $depositFlag THEN 2 WHEN a.utility_status IS NOT NULL THEN 1 ELSE 0 END, a.period_month)",
+            'amount' => 'COALESCE(c.amount, a.amount)',
+            'payment' => "ROW(CASE a.utility_status WHEN 'partial' THEN 1 WHEN 'paid' THEN 2 WHEN 'cancelled' THEN -1 ELSE CASE WHEN $totalPaid = 0 THEN 0 WHEN $totalPaid < COALESCE(c.amount, a.amount) THEN 1 ELSE 2 END END, $totalPaid)",
+        ], "a.period_month DESC, ($difference) DESC NULLS LAST, a.id DESC");
+        $sql = <<<SQL
+                SELECT a.id, a.period_month, a.period_start AS base_start, a.period_end AS base_end,
+                       $holidayColumns
+                       $depositFlag AS is_security_deposit, a.utility_status,
+                       a.monthly_payment::text AS base_rate, COALESCE(c.amount, a.amount)::text AS amount,
+                       c.id AS correction_id, c.comment AS correction_comment,
+                       COALESCE((
+                           SELECT amount
+                           FROM contract_accruals_correction
+                           WHERE c.comment = 'Скидка' AND contract_accrual_id = a.id
+                             AND (created_at, id) < (c.created_at, c.id)
+                           ORDER BY created_at DESC, id DESC
+                           LIMIT 1
+                       ), a.amount)::text AS previous_amount,
+                       contract.id AS contract_id, contract.contract_num, contract.monthly_payment::text AS current_rate,
+                       object.name AS object_name, renter.name AS renter_name
+                $source
+                ORDER BY $order
+                SQL;
+        $rows = $paginate
+            ? $connection->fetchAllAssociative(
+                $sql.' LIMIT ? OFFSET ?',
+                [...$params, $pageSize, ($page - 1) * $pageSize],
+                [...$paramTypes, ParameterType::INTEGER, ParameterType::INTEGER],
+            )
+            : $connection->fetchAllAssociative($sql, $params, $paramTypes);
+
+        $payments = [];
+        if ($paymentsAvailable) {
+            foreach (array_chunk(array_column($rows, 'id'), 1000) as $ids) {
+                $payments += $this->payments->forAccruals($ids);
+            }
+        }
+        $now = $this->clock->now();
+        $balances = $paginate && $depositAvailable
+            ? $this->payments->securityBalances(null === $contract ? array_unique(array_column($rows, 'contract_id')) : [$contract->getId()], $now)
+            : [];
+        $items = [];
+        $canRestore = $paginate && $this->isDirectorOrSuperAdmin($actor);
+        $canCorrect = $this->canCorrect($actor);
+        $todayDate = $today->format('Y-m-d');
+        $hasCorrections = $canCorrect;
+        foreach ($rows as $row) {
+            $contractId = (int) $row['contract_id'];
+            $base = [
+                'id' => (int) $row['id'],
+                'periodMonth' => $row['period_month'],
+                'isHoliday' => (bool) ($row['is_holiday'] ?? false),
+                'contract' => ['id' => $contractId, 'contractNum' => $row['contract_num'], 'monthlyPayment' => $row['current_rate']],
+                'objectName' => $row['object_name'],
+                'renterName' => $row['renter_name'],
+            ];
+            $utilityStatus = null === $row['utility_status'] ? null : UtilityAccrualStatus::from($row['utility_status']);
+            if (null !== $utilityStatus) {
+                $items[] = [
+                    ...$base,
+                    'amount' => null,
+                    'utility' => [
+                        'status' => $utilityStatus->value,
+                        'canRecordPayment' => $paginate && $this->isAccountantDirectorOrSuperAdmin($actor),
+                        'canCancel' => $paginate && $this->isDirectorOrSuperAdmin($actor),
+                    ],
+                    'adjustment' => null,
+                    'isSecurityDeposit' => false,
+                    'depositCreditAmount' => '0',
+                    'canCorrect' => false,
+                    'discount' => null,
+                    'fullAccrual' => null,
+                    'remainingAmount' => null,
+                    'payment' => null,
+                    'payments' => [],
+                    'deletablePayments' => [],
+                ];
+                continue;
+            }
+
+            $periodPayments = $payments[(int) $row['id']] ?? [];
+            $latest = $periodPayments[0] ?? null;
+            $totalPaid = $latest['period_total'] ?? '0';
+            $fullyPaid = null !== $latest && $this->compareAmounts($totalPaid, $row['amount']) >= 0;
+            $remainingAmount = $fullyPaid ? '0' : bcsub($row['amount'], $totalPaid, $this->amountScale($row['amount'], $totalPaid));
+            $postedPayments = [];
+            $deletablePayments = [];
+            foreach ($periodPayments as $payment) {
+                $postedPayments[] = [
+                    'id' => (int) $payment['id'],
+                    'amount' => $payment['allocated_amount'],
+                    'date' => $payment['payment_date'],
+                    'createdByName' => $payment['created_by_name'],
+                    'isDepositCredit' => (bool) $payment['is_deposit_credit'],
+                ];
+                if ($paginate && $this->payments->canDelete($payment, $actor, $now)) {
+                    $deletablePayments[] = [
+                        'id' => (int) $payment['id'],
+                        'amount' => $payment['amount'],
+                        'date' => $payment['payment_date'],
+                        'deleteUntil' => $this->payments->deletionDeadline($payment, $actor)?->format(\DateTimeInterface::ATOM),
+                    ];
+                }
+            }
+            $adjustment = $this->adjustment($row['correction_comment']);
+            $lawyerCanCorrect = $paginate && $this->canCorrectHoliday($actor, $row, $todayDate);
+            $isDeposit = (bool) $row['is_security_deposit'];
+            $rowCanCorrect = !$isDeposit && ($canCorrect || $lawyerCanCorrect);
+            $creditAmount = !$isDeposit && isset($balances[$contractId]) && $this->payments->canRecord($actor)
+                ? $this->payments->creditAmount($balances[$contractId], $remainingAmount)
+                : '0';
+            $hasCorrections = $hasCorrections || $rowCanCorrect;
+            $fullAccrual = ($canRestore || $lawyerCanCorrect) && null !== $adjustment ? [
+                'amount' => $this->fullAccrual($contractId, $row)['amount'],
+                'correctionId' => (int) $row['correction_id'],
+            ] : null;
+            $items[] = [
+                ...$base,
+                'amount' => $row['amount'],
+                'utility' => null,
+                'adjustment' => $adjustment,
+                'isSecurityDeposit' => $isDeposit,
+                'depositCreditAmount' => $creditAmount,
+                'canCorrect' => $rowCanCorrect,
+                'discount' => 'discount' === $adjustment ? $this->discount($row['previous_amount'], $row['amount']) : null,
+                'fullAccrual' => $fullAccrual,
+                'remainingAmount' => $remainingAmount,
+                'payment' => null === $latest ? null : [
+                    'fullyPaid' => $fullyPaid,
+                    'amount' => $totalPaid,
+                    'date' => $latest['payment_date'],
+                ],
+                'payments' => array_reverse($postedPayments),
+                'deletablePayments' => $deletablePayments,
+            ];
+        }
+
+        $canAddAccrual = null !== $contract && $this->isAccountantDirectorOrSuperAdmin($actor);
+
+        return [
+            'items' => $items,
+            'canAddAccrual' => $canAddAccrual,
+            ...($canAddAccrual ? $this->accrualPeriodOptions($contract) : ['nextAccrualPeriod' => null, 'availableAccrualPeriods' => []]),
+            'canRecordPayment' => $paymentsAvailable && $this->payments->canRecord($actor),
+            'canCorrect' => $hasCorrections,
+            'securityBalance' => null === $contract ? null : ($balances[$contract->getId()] ?? null),
+            'total' => $paginate ? (int) $connection->fetchOne("SELECT COUNT(*) $source", $params, $paramTypes) : count($items),
+            'page' => $page,
+            'pageSize' => $pageSize,
+        ];
+    }
+
+    public function addAccrual(Contract $contract, string $periodMonth, User $actor): void
+    {
+        if (!$this->isAccountantDirectorOrSuperAdmin($actor)) {
+            throw new AccessDeniedHttpException('У вас нет прав для этого действия.');
+        }
+        $this->em->getConnection()->transactional(function () use ($contract, $periodMonth, $actor): void {
+            $this->em->refresh($contract, LockMode::PESSIMISTIC_WRITE);
+            if ($contract->isDeleted()) {
+                throw new NotFoundHttpException('Договор не найден.');
+            }
+            $options = $this->accrualPeriodOptions($contract);
+            if (!in_array($periodMonth, $options['availableAccrualPeriods'], true)) {
+                throw new ConflictHttpException('Выбранный период недоступен. Обновите список начислений.');
+            }
+            $period = $this->rentPeriod(
+                new \DateTimeImmutable($periodMonth),
+                $this->rentStart($contract->getContractDate(), $contract->getHolidayUntil()),
+                $contract->getEffectiveEnd(),
+                $contract->getMonthlyPayment(),
+            );
+            $this->postPlannedAccruals($contract, [$period], $actor);
+        });
+    }
+
+    private function accrualPeriodOptions(Contract $contract): array
+    {
+        $periods = [];
+        $next = null;
+        if ($contract->isSigned() && !$contract->isDeleted()) {
+            $start = $this->rentStart($contract->getContractDate(), $contract->getHolidayUntil());
+            $end = $contract->getEffectiveEnd();
+            $existing = $this->em->getConnection()->fetchFirstColumn(
+                'SELECT period_month FROM contract_accruals WHERE contract_id = ? AND utility_status IS NULL AND NOT is_security_deposit ORDER BY period_month',
+                [$contract->getId()],
+            );
+            $latest = [] === $existing ? null : $existing[array_key_last($existing)];
+            $occupied = array_fill_keys($existing, true);
+            for ($month = $start->modify('first day of this month'); max($start, $month) <= $end; $month = $month->modify('+1 month')) {
+                $date = $month->format('Y-m-d');
+                if (!isset($occupied[$date])) {
+                    $periods[] = $date;
+                    if (null === $next && (null === $latest || $date > $latest)) {
+                        $next = $date;
+                    }
+                }
+            }
+        }
+
+        return ['nextAccrualPeriod' => $next ?? $periods[0] ?? null, 'availableAccrualPeriods' => $periods];
+    }
+
+    /** Called with the contract locked, in the same transaction as the change of terms. */
+    public function recalculateRent(Contract $contract, ?User $actor): void
+    {
+        if (!$contract->isSigned()) {
+            return;
+        }
+
+        $connection = $this->em->getConnection();
+        $from = $this->today()->modify('first day of next month');
+        $rows = $connection->fetchAllAssociative(
+            <<<'SQL'
+                SELECT a.id, a.period_month, c.id AS correction_id, c.created_by_id,
+                       COALESCE(c.period_start, a.period_start) AS period_start,
+                       COALESCE(c.period_end, a.period_end) AS period_end,
+                       COALESCE(c.monthly_payment, a.monthly_payment)::text AS monthly_payment,
+                       COALESCE(c.amount, a.amount)::text AS amount
+                FROM contract_accruals a
+                LEFT JOIN LATERAL (
+                    SELECT id, period_start, period_end, monthly_payment, amount, comment, created_by_id
+                    FROM contract_accruals_correction
+                    WHERE contract_accrual_id = a.id
+                    ORDER BY created_at DESC, id DESC
+                    LIMIT 1
+                ) c ON true
+                WHERE a.contract_id = ? AND a.period_month >= ? AND a.utility_status IS NULL
+                    AND NOT a.is_security_deposit AND NOT a.is_holiday
+                    AND (c.id IS NULL OR c.comment IN (?, ?))
+                ORDER BY a.period_month
+                SQL,
+            [$contract->getId(), $from->format('Y-m-d'), self::CORRECTION_LABELS['restore'], self::CONTRACT_RECALCULATION_LABEL],
+        );
+        $start = $this->rentStart($contract->getContractDate(), $contract->getHolidayUntil());
+        $end = $contract->getEffectiveEnd();
+        $rate = $contract->getMonthlyPayment();
+        foreach ($rows as $row) {
+            $month = new \DateTimeImmutable($row['period_month']);
+            if (max($start, $month) <= min($end, $month->modify('last day of this month'))) {
+                $period = $this->rentPeriod($month, $start, $end, $rate);
+                $periodStart = $period['periodStart'];
+                $periodEnd = $period['periodEnd'];
+                $amount = $period['amount'];
+            } else {
+                // A shortened lease can leave payments on this period. Keep the row and its links.
+                $periodStart = $row['period_start'];
+                $periodEnd = $row['period_end'];
+                $amount = '0.00';
+            }
+
+            $amountChanged = 0 !== $this->compareAmounts($amount, $row['amount']);
+            if (!$amountChanged && 0 === $this->compareAmounts($rate, $row['monthly_payment'])
+                && $periodStart === $row['period_start'] && $periodEnd === $row['period_end']) {
+                continue;
+            }
+
+            $connection->update('contract_accruals', [
+                'period_start' => $periodStart,
+                'period_end' => $periodEnd,
+                'monthly_payment' => $rate,
+                'amount' => $amount,
+            ], ['id' => $row['id']]);
+            if (null !== $row['correction_id']) {
+                $connection->executeStatement(
+                    'INSERT INTO contract_accruals_correction (contract_accrual_id, period_start, period_end, monthly_payment, amount, created_by_id, comment, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, clock_timestamp())',
+                    [$row['id'], $periodStart, $periodEnd, $rate, $amount, $actor?->getId() ?? $row['created_by_id'], self::CONTRACT_RECALCULATION_LABEL],
+                );
+            }
+            if ($amountChanged) {
+                $this->events->dispatch(new ContractHistoryEvent(
+                    $contract->getId(),
+                    ContractHistoryAction::AccrualRecalculated,
+                    $actor?->getId(),
+                    $row['period_month'],
+                    $amount,
+                    $row['amount'],
+                ));
+            }
+        }
+    }
+
+    public function chargeSecurityDeposit(Contract $contract, ?User $actor): void
+    {
+        if (!$contract->isSigned()) {
+            throw new \LogicException('An unsigned contract cannot receive a security deposit charge.');
+        }
+        $amount = $contract->getSecurityPayment();
+        if ($this->compareAmounts($amount, '0') <= 0) {
+            return;
+        }
+        if (!$this->payments->isDepositAvailable()) {
+            throw new ConflictHttpException('Учёт обеспечительных платежей ожидает обновления базы данных.');
+        }
+        $now = $this->clock->now();
+        $date = $now->setTimezone(new \DateTimeZone(self::TIME_ZONE));
+        $day = $date->format('Y-m-d');
+        $inserted = $this->em->getConnection()->executeStatement(
+            'INSERT INTO contract_accruals (contract_id, period_month, period_start, period_end, monthly_payment, amount, is_security_deposit, created_at) VALUES (?, ?, ?, ?, ?, ?, TRUE, ?) ON CONFLICT DO NOTHING',
+            [$contract->getId(), $date->format('Y-m-01'), $day, $day, $amount, $amount, $now->setTimezone(new \DateTimeZone(date_default_timezone_get()))->format('Y-m-d H:i:s.u')],
+        );
+        if ($inserted > 0) {
+            $this->events->dispatch(new ContractHistoryEvent($contract->getId(), ContractHistoryAction::DepositCharged, $actor?->getId(), amount: $amount));
+        }
+    }
+
+    public function securityBalanceAt(Contract $contract, ?\DateTimeImmutable $at = null): ?array
+    {
+        return $this->payments->securityBalanceAt($contract->getId(), $at);
+    }
+
+    public function creditSecurityDeposit(Contract $contract, int $accrualId, User $actor): string
+    {
+        if (!$this->payments->canRecord($actor)) {
+            throw new AccessDeniedHttpException('У вас нет прав для этого действия.');
+        }
+
+        return $this->withLockedAccrual($contract, $accrualId, function (array $accrual) use ($contract, $actor): string {
+            if ($accrual['is_security_deposit']) {
+                throw new InputException('accrual', 'Зачёт доступен для начисления аренды.');
+            }
+
+            return $this->payments->creditDeposit($contract->getId(), $accrual, $actor);
+        });
+    }
+
+    public function objectFinances(int $objectId): array
+    {
+        $first = $this->today()->modify('first day of this month')->modify('-11 months');
+        $end = $first->modify('+13 months');
+        $cashOnly = $this->payments->isDepositAvailable() ? 'AND NOT p.is_deposit_credit' : '';
+        $payments = $this->payments->isAvailable() ? <<<SQL
+            SELECT date_trunc('month', p.payment_date)::date AS period_month, SUM(p.amount) AS amount
+            FROM contract_payments p
+            JOIN object_contracts c ON c.id = p.contract_id
+            CROSS JOIN bounds
+            WHERE NOT p.is_deleted $cashOnly AND p.payment_date >= bounds.first_month AND p.payment_date < bounds.end_month
+            GROUP BY 1
+            SQL : 'SELECT NULL::date AS period_month, 0::numeric AS amount WHERE FALSE';
+
+        $periods = $this->em->getConnection()->fetchAllAssociative(
+            <<<SQL
+                WITH bounds AS (
+                    SELECT ?::date AS first_month, ?::date AS end_month
+                ), months AS (
+                    SELECT generate_series(first_month, end_month - INTERVAL '1 month', INTERVAL '1 month')::date AS period_month
+                    FROM bounds
+                ), object_contracts AS (
+                    SELECT c.id FROM contracts c
+                    JOIN spaces s ON s.id = c.space_id
+                    WHERE s.object_id = ? AND NOT c.is_deleted
+                ), accrued AS (
+                    SELECT a.period_month, SUM(COALESCE(correction.amount, a.amount)) AS amount
+                    FROM contract_accruals a
+                    JOIN object_contracts c ON c.id = a.contract_id
+                    JOIN months ON months.period_month = a.period_month
+                    LEFT JOIN LATERAL (
+                        SELECT amount FROM contract_accruals_correction
+                        WHERE contract_accrual_id = a.id
+                        ORDER BY created_at DESC, id DESC
+                        LIMIT 1
+                    ) correction ON TRUE
+                    GROUP BY a.period_month
+                ), paid AS (
+                    $payments
+                )
+                SELECT months.period_month AS "periodMonth",
+                       COALESCE(accrued.amount, 0)::text AS accrued,
+                       COALESCE(paid.amount, 0)::text AS paid
+                FROM months
+                LEFT JOIN accrued ON accrued.period_month = months.period_month
+                LEFT JOIN paid ON paid.period_month = months.period_month
+                ORDER BY months.period_month
+                SQL,
+            [$first->format('Y-m-d'), $end->format('Y-m-d'), $objectId],
+        );
+
+        return ['periods' => $periods];
+    }
+
+    private function isAccountantDirectorOrSuperAdmin(User $actor): bool
+    {
+        return $this->isDirectorOrSuperAdmin($actor) || in_array(Role::Accountant->value, $actor->getRoles(), true);
+    }
+
+    public function markUtilityAccrual(Contract $contract, int $accrualId, UtilityAccrualStatus $target, User $actor): void
+    {
+        $allowed = UtilityAccrualStatus::Cancelled === $target
+            ? $this->isDirectorOrSuperAdmin($actor)
+            : $this->isAccountantDirectorOrSuperAdmin($actor);
+        if (!$allowed) {
+            throw new AccessDeniedHttpException('У вас нет прав для этого действия.');
+        }
+        $event = match ($target) {
+            UtilityAccrualStatus::Paid => ContractHistoryAction::UtilityFullPayment,
+            UtilityAccrualStatus::Partial => ContractHistoryAction::UtilityPartialPayment,
+            UtilityAccrualStatus::Cancelled => ContractHistoryAction::UtilityAccrualCancelled,
+            UtilityAccrualStatus::Unpaid => throw new \LogicException('Unpaid is the initial utility accrual status.'),
+        };
+        $connection = $this->em->getConnection();
+        $connection->transactional(function () use ($connection, $contract, $accrualId, $target, $actor, $event): void {
+            $row = $connection->fetchAssociative(
+                'SELECT a.period_month, a.utility_status FROM contract_accruals a JOIN contracts c ON c.id = a.contract_id
+                 WHERE a.id = ? AND a.contract_id = ? AND a.utility_status IS NOT NULL AND NOT c.is_deleted FOR UPDATE OF c, a',
+                [$accrualId, $contract->getId()],
+            );
+            if (false === $row) {
+                throw new NotFoundHttpException('Начисление коммуналки не найдено.');
+            }
+            $current = UtilityAccrualStatus::from($row['utility_status']);
+            if ($current === $target) {
+                return;
+            }
+            if (UtilityAccrualStatus::Unpaid !== $current && !(UtilityAccrualStatus::Partial === $current && UtilityAccrualStatus::Paid === $target)) {
+                throw new ConflictHttpException('Действие недоступно при текущем статусе коммуналки. Обновите список начислений.');
+            }
+            $connection->update('contract_accruals', ['utility_status' => $target->value], ['id' => $accrualId]);
+            $this->events->dispatch(new ContractHistoryEvent($contract->getId(), $event, $actor->getId(), $row['period_month']));
+        });
+    }
+
+    public function recordPayment(Contract $contract, int $accrualId, ContractPaymentInput $input, User $actor): string
+    {
+        if (!$this->payments->canRecord($actor)) {
+            throw new AccessDeniedHttpException('У вас нет прав для этого действия.');
+        }
+
+        return $this->withLockedAccrual(
+            $contract,
+            $accrualId,
+            fn (array $accrual): string => $this->payments->record($contract->getId(), $accrual, $input, $actor),
+        );
+    }
+
+    public function deletePayment(Contract $contract, int $accrualId, int $paymentId, User $actor): void
+    {
+        if (!$this->payments->canRecord($actor)) {
+            throw new AccessDeniedHttpException('У вас нет прав для этого действия.');
+        }
+
+        $this->withLockedAccrual($contract, $accrualId, function () use ($contract, $accrualId, $paymentId, $actor): void {
+            $this->payments->delete($contract->getId(), $accrualId, $paymentId, $actor);
+        });
+    }
+
+    public function deleteAllPayments(Contract $contract, int $accrualId, array $paymentIds, User $actor): void
+    {
+        if (!$this->payments->canRecord($actor)) {
+            throw new AccessDeniedHttpException('У вас нет прав для этого действия.');
+        }
+
+        $this->withLockedAccrual($contract, $accrualId, function () use ($contract, $accrualId, $paymentIds, $actor): void {
+            $this->payments->deleteAll($contract->getId(), $accrualId, $paymentIds, $actor);
+        });
+    }
+
+    public function correct(Contract $contract, int $accrualId, ContractAccrualCorrectionInput $input, User $actor): void
+    {
+        $restoring = 'restore' === $input->type;
+        $canCorrect = $restoring ? $this->isDirectorOrSuperAdmin($actor) : $this->canCorrect($actor);
+
+        $this->withLockedAccrual($contract, $accrualId, function (array $accrual) use ($contract, $input, $actor, $restoring, $canCorrect): void {
+            if (!$canCorrect && !$this->canCorrectHoliday($actor, $accrual, $this->today()->format('Y-m-d'))) {
+                throw new AccessDeniedHttpException('У вас нет прав для этого действия.');
+            }
+            if ($accrual['is_security_deposit']) {
+                throw new InputException('accrual', 'Скидка применяется к арендному начислению.');
+            }
+            if (0 !== $this->compareAmounts($input->expectedAmount, $accrual['amount'])) {
+                throw new ConflictHttpException('Начисление уже изменилось. Обновите список начислений.');
+            }
+
+            $amount = $input->amount;
+            $periodStart = $accrual['period_start'];
+            $periodEnd = $accrual['period_end'];
+            $monthlyPayment = $accrual['monthly_payment'];
+            if ($restoring) {
+                if (null === $this->adjustment($accrual['correction_comment']) || $input->expectedCorrectionId !== (int) $accrual['correction_id']) {
+                    throw new ConflictHttpException('Скидка или каникулы уже изменились. Обновите список начислений.');
+                }
+                $full = $this->fullAccrual($contract->getId(), $accrual);
+                if (0 !== $this->compareAmounts($amount, $full['amount'])) {
+                    throw new ConflictHttpException('Полная сумма изменилась. Обновите список начислений.');
+                }
+                $amount = $full['amount'];
+                $periodStart = $accrual['base_start'];
+                $periodEnd = $accrual['base_end'];
+                $monthlyPayment = $full['monthlyPayment'];
+            } else {
+                if ($this->compareAmounts($amount, $accrual['amount']) > 0) {
+                    throw new InputException('amount', 'Сумма не может быть больше действующего начисления.');
+                }
+                if (0 === $this->compareAmounts($amount, $accrual['amount'])) {
+                    return;
+                }
+            }
+
+            $this->em->getConnection()->executeStatement(
+                'INSERT INTO contract_accruals_correction (contract_accrual_id, period_start, period_end, monthly_payment, amount, created_by_id, comment, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, clock_timestamp())',
+                [$accrual['id'], $periodStart, $periodEnd, $monthlyPayment, $amount, $actor->getId(), self::CORRECTION_LABELS[$input->type]],
+            );
+            $type = match ($input->type) {
+                'discount' => ContractHistoryAction::DiscountApplied,
+                'restore' => ContractHistoryAction::AccrualRestored,
+            };
+            $this->events->dispatch(new ContractHistoryEvent(
+                $contract->getId(),
+                $type,
+                $actor->getId(),
+                $accrual['period_month'],
+                $amount,
+                $accrual['amount'],
+            ));
+        });
+    }
+
+    private function adjustment(?string $label): ?string
+    {
+        return match ($label) {
+            self::CORRECTION_LABELS['discount'] => 'discount',
+            self::LEGACY_HOLIDAY_LABEL => 'holiday',
+            default => null,
+        };
+    }
+
+    private function fullAccrual(int $contractId, array $accrual): array
+    {
+        if ($accrual['is_holiday'] ?? false) {
+            return ['amount' => $accrual['base_amount'], 'monthlyPayment' => $accrual['base_rate']];
+        }
+
+        $period = new \DateTimeImmutable($accrual['period_month'], new \DateTimeZone(self::TIME_ZONE));
+        $version = $this->history->stateAt(Contract::class, $contractId, $period);
+        // A late signature may leave no signed version on the first day of the month.
+        $monthlyPayment = ($version['is_signed'] ?? false) ? (string) $version['monthly_payment'] : $accrual['base_rate'];
+        $start = new \DateTimeImmutable($accrual['base_start'], $period->getTimezone());
+        $end = new \DateTimeImmutable($accrual['base_end'], $period->getTimezone());
+
+        return ['amount' => $this->periodAmount($start, $end, $monthlyPayment), 'monthlyPayment' => $monthlyPayment];
+    }
+
+    private function discount(string $previous, string $amount): array
+    {
+        $difference = bcsub($previous, $amount, $this->amountScale($previous, $amount));
+
+        return [
+            'amount' => $difference,
+            'percent' => 0 === $this->compareAmounts($previous, '0')
+                ? '0'
+                : bcround(bcdiv(bcmul($difference, '100', $this->amountScale($difference, '100')), $previous, 7), 6),
+        ];
+    }
+
+    private function isDirectorOrSuperAdmin(User $actor): bool
+    {
+        return $actor->isSuperAdmin() || in_array(Role::Director->value, $actor->getRoles(), true);
+    }
+
+    private function canCorrect(User $actor): bool
+    {
+        return $actor->isAdmin() || in_array(Role::Director->value, $actor->getRoles(), true);
+    }
+
+    private function canCorrectHoliday(User $actor, array $accrual, string $today): bool
+    {
+        return ($accrual['is_holiday'] ?? false)
+            && null !== $accrual['holiday_until']
+            && $today <= $accrual['holiday_until']
+            && in_array(Role::Lawyer->value, $actor->getRoles(), true);
+    }
+
+    private function compareAmounts(string $left, string $right): int
+    {
+        return bccomp($left, $right, $this->amountScale($left, $right));
+    }
+
+    private function amountScale(string $left, string $right): int
+    {
+        return max(0, strlen(strstr($left, '.') ?: '') - 1, strlen(strstr($right, '.') ?: '') - 1);
+    }
+
+    private function withLockedAccrual(Contract $contract, int $accrualId, callable $action): mixed
+    {
+        $connection = $this->em->getConnection();
+
+        return $connection->transactional(function () use ($connection, $contract, $accrualId, $action): mixed {
+            $contractId = $contract->getId();
+            if (false === $connection->fetchOne('SELECT id FROM contracts WHERE id = ? AND NOT is_deleted FOR UPDATE', [$contractId])) {
+                throw new NotFoundHttpException('Договор не найден.');
+            }
+            $depositFlag = $this->payments->isDepositAvailable() ? 'a.is_security_deposit' : 'FALSE';
+            $accrual = $connection->fetchAssociative(
+                <<<SQL
+                    SELECT a.id, a.period_month, a.period_start AS base_start, a.period_end AS base_end,
+                           a.is_holiday, a.amount::text AS base_amount, contract.holiday_until,
+                           $depositFlag AS is_security_deposit,
+                           a.monthly_payment::text AS base_rate, COALESCE(c.amount, a.amount)::text AS amount,
+                           c.id AS correction_id, c.comment AS correction_comment,
+                           COALESCE(c.period_start, a.period_start) AS period_start,
+                           COALESCE(c.period_end, a.period_end) AS period_end,
+                           COALESCE(c.monthly_payment, a.monthly_payment)::text AS monthly_payment
+                    FROM contract_accruals a
+                    JOIN contracts contract ON contract.id = a.contract_id
+                    LEFT JOIN LATERAL (
+                        SELECT id, amount, period_start, period_end, monthly_payment, comment
+                        FROM contract_accruals_correction
+                        WHERE contract_accrual_id = a.id
+                        ORDER BY created_at DESC, id DESC
+                        LIMIT 1
+                    ) c ON true
+                    WHERE a.contract_id = ? AND a.id = ? AND a.utility_status IS NULL
+                    SQL,
+                [$contractId, $accrualId],
+            );
+            if (false === $accrual) {
+                throw new NotFoundHttpException('Начисление не найдено.');
+            }
+
+            return $action($accrual);
+        });
+    }
+
+    public function plan(\DateTimeImmutable $start, \DateTimeImmutable $end, string $monthlyPayment, ?\DateTimeImmutable $holidayUntil = null, bool $includeHolidayPeriods = true): array
     {
         $today = $this->today();
         $start = new \DateTimeImmutable($start->format('Y-m-d'), $today->getTimezone());
         $end = new \DateTimeImmutable($end->format('Y-m-d'), $today->getTimezone());
-        $start = max($start, new \DateTimeImmutable(self::ACCOUNTING_START, $start->getTimezone()));
+        $holidayUntil = null === $holidayUntil ? null : new \DateTimeImmutable($holidayUntil->format('Y-m-d'), $today->getTimezone());
+        $periods = null !== $holidayUntil && $includeHolidayPeriods
+            ? $this->holidayPeriods($start, $holidayUntil, $monthlyPayment)
+            : [];
+        $start = $this->rentStart($start, $holidayUntil);
         $lastMonth = $today->modify('first day of this month');
-        $periods = [];
         $total = '0.00';
 
-        for ($month = $start->modify('first day of this month'); $month <= $lastMonth && $month <= $end; $month = $month->modify('+1 month')) {
-            $periodStart = max($start, $month);
-            $periodEnd = min($end, $month->modify('last day of this month'));
-            if ($periodEnd < $periodStart) {
-                continue;
-            }
-            $days = (int) $periodStart->diff($periodEnd)->days + 1;
-            $fraction = str_contains($monthlyPayment, '.') ? strlen(explode('.', $monthlyPayment, 2)[1]) : 0;
-            $numerator = bcmul(str_replace('.', '', $monthlyPayment), (string) ($days * 100), 0);
-            $denominator = bcmul('1'.str_repeat('0', $fraction), $month->format('t'), 0);
-            $cents = bcdiv(bcadd(bcmul($numerator, '2', 0), $denominator, 0), bcmul($denominator, '2', 0), 0);
-            $amount = bcdiv($cents, '100', 2);
-            $periods[] = [
-                'periodMonth' => $month->format('Y-m-d'),
-                'periodStart' => $periodStart->format('Y-m-d'),
-                'periodEnd' => $periodEnd->format('Y-m-d'),
-                'monthlyPayment' => $monthlyPayment,
-                'amount' => $amount,
-            ];
-            $total = bcadd($total, $amount, 2);
+        for ($month = $start->modify('first day of this month'); $month <= $lastMonth && max($start, $month) <= $end; $month = $month->modify('+1 month')) {
+            $periods[] = $this->rentPeriod($month, $start, $end, $monthlyPayment);
+        }
+        foreach ($periods as $period) {
+            $total = bcadd($total, $period['amount'], 2);
         }
 
         return ['asOf' => $today->format('Y-m-d'), 'monthCount' => count($periods), 'totalAmount' => $total, 'periods' => $periods];
     }
 
-    /** Called inside the contract signing transaction, after the signed record is flushed. */
-    public function postSigning(Contract $contract, array $periods): void
+    private function rentStart(\DateTimeImmutable $start, ?\DateTimeImmutable $holidayUntil): \DateTimeImmutable
     {
-        if (!$contract->isSigned()) {
-            throw new \LogicException('An unsigned contract cannot receive accruals.');
+        if (null !== $holidayUntil) {
+            $start = max($start, $holidayUntil->modify('first day of next month'));
         }
+
+        return max($start, new \DateTimeImmutable(self::ACCOUNTING_START, $start->getTimezone()));
+    }
+
+    private function rentPeriod(\DateTimeImmutable $month, \DateTimeImmutable $start, \DateTimeImmutable $end, string $monthlyPayment): array
+    {
+        $periodStart = max($start, $month);
+        $periodEnd = min($end, $month->modify('last day of this month'));
+
+        return [
+            'periodMonth' => $month->format('Y-m-d'),
+            'periodStart' => $periodStart->format('Y-m-d'),
+            'periodEnd' => $periodEnd->format('Y-m-d'),
+            'monthlyPayment' => $monthlyPayment,
+            'amount' => $this->periodAmount($periodStart, $periodEnd, $monthlyPayment),
+            'isHoliday' => false,
+        ];
+    }
+
+    public function holidayPeriods(\DateTimeImmutable $start, \DateTimeImmutable $holidayUntil, string $monthlyPayment): array
+    {
+        $firstMonth = $start->modify('first day of this month');
+        $lastMonth = $holidayUntil->modify('first day of this month');
+        $duration = $firstMonth->diff($lastMonth);
+        $length = $duration->y * 12 + $duration->m + 1;
+        $totalCents = bcmul(bcround($monthlyPayment, 2), '100', 0);
+        $share = bcdiv($totalCents, (string) $length, 0);
+        $remainder = (int) bcmod($totalCents, (string) $length, 0);
+        $periods = [];
+
+        for ($month = $firstMonth, $index = 0; $month <= $lastMonth; $month = $month->modify('+1 month'), ++$index) {
+            $cents = bcadd($share, $index < $remainder ? '1' : '0', 0);
+            $periods[] = [
+                'periodMonth' => $month->format('Y-m-d'),
+                'periodStart' => max($start, $month)->format('Y-m-d'),
+                'periodEnd' => min($holidayUntil, $month->modify('last day of this month'))->format('Y-m-d'),
+                'monthlyPayment' => $monthlyPayment,
+                'amount' => bcdiv($cents, '100', 2),
+                'isHoliday' => true,
+            ];
+        }
+
+        return $periods;
+    }
+
+    private function periodAmount(\DateTimeImmutable $start, \DateTimeImmutable $end, string $monthlyPayment): string
+    {
+        $days = (int) $start->diff($end)->days + 1;
+        $fraction = str_contains($monthlyPayment, '.') ? strlen(explode('.', $monthlyPayment, 2)[1]) : 0;
+        $numerator = bcmul(str_replace('.', '', $monthlyPayment), (string) ($days * 100), 0);
+        $denominator = bcmul('1'.str_repeat('0', $fraction), $start->format('t'), 0);
+        $cents = bcdiv(bcadd(bcmul($numerator, '2', 0), $denominator, 0), bcmul($denominator, '2', 0), 0);
+
+        return bcdiv($cents, '100', 2);
+    }
+
+    /** Called inside the contract transaction, after the record is flushed. */
+    public function postPlannedAccruals(Contract $contract, array $periods, ?User $actor = null): void
+    {
         foreach ($periods as $period) {
-            $this->em->getConnection()->executeStatement(
-                'INSERT INTO contract_accruals (contract_id, period_month, period_start, period_end, monthly_payment, amount) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (contract_id, period_month) DO NOTHING',
-                [$contract->getId(), $period['periodMonth'], $period['periodStart'], $period['periodEnd'], $period['monthlyPayment'], $period['amount']],
+            if (!$contract->isSigned() && !$period['isHoliday']) {
+                throw new \LogicException('An unsigned contract can receive only holiday accruals.');
+            }
+            $inserted = $this->em->getConnection()->executeStatement(
+                'INSERT INTO contract_accruals (contract_id, period_month, period_start, period_end, monthly_payment, amount, is_holiday) VALUES (?, ?, ?, ?, ?, ?, ?::boolean) ON CONFLICT DO NOTHING',
+                [$contract->getId(), $period['periodMonth'], $period['periodStart'], $period['periodEnd'], $period['monthlyPayment'], $period['amount'], $period['isHoliday'] ? 'true' : 'false'],
             );
+            if ($inserted > 0) {
+                $this->events->dispatch(new ContractHistoryEvent(
+                    $contract->getId(),
+                    ContractHistoryAction::AccrualCreated,
+                    $actor?->getId(),
+                    $period['periodMonth'],
+                    $period['amount'],
+                ));
+
+                if (ContractUtilityPayment::Independent !== $contract->getUtilityPayment()) {
+                    $utilityInserted = $this->em->getConnection()->executeStatement(
+                        'INSERT INTO contract_accruals (contract_id, period_month, period_start, period_end, is_holiday, utility_status) VALUES (?, ?, ?, ?, ?::boolean, ?) ON CONFLICT DO NOTHING',
+                        [$contract->getId(), $period['periodMonth'], $period['periodStart'], $period['periodEnd'], $period['isHoliday'] ? 'true' : 'false', UtilityAccrualStatus::Unpaid->value],
+                    );
+                    if ($utilityInserted > 0) {
+                        $this->events->dispatch(new ContractHistoryEvent($contract->getId(), ContractHistoryAction::UtilityAccrualCreated, $actor?->getId(), $period['periodMonth']));
+                    }
+                }
+            }
         }
     }
 }

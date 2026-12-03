@@ -16,6 +16,7 @@
     "doctrine/doctrine-bundle": "^3.0",
     "doctrine/doctrine-migrations-bundle": "^4.0",
     "doctrine/orm": "^3.8",
+    "mk-j/php_xlsxwriter": "~0.39.0",
     "nelmio/api-doc-bundle": "^5.14",
     "phpdocumentor/reflection-docblock": "^6.0",
     "phpstan/phpdoc-parser": "^2.4",

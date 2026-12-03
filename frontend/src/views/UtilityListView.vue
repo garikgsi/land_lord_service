@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useServerTableSort } from '../use/tableSort';
 import useCreateNavigation from '../use/createNavigation';
 import { computed, onMounted, ref } from 'vue';
 import { RouterLink } from 'vue-router';
@@ -20,6 +21,7 @@ const { api, errorText } = useApi();
 const items = ref<(Unity | UnityProvider)[]>([]);
 const query = ref('');
 const loading = ref(false);
+const { sortQuery, changeSort } = useServerTableSort(() => void load());
 const error = ref('');
 const title = computed(() =>
   props.kind === 'unities' ? 'Коммуникации' : 'Поставщики коммунальных услуг',
@@ -52,6 +54,7 @@ async function load() {
   try {
     const result = await api<RegistryList<Unity | UnityProvider>>(
       '/api/' + props.kind + '?' + new URLSearchParams({
+        ...sortQuery.value,
         ...(showDeleted.value ? { showDeleted: '1' } : {}),
         query: query.value,
       }),
@@ -83,6 +86,8 @@ onMounted(load);
   </div>
   <section class="card">
     <DataTable
+      server-sorting
+      @sort-change="changeSort"
       v-model:show-deleted="showDeleted"
       @visibility-changed="load()"
       @restored="load()"

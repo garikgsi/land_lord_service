@@ -1,8 +1,10 @@
 <script setup lang="ts" generic="T extends TableRecord">
 import { computed, shallowRef, ref } from 'vue';
 import { useAuthStore } from '../../store/auth';
-import { IconRestore, IconTrash } from '@tabler/icons-vue';
+import { IconArrowsSort, IconRestore, IconSortAscending, IconSortDescending, IconTrash } from '@tabler/icons-vue';
 import Pagination from './Pagination.vue';
+import DataTableColumns from './DataTableColumns.vue';
+import { sortTableRows } from '../../use/tableSort';
 import DeleteConfirmModal from './DeleteConfirmModal.vue';
 import useApi from '../../use/api';
 import useCreateNavigation from '../../use/createNavigation';
@@ -12,6 +14,7 @@ import type {
   DataTableSlots,
   TableColumn,
   TableRecord,
+  TableSort,
 } from '../../types/components/ui/DataTable';
 
 const props = withDefaults(defineProps<DataTableProps<T>>(), {
@@ -27,6 +30,8 @@ const emit = defineEmits<{
   deleted: [row: T];
   restored: [];
   visibilityChanged: [];
+  sortChange: [value: TableSort | null];
+  columnsChange: [keys: string[]];
 }>();
 
 const slots = defineSlots<DataTableSlots<T>>();
@@ -37,6 +42,65 @@ const deleting = ref(false);
 const restoring = ref(false);
 const restoreError = ref('');
 const canRestore = computed(() => auth.isAdmin && !!props.deleteEndpoint);
+const sort = ref<TableSort | null>(null);
+const hiddenColumns = ref<string[]>([]);
+const columnsHeadingKey = Symbol();
+const dataColumns = computed(() => props.columns.filter((column) => column.key !== 'actions'));
+const visibleColumns = computed(() => {
+  const hidden = hiddenColumns.value;
+  const visible = props.columns.filter((column) => !hidden.includes(column.key));
+
+  return visible.some((column) => column.key !== 'actions') || !dataColumns.value.length ? visible : props.columns;
+});
+const columnOptions = computed(() => {
+  const visible = new Set(visibleColumns.value.map((column) => column.key));
+  const visibleData = dataColumns.value.filter((column) => visible.has(column.key)).length;
+
+  return dataColumns.value.map((column) => ({
+    key: column.key,
+    label: column.label,
+    visible: visible.has(column.key),
+    canHide: !visible.has(column.key) || visibleData > 1,
+  }));
+});
+const sortableColumns = computed(() => visibleColumns.value.filter(isSortable));
+const headers = computed(() => visibleColumns.value.map((column) => {
+  const direction = sort.value?.key === column.key ? sort.value.direction : undefined;
+
+  return {
+    key: column.key,
+    column,
+    sortable: isSortable(column),
+    ariaSort: direction === 'asc' ? 'ascending' as const : direction === 'desc' ? 'descending' as const : undefined,
+    icon: direction === 'asc' ? IconSortAscending : direction === 'desc' ? IconSortDescending : IconArrowsSort,
+  };
+}));
+
+function hasRowActions(): boolean {
+  return !!(props.deleteEndpoint || slots.rowActions);
+}
+
+function headerCells() {
+  const cells = hasRowActions()
+    ? [...headers.value, {
+        key: 'row-actions',
+        column: { key: 'actions', label: 'Действия', class: 'w-1' },
+        sortable: false,
+        ariaSort: undefined,
+        icon: undefined,
+      } as const]
+    : headers.value;
+
+  return cells.map((cell, index) => {
+    const showColumnMenu = index === cells.length - 1 && columnOptions.value.length > 0;
+
+    return { ...cell, key: showColumnMenu ? columnsHeadingKey : cell.key, showColumnMenu };
+  });
+}
+
+function columnCount(): number {
+  return visibleColumns.value.length + (hasRowActions() ? 1 : 0);
+}
 
 function toggleDeleted() {
   localPage.value = 1;
@@ -72,13 +136,14 @@ const pages = computed(() => Math.max(1, Math.ceil(totalCount.value / props.page
 const currentPage = computed(() =>
   clientPagination.value ? Math.min(localPage.value, pages.value) : props.page,
 );
-const visibleRows = computed(() =>
-  clientPagination.value
-    ? props.rows.slice((currentPage.value - 1) * props.pageSize, currentPage.value * props.pageSize)
-    : props.rows,
-);
-const hasRowActions = computed(() => !!(props.deleteEndpoint || slots.rowActions));
-const columnCount = computed(() => props.columns.length + (hasRowActions.value ? 1 : 0));
+const visibleRows = computed(() => {
+  if (!clientPagination.value) return props.rows;
+
+  const column = sortableColumns.value.find((candidate) => candidate.key === sort.value?.key);
+  const rows = column && sort.value && !props.serverSorting ? sortTableRows(props.rows, column, sort.value.direction) : props.rows;
+
+  return rows.slice((currentPage.value - 1) * props.pageSize, currentPage.value * props.pageSize);
+});
 const selectedName = computed(() =>
   selected.value && 'name' in selected.value
     ? String(selected.value.name)
@@ -136,6 +201,44 @@ function changePage(value: number) {
 
   if (clientPagination.value) localPage.value = value;
   else emit('pageChange', value);
+}
+
+function isSortable(column: TableColumn<T>) {
+  return column.sortable !== false && column.key !== 'actions';
+}
+
+function updateSort(value: TableSort | null) {
+  if (value && !sortableColumns.value.some((column) => column.key === value.key)) return;
+
+  sort.value = value;
+  localPage.value = 1;
+  emit('sortChange', value);
+}
+
+function sortBy(column: TableColumn<T>) {
+  if (sort.value?.key !== column.key) {
+    updateSort({ key: column.key, direction: 'asc' });
+  } else {
+    updateSort(sort.value.direction === 'asc' ? { key: column.key, direction: 'desc' } : null);
+  }
+}
+
+function updateColumns(hidden: string[]) {
+  hiddenColumns.value = hidden;
+
+  if (sort.value && hidden.includes(sort.value.key)) updateSort(null);
+
+  emit('columnsChange', visibleColumns.value.map((column) => column.key));
+}
+
+function toggleColumn(key: string) {
+  const column = columnOptions.value.find((option) => option.key === key);
+
+  if (!column?.canHide) return;
+
+  updateColumns(column.visible
+    ? [...hiddenColumns.value, key]
+    : hiddenColumns.value.filter((hidden) => hidden !== key));
 }
 
 function cellValue(row: T, column: TableColumn<T>) {
@@ -196,32 +299,20 @@ function rowKeydown(event: KeyboardEvent, row: T) {
 </script>
 
 <template>
-  <div class="card-header data-table-header">
-    <div
-      class="data-table-header-content"
-      :class="{ 'flex-wrap flex-md-nowrap': canRestore }"
-    >
+  <div
+    v-if="!hideHeading || $slots.header || $slots.actions || canRestore"
+    class="card-header data-table-header"
+    :class="{ 'data-table-header--restorable': canRestore }"
+  >
+    <div class="data-table-header-content">
       <slot name="header">
-        <h2 class="card-title">
+        <h2
+          v-if="!hideHeading"
+          class="card-title"
+        >
           {{ caption }}
         </h2>
       </slot>
-      <label
-        v-if="canRestore"
-        class="form-check form-switch flex-shrink-0 text-nowrap mt-2 mb-0"
-      >
-        <input
-          type="checkbox"
-          class="form-check-input"
-          role="switch"
-          :checked="showDeleted"
-          :disabled="loading || deleting || restoring"
-          @change="toggleDeleted"
-        />
-        <span class="form-check-label">
-          Показывать удаленные
-        </span>
-      </label>
     </div>
     <div
       v-if="$slots.actions"
@@ -230,6 +321,22 @@ function rowKeydown(event: KeyboardEvent, row: T) {
       <slot name="actions">
       </slot>
     </div>
+    <label
+      v-if="canRestore"
+      class="data-table-deleted-toggle form-check form-switch text-nowrap mb-0"
+    >
+      <input
+        type="checkbox"
+        class="form-check-input"
+        role="switch"
+        :checked="showDeleted"
+        :disabled="loading || deleting || restoring"
+        @change="toggleDeleted"
+      />
+      <span class="form-check-label">
+        Показывать удаленные
+      </span>
+    </label>
   </div>
   <div
     v-if="restoreError"
@@ -241,29 +348,52 @@ function rowKeydown(event: KeyboardEvent, row: T) {
   <div class="table-responsive data-table-container">
     <table
       class="table table-vcenter card-table data-table"
+      :class="{ 'data-table-with-column-options': columnOptions.length }"
       :aria-busy="loading"
       role="table"
     >
-      <caption class="visually-hidden">
+      <caption class="visually-hidden caption-top">
         {{ caption }}
       </caption>
       <thead role="rowgroup">
         <tr role="row">
           <th
-            v-for="column in columns"
-            :key="column.key"
+            v-for="{ key, column, sortable, ariaSort, icon, showColumnMenu } in headerCells()"
+            :key="key"
             scope="col"
             role="columnheader"
-            :class="column.class"
+            :class="[column.class, { 'data-table-options-heading': showColumnMenu }]"
+            :aria-sort="ariaSort"
           >
-            {{ column.label }}
-          </th>
-          <th
-            v-if="hasRowActions"
-            scope="col"
-            class="w-1"
-          >
-            Действия
+            <div class="data-table-heading-cell">
+              <button
+                v-if="sortable"
+                type="button"
+                class="data-table-sort"
+                :disabled="loading"
+                @click="sortBy(column)"
+              >
+                {{ column.label }}
+                <component
+                  :is="icon"
+                  :size="14"
+                  aria-hidden="true"
+                />
+              </button>
+              <span :class="{ 'data-table-mobile-column-label': sortable }">
+                {{ column.label }}
+              </span>
+              <DataTableColumns
+                v-if="showColumnMenu"
+                :columns="columnOptions"
+                :sortable-columns="sortableColumns"
+                :sort="sort"
+                :busy="loading"
+                @toggle="toggleColumn"
+                @reset="updateColumns([])"
+                @sort="updateSort"
+              />
+            </div>
           </th>
         </tr>
       </thead>
@@ -279,7 +409,7 @@ function rowKeydown(event: KeyboardEvent, row: T) {
           @keydown="rowKeydown($event, entry.record)"
         >
           <td
-            v-for="(column, index) in columns"
+            v-for="(column, index) in visibleColumns"
             :key="column.key"
             role="cell"
             :data-label="column.label"
@@ -302,7 +432,7 @@ function rowKeydown(event: KeyboardEvent, row: T) {
             </div>
           </td>
           <td
-            v-if="hasRowActions"
+            v-if="hasRowActions()"
             data-label="Действия"
             class="text-end"
           >
@@ -344,7 +474,7 @@ function rowKeydown(event: KeyboardEvent, row: T) {
         </tr>
         <tr v-if="loading">
           <td
-            :colspan="columnCount"
+            :colspan="columnCount()"
             class="text-center text-secondary py-4"
             role="status"
           >
@@ -353,7 +483,7 @@ function rowKeydown(event: KeyboardEvent, row: T) {
         </tr>
         <tr v-else-if="!rows.length">
           <td
-            :colspan="columnCount"
+            :colspan="columnCount()"
             class="text-center text-secondary py-5"
           >
             <slot name="empty">
@@ -365,7 +495,7 @@ function rowKeydown(event: KeyboardEvent, row: T) {
     </table>
   </div>
   <div class="card-footer d-flex align-items-center justify-content-between flex-wrap gap-2">
-    <span class="text-secondary">
+    <span class="text-secondary small">
       Всего: {{ totalCount }} · Страница {{ currentPage }} из {{ pages }}
     </span>
     <Pagination
