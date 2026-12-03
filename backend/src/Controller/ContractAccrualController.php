@@ -29,9 +29,10 @@ final class ContractAccrualController extends AbstractController
 {
     #[Route('', methods: ['GET'])]
     #[OA\Get(
-        description: 'Месячные начисления в порядке убывания периода, непогашенный остаток и активные платежи. Для черновика доступны начисления по договорным каникулам. Итог начисления учитывает последнюю корректировку. Доступные операции возвращаются для текущего пользователя.',
+        description: 'Месячные начисления по умолчанию идут от новых к старым. Ответ содержит непогашенный остаток и активные платежи. Для черновика доступны начисления по договорным каникулам. Итог начисления учитывает последнюю корректировку. Доступные операции возвращаются для текущего пользователя.',
         summary: 'Начисления по договору аренды',
     )]
+    #[OA\Parameter(name: 'sort', description: 'Столбец сортировки с необязательным префиксом «-» для убывания. Для сортировки по типу используйте accrualType, по долгу — remainingAmount. Коммунальные начисления при сортировке по долгу идут после денежных.', in: 'query', schema: new OA\Schema(type: 'string'))]
     #[OA\Response(response: 200, description: 'Начисления', content: new OA\JsonContent(ref: '#/components/schemas/ContractAccrualList'))]
     #[OA\Response(ref: '#/components/responses/Unauthorized', response: 401)]
     #[OA\Response(response: 404, description: 'Договор не найден')]

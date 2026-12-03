@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Dto;
 
+use App\Entity\ContractAccrualType;
 use Symfony\Component\Validator\Constraints as Assert;
 
 final readonly class AccrualRegistryQuery
@@ -27,6 +28,8 @@ final readonly class AccrualRegistryQuery
         #[Assert\Length(max: 255)]
         #[Assert\Regex('/^[a-zA-Z][a-zA-Z0-9]*(?:,[a-zA-Z][a-zA-Z0-9]*)*$/D')]
         public ?string $columns = null,
+        public ?ContractAccrualType $accrualType = null,
+        public bool $allPeriods = false,
     ) {
     }
 }

@@ -8,6 +8,7 @@ use App\Dto\AccrualRegistryQuery;
 use App\Dto\ContractAccrualCorrectionInput;
 use App\Dto\ContractPaymentInput;
 use App\Entity\Contract;
+use App\Entity\ContractAccrualType;
 use App\Entity\ContractUtilityPayment;
 use App\Entity\User;
 use App\Entity\UtilityAccrualStatus;
@@ -85,12 +86,20 @@ final readonly class ContractAccrualService
         }
 
         if (null !== $filters) {
-            $month = $filters->periodMonth ?? $today->format('Y-m-01');
-            $filter .= " AND (a.period_month = ? OR ($depositFlag AND a.period_month <= ? AND ($difference) > 0))";
-            $params[] = $month;
-            $params[] = $month;
-            $paramTypes[] = ParameterType::STRING;
-            $paramTypes[] = ParameterType::STRING;
+            if (!$filters->allPeriods) {
+                $month = $filters->periodMonth ?? $today->format('Y-m-01');
+                $filter .= " AND (a.period_month = ? OR ($depositFlag AND a.period_month <= ? AND ($difference) > 0))";
+                $params[] = $month;
+                $params[] = $month;
+                $paramTypes[] = ParameterType::STRING;
+                $paramTypes[] = ParameterType::STRING;
+            }
+            $filter .= match ($filters->accrualType) {
+                ContractAccrualType::Rent => " AND a.utility_status IS NULL AND NOT ($depositFlag)",
+                ContractAccrualType::Utility => ' AND a.utility_status IS NOT NULL',
+                ContractAccrualType::SecurityDeposit => " AND a.utility_status IS NULL AND $depositFlag",
+                null => '',
+            };
             if ($filters->activeOnly) {
                 $filter .= " AND (?::date BETWEEN contract.contract_date AND LEAST(contract.expiry_date, contract.annulment_date) OR ($depositFlag AND ($difference) > 0))";
                 $params[] = $today->format('Y-m-d');
@@ -132,12 +141,15 @@ final readonly class ContractAccrualService
         $holidayAvailable = $paginate && (bool) $connection->fetchOne("SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'contract_accruals'::regclass AND attname = 'is_holiday' AND NOT attisdropped)");
         $holidayColumns = $holidayAvailable ? 'a.is_holiday, a.amount::text AS base_amount, contract.holiday_until,' : '';
         $totalPaid = $paymentsAvailable ? 'COALESCE(paid.amount, 0)' : '0';
+        $accrualTypeOrder = "CASE WHEN a.utility_status IS NOT NULL THEN 1 WHEN $depositFlag THEN 2 ELSE 0 END";
         $order = ListSort::sql($filters?->sort ?? $sort, [
             'contract' => 'LOWER(contract.contract_num)', 'objectName' => 'LOWER(object.name)',
             'renterName' => 'LOWER(renter.name)',
-            'periodMonth' => "ROW(CASE WHEN $depositFlag THEN 2 WHEN a.utility_status IS NOT NULL THEN 1 ELSE 0 END, a.period_month)",
+            'periodMonth' => "ROW($accrualTypeOrder, a.period_month)",
+            'accrualType' => $accrualTypeOrder,
             'amount' => 'COALESCE(c.amount, a.amount)',
             'payment' => "ROW(CASE a.utility_status WHEN 'partial' THEN 1 WHEN 'paid' THEN 2 WHEN 'cancelled' THEN -1 ELSE CASE WHEN $totalPaid = 0 THEN 0 WHEN $totalPaid < COALESCE(c.amount, a.amount) THEN 1 ELSE 2 END END, $totalPaid)",
+            'remainingAmount' => "CASE WHEN a.utility_status IS NULL THEN GREATEST(COALESCE(c.amount, a.amount) - $totalPaid, 0) END",
         ], "a.period_month DESC, ($difference) DESC NULLS LAST, a.id DESC");
         $sql = <<<SQL
                 SELECT a.id, a.period_month, a.period_start AS base_start, a.period_end AS base_end,
@@ -183,15 +195,17 @@ final readonly class ContractAccrualService
         $hasCorrections = $canCorrect;
         foreach ($rows as $row) {
             $contractId = (int) $row['contract_id'];
+            $utilityStatus = null === $row['utility_status'] ? null : UtilityAccrualStatus::from($row['utility_status']);
+            $accrualType = ContractAccrualType::classify((bool) $row['is_security_deposit'], $utilityStatus);
             $base = [
                 'id' => (int) $row['id'],
                 'periodMonth' => $row['period_month'],
+                'accrualType' => $accrualType->value,
                 'isHoliday' => (bool) ($row['is_holiday'] ?? false),
                 'contract' => ['id' => $contractId, 'contractNum' => $row['contract_num'], 'monthlyPayment' => $row['current_rate']],
                 'objectName' => $row['object_name'],
                 'renterName' => $row['renter_name'],
             ];
-            $utilityStatus = null === $row['utility_status'] ? null : UtilityAccrualStatus::from($row['utility_status']);
             if (null !== $utilityStatus) {
                 $items[] = [
                     ...$base,
@@ -241,7 +255,7 @@ final readonly class ContractAccrualService
             }
             $adjustment = $this->adjustment($row['correction_comment']);
             $lawyerCanCorrect = $paginate && $this->canCorrectHoliday($actor, $row, $todayDate);
-            $isDeposit = (bool) $row['is_security_deposit'];
+            $isDeposit = ContractAccrualType::SecurityDeposit === $accrualType;
             $rowCanCorrect = !$isDeposit && ($canCorrect || $lawyerCanCorrect);
             $creditAmount = !$isDeposit && isset($balances[$contractId]) && $this->payments->canRecord($actor)
                 ? $this->payments->creditAmount($balances[$contractId], $remainingAmount)

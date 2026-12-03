@@ -13,13 +13,14 @@ import FormModal from './ui/FormModal.vue';
 import ReferenceSelect from './ui/ReferenceSelect.vue';
 import useApi, { ApiError } from '../use/api';
 import { contractAccrualMenuItems } from '../use/contractAccrualActions';
+import { compareDecimal } from '../use/decimal';
 import type {
   ContractAccrualAction,
   ContractAccrualModalState,
   ContractAccrualRequest,
 } from '../types/components/ContractAccrualAction';
 import type { TableColumn } from '../types/components/ui/DataTable';
-import type { ContractAccrual, ContractAccrualList, MonetaryContractAccrual, UtilityAccrualStatus, UtilityContractAccrual } from '../types/models/ContractAccrual';
+import type { ContractAccrual, ContractAccrualList, ContractAccrualType, MonetaryContractAccrual, UtilityAccrualStatus, UtilityContractAccrual } from '../types/models/ContractAccrual';
 import type { SecurityDepositBalance } from '../types/models/Contract';
 
 const props = defineProps<{ contractId?: number; monthlyPayment?: string; draft?: boolean }>();
@@ -66,12 +67,14 @@ const periods = Array.from({ length: 25 }, (_, index) =>
 const activeOnly = ref(true);
 const unpaidOnly = ref(true);
 const periodMonth = ref(currentPeriod);
+const accrualType = ref<ContractAccrualType | ''>('');
 const renterId = ref<number | null>(null);
 const objectId = ref<number | null>(null);
 const filtersChanged = computed(() =>
   !activeOnly.value ||
   !unpaidOnly.value ||
   periodMonth.value !== currentPeriod ||
+  accrualType.value !== '' ||
   renterId.value !== null ||
   objectId.value !== null,
 );
@@ -80,6 +83,7 @@ function resetFilters() {
   activeOnly.value = true;
   unpaidOnly.value = true;
   periodMonth.value = currentPeriod;
+  accrualType.value = '';
   renterId.value = null;
   objectId.value = null;
 }
@@ -87,11 +91,12 @@ function resetFilters() {
 const filterParams = computed(() => new URLSearchParams(registry.value ? {
   activeOnly: activeOnly.value ? '1' : '0',
   unpaidOnly: unpaidOnly.value ? '1' : '0',
-  periodMonth: periodMonth.value,
+  ...(periodMonth.value ? { periodMonth: periodMonth.value } : { allPeriods: '1' }),
+  ...(accrualType.value ? { accrualType: accrualType.value } : {}),
   ...(renterId.value ? { renterId: String(renterId.value) } : {}),
   ...(objectId.value ? { objectId: String(objectId.value) } : {}),
 } : {}));
-const exportableColumns = new Set(['objectName', 'renterName', 'periodMonth', 'amount', 'payment']);
+const exportableColumns = new Set(['objectName', 'renterName', 'accrualType', 'periodMonth', 'amount', 'payment', 'remainingAmount']);
 const visibleExportColumns = ref<string[] | null>(null);
 const exportEndpoint = computed(() => {
   const params = new URLSearchParams(filterParams.value);
@@ -124,6 +129,16 @@ const discountRubles = new Intl.NumberFormat('ru-RU', {
   minimumFractionDigits: 2,
   maximumFractionDigits: 2,
 });
+const accrualTypeLabels = {
+  rent: 'Аренда',
+  utility: 'Коммуналка',
+  securityDeposit: 'Обеспечительный платёж',
+} satisfies Record<ContractAccrualType, string>;
+const utilityDebt = {
+  unpaid: { label: 'Да', color: 'red' },
+  partial: { label: 'Да', color: 'orange' },
+  paid: { label: 'Нет', color: 'green' },
+} as const;
 const columns = computed<TableColumn<ContractAccrual>[]>(() => [
   ...(registry.value
     ? [
@@ -140,15 +155,17 @@ const columns = computed<TableColumn<ContractAccrual>[]>(() => [
         },
       ]
     : []),
+  { key: 'accrualType', label: 'Тип начисления', value: (row) => accrualTypeLabels[row.accrualType] },
   {
     key: 'periodMonth',
     label: 'Назначение',
-    value: (row) => row.isSecurityDeposit
-      ? 'Обеспечительный платёж'
-      : (row.utility ? 'Коммуналка за ' : 'Аренда за ') + period(row.periodMonth),
+    value: (row) => row.accrualType === 'securityDeposit'
+      ? accrualTypeLabels[row.accrualType]
+      : accrualTypeLabels[row.accrualType] + ' за ' + period(row.periodMonth),
   },
   { key: 'amount', label: 'Начислено' },
   { key: 'payment', label: 'Оплачено' },
+  { key: 'remainingAmount', label: 'Долг' },
 ]);
 const hasActions = computed(() => canRecordPayment.value || canCorrect.value);
 let controller: AbortController | undefined;
@@ -431,7 +448,7 @@ async function load(nextPage = page.value) {
 
 defineExpose({ reload: load });
 
-watch([activeOnly, unpaidOnly, periodMonth, renterId, objectId], () => void load(1));
+watch([activeOnly, unpaidOnly, periodMonth, accrualType, renterId, objectId], () => void load(1));
 onMounted(() => load());
 onBeforeUnmount(() => {
   controller?.abort();
@@ -487,7 +504,7 @@ onBeforeUnmount(() => {
         class="w-100"
       >
         <div class="row g-3 align-items-end">
-          <div class="col-12 col-sm-6 col-lg-3">
+          <div class="col-12 col-sm-6 col-xl-2">
             <label
               for="accrual-period-filter"
               class="form-label"
@@ -499,6 +516,9 @@ onBeforeUnmount(() => {
               v-model="periodMonth"
               class="form-select"
             >
+              <option value="">
+                Все периоды
+              </option>
               <option
                 v-for="option in periods"
                 :key="option"
@@ -508,7 +528,31 @@ onBeforeUnmount(() => {
               </option>
             </select>
           </div>
-          <div class="col-12 col-sm-6 col-lg">
+          <div class="col-12 col-sm-6 col-xl">
+            <label
+              for="accrual-type-filter"
+              class="form-label"
+            >
+              Тип начисления
+            </label>
+            <select
+              id="accrual-type-filter"
+              v-model="accrualType"
+              class="form-select"
+            >
+              <option value="">
+                Все типы
+              </option>
+              <option
+                v-for="(label, value) in accrualTypeLabels"
+                :key="value"
+                :value="value"
+              >
+                {{ label }}
+              </option>
+            </select>
+          </div>
+          <div class="col-12 col-sm-6 col-xl">
             <ReferenceSelect
               id="accrual-renter-filter"
               v-model="renterId"
@@ -519,7 +563,7 @@ onBeforeUnmount(() => {
               :validate-on-blur="false"
             />
           </div>
-          <div class="col-12 col-sm-6 col-lg">
+          <div class="col-12 col-sm-6 col-xl">
             <ReferenceSelect
               id="accrual-object-filter"
               v-model="objectId"
@@ -530,7 +574,7 @@ onBeforeUnmount(() => {
               :validate-on-blur="false"
             />
           </div>
-          <div class="col-12 col-lg-auto">
+          <div class="col-12 col-xl-auto">
             <div
               class="d-grid gap-2 border-start ps-3"
               role="group"
@@ -685,6 +729,28 @@ onBeforeUnmount(() => {
         </template>
         <template v-else>
           —
+        </template>
+      </template>
+      <template v-else-if="column.key === 'remainingAmount'">
+        <template v-if="row.utility">
+          <Badge
+            v-if="row.utility.status !== 'cancelled'"
+            :color="utilityDebt[row.utility.status].color"
+          >
+            {{ utilityDebt[row.utility.status].label }}
+          </Badge>
+          <template v-else>
+            —
+          </template>
+        </template>
+        <Badge
+          v-else-if="compareDecimal(row.remainingAmount, '0') <= 0"
+          color="green"
+        >
+          Нет
+        </Badge>
+        <template v-else>
+          {{ rubles.format(row.remainingAmount) }}
         </template>
       </template>
       <Badge

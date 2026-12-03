@@ -1276,6 +1276,10 @@ nelmio_api_doc:
               type: integer
             pageSize:
               type: integer
+        ContractAccrualType:
+          type: string
+          enum: [rent, utility, securityDeposit]
+          description: 'Тип начисления: аренда, коммуналка или обеспечительный платёж.'
         ContractAccrualList:
           type: object
           required: [items, total, page, pageSize, canRecordPayment, canCorrect, canAddAccrual, nextAccrualPeriod, availableAccrualPeriods]
@@ -1284,7 +1288,7 @@ nelmio_api_doc:
               type: array
               items:
                 type: object
-                required: [id, periodMonth, amount, utility, adjustment, isHoliday, isSecurityDeposit, depositCreditAmount, canCorrect, discount, contract, objectName, renterName, fullAccrual, remainingAmount, payment, payments, deletablePayments]
+                required: [id, periodMonth, accrualType, amount, utility, adjustment, isHoliday, isSecurityDeposit, depositCreditAmount, canCorrect, discount, contract, objectName, renterName, fullAccrual, remainingAmount, payment, payments, deletablePayments]
                 properties:
                   id:
                     type: integer
@@ -1292,6 +1296,8 @@ nelmio_api_doc:
                     type: string
                     format: date
                     example: '2026-12-01'
+                  accrualType:
+                    $ref: '#/components/schemas/ContractAccrualType'
                   amount:
                     type: string
                     nullable: true

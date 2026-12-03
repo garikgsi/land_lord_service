@@ -109,6 +109,11 @@ class ContractAccrual
         return $this->amount;
     }
 
+    public function getAccrualType(): ContractAccrualType
+    {
+        return ContractAccrualType::classify($this->isSecurityDeposit, $this->utilityStatus);
+    }
+
     public function setAmount(string $amount): void
     {
         $this->amount = $amount;

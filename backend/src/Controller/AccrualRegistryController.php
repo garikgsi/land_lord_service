@@ -21,11 +21,14 @@ use Symfony\Component\Security\Http\Attribute\CurrentUser;
 final class AccrualRegistryController extends AbstractController
 {
     #[Route('/api/accruals', methods: ['GET'])]
-    #[OA\Get(description: 'Начисления всех договоров. Сортировка по убыванию месяца и разницы между действующим начислением и суммой активных оплат.', summary: 'Реестр начислений')]
+    #[OA\Get(description: 'Начисления всех договоров. Сортировка по умолчанию идёт по убыванию месяца и разницы между действующим начислением и суммой активных оплат.', summary: 'Реестр начислений')]
     #[OA\Parameter(name: 'activeOnly', description: 'Действующие договоры на текущую дату в Москве', in: 'query', schema: new OA\Schema(type: 'boolean', default: true))]
     #[OA\Parameter(name: 'unpaidOnly', description: 'Начисления с положительным остатком, неоплаченная и частично оплаченная коммуналка', in: 'query', schema: new OA\Schema(type: 'boolean', default: true))]
     #[OA\Parameter(name: 'debtOnly', description: 'Положительный остаток с 5-го числа месяца начисления. Применяется при отсутствии unpaidOnly.', in: 'query', deprecated: true, schema: new OA\Schema(type: 'boolean'))]
     #[OA\Parameter(name: 'periodMonth', description: 'Первое число месяца начисления, по умолчанию текущий месяц в Москве', in: 'query', schema: new OA\Schema(type: 'string', format: 'date'))]
+    #[OA\Parameter(name: 'allPeriods', description: 'Убрать ограничение по месяцу, остальные фильтры применяются', in: 'query', schema: new OA\Schema(type: 'boolean', default: false))]
+    #[OA\Parameter(name: 'accrualType', description: 'Показать начисления выбранного типа', in: 'query', schema: new OA\Schema(ref: '#/components/schemas/ContractAccrualType'))]
+    #[OA\Parameter(name: 'sort', description: 'Для сортировки по типу используйте accrualType, по долгу — remainingAmount. Префикс «-» задаёт убывание. При сортировке по долгу коммунальные начисления идут после денежных.', in: 'query', schema: new OA\Schema(type: 'string'))]
     #[OA\Parameter(name: 'renterId', in: 'query', schema: new OA\Schema(type: 'integer', minimum: 1))]
     #[OA\Parameter(name: 'objectId', in: 'query', schema: new OA\Schema(type: 'integer', minimum: 1))]
     #[OA\Response(response: 200, description: 'Начисления', content: new OA\JsonContent(ref: '#/components/schemas/ContractAccrualList'))]
@@ -42,6 +45,9 @@ final class AccrualRegistryController extends AbstractController
 
     #[Route('/api/accruals/export', methods: ['GET'])]
     #[OA\Get(description: 'Все начисления по тем же фильтрам и в том же порядке, что в реестре. Параметр page не ограничивает выгрузку.', summary: 'Скачать начисления в Excel')]
+    #[OA\Parameter(name: 'allPeriods', description: 'Убрать ограничение по месяцу, остальные фильтры применяются', in: 'query', schema: new OA\Schema(type: 'boolean', default: false))]
+    #[OA\Parameter(name: 'accrualType', description: 'Выгрузить начисления выбранного типа', in: 'query', schema: new OA\Schema(ref: '#/components/schemas/ContractAccrualType'))]
+    #[OA\Parameter(name: 'columns', description: 'Столбцы через запятую. Для «Тип начисления» используйте accrualType, для «Долг» — remainingAmount.', in: 'query', schema: new OA\Schema(type: 'string'))]
     #[OA\Response(response: 200, description: 'Файл Excel', content: new OA\MediaType(mediaType: ExcelWorkbook::MEDIA_TYPE, schema: new OA\Schema(type: 'string', format: 'binary')))]
     public function export(
         #[CurrentUser]

@@ -36,18 +36,21 @@ interface ContractAccrualDetails {
 export type UtilityAccrualStatus = 'unpaid' | 'partial' | 'paid' | 'cancelled';
 
 export interface UtilityContractAccrual extends ContractAccrualDetails {
+  accrualType: 'utility';
   utility: { status: UtilityAccrualStatus; canRecordPayment: boolean; canCancel: boolean };
   amount: null;
   remainingAmount: null;
 }
 
 export interface MonetaryContractAccrual extends ContractAccrualDetails {
+  accrualType: 'rent' | 'securityDeposit';
   utility: null;
   amount: `${number}`;
   remainingAmount: `${number}`;
 }
 
 export type ContractAccrual = MonetaryContractAccrual | UtilityContractAccrual;
+export type ContractAccrualType = ContractAccrual['accrualType'];
 
 export interface ContractAccrualList extends RegistryList<ContractAccrual> {
   canAddAccrual: boolean;

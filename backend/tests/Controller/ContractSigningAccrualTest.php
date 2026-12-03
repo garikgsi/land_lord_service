@@ -107,9 +107,13 @@ final class ContractSigningAccrualTest extends WebTestCase
         $director = $this->token('ROLE_DIRECTOR');
         $read = fn (): array => $this->call('GET', $path.'/accruals', token: $director);
         $items = array_column($read()['items'], null, 'isSecurityDeposit');
+        self::assertSame('rent', $items[0]['accrualType']);
+        self::assertSame('securityDeposit', $items[1]['accrualType']);
         $deposit = $path.'/accruals/'.$items[1]['id'];
         $rent = $path.'/accruals/'.$items[0]['id'];
         $scope = '&objectId='.$body['objectId'];
+        $depositFilter = $this->call('GET', '/api/accruals?allPeriods=1&accrualType=securityDeposit'.$scope);
+        self::assertSame([$items[1]['id']], array_column($depositFilter['items'], 'id'));
         $immediateDebt = $this->call('GET', '/api/accruals?debtOnly=1'.$scope)['items'];
         self::assertSame([true], array_column($immediateDebt, 'isSecurityDeposit'));
         $futurePath = '/api/accruals?periodMonth=2027-03-01'.$scope;
@@ -135,6 +139,13 @@ final class ContractSigningAccrualTest extends WebTestCase
         self::assertEquals(0, $historical['available']);
 
         $depositState = array_column($current['items'], null, 'isSecurityDeposit')[1];
+        $ascending = $this->call('GET', $path.'/accruals?sort=remainingAmount', token: $director);
+        $descending = $this->call('GET', $path.'/accruals?sort=-remainingAmount', token: $director);
+        self::assertSame([$rentState['id'], $depositState['id']], array_column($ascending['items'], 'id'));
+        self::assertSame([$depositState['id'], $rentState['id']], array_column($descending['items'], 'id'));
+        $registry = $this->call('GET', '/api/accruals?allPeriods=1&sort=remainingAmount'.$scope, token: $director);
+        self::assertSame(array_column($ascending['items'], 'id'), array_column($registry['items'], 'id'));
+        self::assertSame(array_column($ascending['items'], 'remainingAmount'), array_column($registry['items'], 'remainingAmount'));
         $this->call('DELETE', $deposit.'/payments/'.$depositState['payments'][0]['id'], token: $director);
         self::assertResponseStatusCodeSame(409);
         $this->clock->sleep(1);
@@ -288,6 +299,37 @@ final class ContractSigningAccrualTest extends WebTestCase
         $utilities = array_values(array_filter($items, static fn (array $row): bool => null !== $row['utility']));
         self::assertSame(['2027-02-01', '2027-01-01'], array_column($utilities, 'periodMonth'));
         self::assertSame([null, null], array_column($utilities, 'amount'));
+        self::assertSame(['utility', 'utility'], array_column($utilities, 'accrualType'));
+        $sorted = $this->call('GET', $contract.'/accruals?sort=remainingAmount')['items'];
+        self::assertSame(array_column($utilities, 'id'), array_column(array_slice($sorted, -2), 'id'));
+
+        $registry = '?objectId='.$body['objectId'].'&unpaidOnly=0';
+        $currentUtility = $this->call('GET', '/api/accruals'.$registry.'&accrualType=utility');
+        self::assertSame([$utilities[0]['id']], array_column($currentUtility['items'], 'id'));
+        $allUtility = $this->call('GET', '/api/accruals'.$registry.'&accrualType=utility&allPeriods=1');
+        self::assertSame(array_column($utilities, 'id'), array_column($allUtility['items'], 'id'));
+        $allRent = $this->call('GET', '/api/accruals'.$registry.'&accrualType=rent&allPeriods=1');
+        self::assertSame(['rent', 'rent'], array_column($allRent['items'], 'accrualType'));
+        $byType = $this->call('GET', '/api/accruals'.$registry.'&allPeriods=1&sort=accrualType');
+        self::assertSame(['rent', 'rent', 'utility', 'utility'], array_column($byType['items'], 'accrualType'));
+
+        $this->client->request('GET', '/api/accruals/export'.$registry.'&accrualType=utility&allPeriods=1&columns=accrualType,remainingAmount&page=2', server: ['HTTP_AUTHORIZATION' => 'Bearer '.$this->token]);
+        self::assertResponseIsSuccessful();
+        $file = tempnam(sys_get_temp_dir(), 'test-accruals-xlsx-');
+        try {
+            file_put_contents($file, $this->client->getInternalResponse()->getContent());
+            $zip = new \ZipArchive();
+            self::assertTrue($zip->open($file));
+            $sheet = $zip->getFromName('xl/worksheets/sheet1.xml');
+            $zip->close();
+            self::assertStringContainsString('>Тип начисления<', $sheet);
+            self::assertSame(2, substr_count($sheet, '>Коммуналка<'));
+            self::assertStringContainsString('>Долг<', $sheet);
+            self::assertSame(2, substr_count($sheet, '>Да<'));
+            self::assertStringNotContainsString('>Назначение<', $sheet);
+        } finally {
+            unlink($file);
+        }
 
         $updated = $this->call('PUT', $contract, [...$body, 'utilityPayment' => 'independent']);
         self::assertResponseIsSuccessful();
