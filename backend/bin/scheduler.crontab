@@ -1,0 +1,2 @@
+# Launch one Symfony worker and recover it if it exits.
+*/10 * * * * * * sh /app/bin/scheduler-cron worker

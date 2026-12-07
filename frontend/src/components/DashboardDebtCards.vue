@@ -17,7 +17,7 @@ const month = new Intl.DateTimeFormat('ru-RU', { month: 'long', year: 'numeric',
 const day = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 
 const debtPeriod = computed(() => props.summary.periodMonth
-  ? 'на ' + month.format(new Date(props.summary.periodMonth))
+  ? month.format(new Date(props.summary.periodMonth))
   : 'За все периоды');
 const receiptPeriod = computed(() => month.format(new Date(props.summary.paymentMonth)));
 const hasDebt = computed(() => compareDecimal(props.summary.remaining, '0') > 0);

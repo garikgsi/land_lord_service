@@ -259,12 +259,30 @@ Python нужен только для тестов скрипта, не для �
 docker compose --env-file .env.production -f compose.production.yaml exec -T --user www-data php php < backend/bin/check-fileable-storage.php
 ```
 
-## Фоновые уведомления
+## Фоновые начисления и уведомления
 
 Сервис Compose `notifications` использует тот же production-образ PHP. Скрипт
 `bin/deploy` останавливает его до дампа и миграций и запускает после готовности web.
-При сбое обновления worker остаётся остановленным вместе с web. На хосте cron
-не требуется: генерация и обработка очереди выполняются раз в минуту.
+При сбое обновления сервис остаётся остановленным вместе с web.
+
+Cron внутри контейнера запускает один воркер Symfony `messenger:consume scheduler_default`
+и восстанавливает его, если процесс завершится. Записи в системном cron хоста
+не нужны. Все периодические задания регистрируются в
+`backend/src/Scheduler/ApplicationSchedule.php`.
+
+Воркер вызывает три существующие команды Symfony. Генерация уведомлений и
+обработка очереди идут раз в минуту. Начисления проверяются при старте
+воркера, при наступлении нового месяца по Москве и каждую минуту после ошибки
+до успешного расчёта. После простоя восполняются пропуски только текущего
+месяца. Команды доступны для ручного запуска из PHP-контейнера.
+
+Проверить расписание и журнал сервиса можно после выкладки.
+
+```sh
+docker compose --env-file .env.production -f compose.production.yaml exec -T notifications php bin/console debug:scheduler
+docker compose --env-file .env.production -f compose.production.yaml logs --tail 40 notifications
+```
+
 По умолчанию включён только DB-канал. Для email добавьте в production env:
 
 ```dotenv

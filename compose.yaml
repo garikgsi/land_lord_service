@@ -29,7 +29,8 @@ services:
       context: .
       dockerfile: Dockerfile
     working_dir: /app
-    command: [sh, bin/notifications-worker]
+    init: true
+    command: [sh, bin/scheduler-cron]
     restart: unless-stopped
     environment: *application_environment
     volumes:

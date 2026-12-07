@@ -762,6 +762,43 @@ final readonly class ContractAccrualService
         return [$canAddRent, $canAddUtility, $utilityRequired];
     }
 
+    public function postMonthlyAccruals(): int
+    {
+        $month = $this->today()->modify('first day of this month');
+        $periodMonth = $month->format('Y-m-d');
+        if ($periodMonth < self::ACCOUNTING_START) {
+            return 0;
+        }
+
+        $connection = $this->em->getConnection();
+        $accruals = $this->accrualMonthJoins(':month');
+        [$canAddRent, $canAddUtility] = $this->accrualMonthRules(':month', ':month_end');
+        $contractIds = $connection->fetchFirstColumn(
+            <<<SQL
+                SELECT contract.id FROM contracts contract
+                $accruals
+                WHERE contract.is_signed AND NOT contract.is_deleted
+                    AND contract.contract_date <= :month_end
+                    AND LEAST(contract.expiry_date, contract.annulment_date) >= :month
+                    AND contract.contract_date <= LEAST(contract.expiry_date, contract.annulment_date)
+                    AND ($canAddRent OR $canAddUtility)
+                ORDER BY contract.id
+                SQL,
+            ['month' => $periodMonth, 'month_end' => $month->modify('last day of this month')->format('Y-m-d')],
+        );
+
+        $count = 0;
+        foreach ($contractIds as $contractId) {
+            $count += $connection->transactional(function () use ($contractId, $month): int {
+                $contract = $this->em->find(Contract::class, (int) $contractId, LockMode::PESSIMISTIC_WRITE);
+
+                return null === $contract ? 0 : $this->postMissingAccruals($contract, $month, null, scheduled: true);
+            });
+        }
+
+        return $count;
+    }
+
     public function addAccrual(Contract $contract, string $periodMonth, User $actor): void
     {
         if (!$this->isAccountantDirectorOrSuperAdmin($actor)) {
@@ -772,41 +809,58 @@ final readonly class ContractAccrualService
             if ($contract->isDeleted()) {
                 throw new NotFoundHttpException('Договор не найден.');
             }
-            $month = $this->manualAccrualMonths($contract, $periodMonth)[0] ?? null;
-            if (null === $month || (!$month['can_add_rent'] && !$month['can_add_utility'])) {
+            $month = new \DateTimeImmutable($periodMonth, new \DateTimeZone(self::TIME_ZONE));
+            if (0 === $this->postMissingAccruals($contract, $month, $actor, scheduled: false)) {
                 throw new ConflictHttpException('Выбранный период недоступен. Обновите список начислений.');
             }
-
-            if ($month['can_add_rent']) {
-                $period = $this->rentPeriod(
-                    new \DateTimeImmutable($periodMonth),
-                    $this->rentStart($contract->getContractDate(), $contract->getHolidayUntil()),
-                    $contract->getEffectiveEnd(),
-                    $contract->getMonthlyPayment(),
-                );
-                if (null !== $month['utility_status'] && UtilityAccrualStatus::Cancelled->value !== $month['utility_status']) {
-                    $period['amount'] = bcround($contract->getMonthlyPayment(), 2);
-                }
-                $this->postRentAccrual($contract, $period, $actor);
-            }
-
-            if ($month['can_add_utility']) {
-                $this->postUtilityAccrual(
-                    $contract,
-                    $periodMonth,
-                    $month['period_start'],
-                    $month['period_end'],
-                    $month['is_holiday'],
-                    $actor,
-                );
-            }
         });
+    }
+
+    /** Called with the contract locked. */
+    private function postMissingAccruals(Contract $contract, \DateTimeImmutable $month, ?User $actor, bool $scheduled): int
+    {
+        $periodMonth = $month->format('Y-m-d');
+        $available = $this->accrualMonths($contract, $periodMonth)[0] ?? null;
+        if (null === $available) {
+            return 0;
+        }
+
+        $count = 0;
+        if ($available['can_add_rent']) {
+            $rate = $contract->getMonthlyPayment();
+            if ($scheduled) {
+                $rate = $this->monthlyRateAt($contract->getId(), $month, $rate);
+            }
+            $period = $this->rentPeriod(
+                $month,
+                $this->rentStart($contract->getContractDate(), $contract->getHolidayUntil()),
+                $contract->getEffectiveEnd(),
+                $rate,
+            );
+            if (null !== $available['utility_status'] && UtilityAccrualStatus::Cancelled->value !== $available['utility_status']) {
+                $period['amount'] = bcround($rate, 2);
+            }
+            $count += (int) $this->postRentAccrual($contract, $period, $actor);
+        }
+
+        if ($available['can_add_utility']) {
+            $count += (int) $this->postUtilityAccrual(
+                $contract,
+                $periodMonth,
+                $available['period_start'],
+                $available['period_end'],
+                $available['is_holiday'],
+                $actor,
+            );
+        }
+
+        return $count;
     }
 
     private function accrualPeriodOptions(Contract $contract): array
     {
         $periods = [];
-        foreach ($this->manualAccrualMonths($contract) as $month) {
+        foreach ($this->accrualMonths($contract) as $month) {
             if ($month['can_add_rent'] || $month['can_add_utility']) {
                 $periods[] = $month['month'];
             }
@@ -834,7 +888,7 @@ final readonly class ContractAccrualService
      *     period_start: string, period_end: string, is_holiday: bool
      * }>
      */
-    private function manualAccrualMonths(Contract $contract, ?string $selectedMonth = null): array
+    private function accrualMonths(Contract $contract, ?string $selectedMonth = null): array
     {
         $start = $contract->getContractDate();
         $end = $contract->getEffectiveEnd();
@@ -1199,13 +1253,19 @@ final readonly class ContractAccrualService
         }
 
         $period = new \DateTimeImmutable($accrual['period_month'], new \DateTimeZone(self::TIME_ZONE));
-        $version = $this->history->stateAt(Contract::class, $contractId, $period);
-        // A late signature may leave no signed version on the first day of the month.
-        $monthlyPayment = ($version['is_signed'] ?? false) ? (string) $version['monthly_payment'] : $accrual['base_rate'];
+        $monthlyPayment = $this->monthlyRateAt($contractId, $period, $accrual['base_rate']);
         $start = new \DateTimeImmutable($accrual['base_start'], $period->getTimezone());
         $end = new \DateTimeImmutable($accrual['base_end'], $period->getTimezone());
 
         return ['amount' => $this->periodAmount($start, $end, $monthlyPayment), 'monthlyPayment' => $monthlyPayment];
+    }
+
+    private function monthlyRateAt(int $contractId, \DateTimeImmutable $month, string $fallback): string
+    {
+        $version = $this->history->stateAt(Contract::class, $contractId, $month);
+
+        // A late signature may leave no signed version on the first day of the month.
+        return ($version['is_signed'] ?? false) ? (string) $version['monthly_payment'] : $fallback;
     }
 
     private function discount(string $previous, string $amount): array
@@ -1332,8 +1392,9 @@ final readonly class ContractAccrualService
 
     private function rentPeriod(\DateTimeImmutable $month, \DateTimeImmutable $start, \DateTimeImmutable $end, string $monthlyPayment): array
     {
-        $periodStart = max($start, $month);
-        $periodEnd = min($end, $month->modify('last day of this month'));
+        $zone = $month->getTimezone();
+        $periodStart = max(new \DateTimeImmutable($start->format('Y-m-d'), $zone), $month);
+        $periodEnd = min(new \DateTimeImmutable($end->format('Y-m-d'), $zone), $month->modify('last day of this month'));
 
         return [
             'periodMonth' => $month->format('Y-m-d'),
@@ -1430,7 +1491,7 @@ final readonly class ContractAccrualService
         string $periodEnd,
         bool $isHoliday,
         ?User $actor,
-    ): void {
+    ): bool {
         $inserted = $this->em->getConnection()->executeStatement(
             'INSERT INTO contract_accruals (contract_id, period_month, period_start, period_end, is_holiday, utility_status) VALUES (?, ?, ?, ?, ?::boolean, ?) ON CONFLICT DO NOTHING',
             [$contract->getId(), $periodMonth, $periodStart, $periodEnd, $isHoliday ? 'true' : 'false', UtilityAccrualStatus::Unpaid->value],
@@ -1443,5 +1504,7 @@ final readonly class ContractAccrualService
                 $periodMonth,
             ));
         }
+
+        return $inserted > 0;
     }
 }

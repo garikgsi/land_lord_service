@@ -16,9 +16,11 @@ use App\Event\ContractHistoryEvent;
 use App\Service\ContractPaymentService;
 use Doctrine\DBAL\Connection;
 use Doctrine\ORM\EntityManagerInterface;
+use Symfony\Bundle\FrameworkBundle\Console\Application;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 use Symfony\Component\Clock\MockClock;
+use Symfony\Component\Console\Tester\CommandTester;
 use Symfony\Component\EventDispatcher\EventDispatcher;
 
 final class ContractSigningAccrualTest extends WebTestCase
@@ -604,6 +606,123 @@ final class ContractSigningAccrualTest extends WebTestCase
         self::assertNotContains('2027-02-01', $this->call('GET', $path, token: $accountant)['availableAccrualPeriods']);
         $this->call('POST', $path, ['periodMonth' => '2027-02-01'], $accountant);
         self::assertResponseStatusCodeSame(409);
+    }
+
+    public function testMonthlyWorkerUsesMoscowMonthAndOnlyFillsThatMonth(): void
+    {
+        $this->clock->modify('2027-01-31 23:59:59');
+        $create = function (array $overrides): int {
+            $body = [...$this->body(),
+                'contractDate' => '2027-02-10',
+                'expiryDate' => '2027-02-28',
+                'monthlyPayment' => '10000.01',
+                ...$overrides,
+            ];
+            $preview = $this->call('POST', '/api/contracts/signing-preview', [...$body, 'isSigned' => true]);
+            self::assertResponseIsSuccessful();
+            $signed = $this->call('POST', '/api/contracts', [...$body, 'isSigned' => true, 'signingConfirmation' => $preview['confirmation']]);
+            self::assertResponseStatusCodeSame(201);
+
+            return $signed['id'];
+        };
+        $current = $create(['utilityPayment' => 'variable', 'securityPayment' => '500']);
+        $next = $create(['contractDate' => '2027-03-01', 'expiryDate' => '2027-03-31']);
+        $draft = $this->call('POST', '/api/contracts', [...$this->body(), 'contractDate' => '2027-02-01']);
+        self::assertResponseStatusCodeSame(201);
+        $db = $this->em->getConnection();
+        $past = $create(['contractDate' => '2026-12-01', 'expiryDate' => '2026-12-31']);
+        $db->delete('contract_accruals', ['contract_id' => $past]);
+        $rows = fn (int $id): array => $db->fetchAllAssociative(
+            'SELECT id, period_month, period_start, period_end, amount::text, utility_status, is_security_deposit
+             FROM contract_accruals WHERE contract_id = ? ORDER BY id',
+            [$id],
+        );
+
+        $command = new CommandTester((new Application(self::$kernel))->find('app:accruals:monthly'));
+        $deposit = $rows($current);
+        self::assertSame([true], array_column($deposit, 'is_security_deposit'));
+        self::assertSame(0, $command->execute([]));
+        self::assertSame($deposit, $rows($current));
+        self::assertSame([], $rows($past));
+
+        $this->clock->sleep(1);
+        self::assertSame(0, $command->execute([]));
+        $posted = $rows($current);
+        self::assertSame($deposit[0], $posted[0]);
+        self::assertSame([true, false, false], array_column($posted, 'is_security_deposit'));
+        self::assertSame(['2027-02-01', '2027-02-01'], array_column(array_slice($posted, 1), 'period_month'));
+        self::assertSame(['2027-02-10', '2027-02-10'], array_column(array_slice($posted, 1), 'period_start'));
+        self::assertSame(['2027-02-28', '2027-02-28'], array_column(array_slice($posted, 1), 'period_end'));
+        self::assertSame('6785.72', $posted[1]['amount']);
+        self::assertSame('unpaid', $posted[2]['utility_status']);
+        self::assertSame([], $rows($draft['id']));
+        self::assertSame([], $rows($past));
+        self::assertSame([], $rows($next));
+
+        $this->clock->modify('2027-02-28 12:00:00');
+        self::assertSame(0, $command->execute([]));
+        self::assertSame($posted, $rows($current));
+    }
+
+    public function testMonthlyWorkerKeepsCorrectionsAndCancelledUtilityAndUsesTheRateAtMonthStart(): void
+    {
+        $db = $this->em->getConnection();
+        $this->clock->modify('2026-12-07 12:00:00');
+        $create = function (string $start = '2026-12-01') use ($db): int {
+            $body = [...$this->body(), 'contractDate' => $start, 'utilityPayment' => 'variable'];
+            $draft = $this->call('POST', '/api/contracts', $body);
+            self::assertResponseStatusCodeSame(201);
+            $db->update('contracts', ['is_signed' => 'true'], ['id' => $draft['id']]);
+
+            return $draft['id'];
+        };
+        $utilityOnly = $create('2026-12-15');
+        $discounted = $create();
+        $cancelled = $create();
+        $month = '2026-12-01';
+        $db->executeStatement(
+            <<<'SQL'
+                INSERT INTO contracts_history
+                SELECT (jsonb_populate_record(NULL::contracts_history,
+                    to_jsonb(c) || jsonb_build_object('monthly_payment', 12500,
+                        'valid_from', '2026-11-29 21:00:00'::timestamp,
+                        'valid_to', '2026-12-02 00:00:00'::timestamp))).*
+                FROM contracts c WHERE c.id = ?
+                SQL,
+            [$utilityOnly],
+        );
+        $utilityId = $db->fetchOne(
+            "INSERT INTO contract_accruals (contract_id, period_month, period_start, period_end, utility_status)
+             VALUES (?, ?, '2026-12-15', '2026-12-31', 'partial') RETURNING id",
+            [$utilityOnly, $month],
+        );
+        $rentId = $db->fetchOne(
+            "INSERT INTO contract_accruals (contract_id, period_month, period_start, period_end, monthly_payment, amount)
+             VALUES (?, ?, ?, '2026-12-31', 10000, 10000) RETURNING id",
+            [$discounted, $month, $month],
+        );
+        $director = $this->token('ROLE_DIRECTOR');
+        $this->call('POST', "/api/contracts/$discounted/accruals/$rentId/corrections", ['type' => 'discount', 'amount' => '0', 'expectedAmount' => '10000'], $director);
+        self::assertResponseStatusCodeSame(204);
+        static::getContainer()->get('event_dispatcher')->dispatch(new ContractHistoryEvent(
+            $cancelled,
+            ContractHistoryAction::UtilityAccrualCancelled,
+            null,
+            $month,
+        ));
+
+        $command = new CommandTester((new Application(self::$kernel))->find('app:accruals:monthly'));
+        self::assertSame(0, $command->execute([]));
+        $list = fn (int $id): array => array_column($this->call('GET', "/api/contracts/$id/accruals?periodMonth=$month", token: $director)['items'], null, 'accrualType');
+        $utilityOnlyRows = $list($utilityOnly);
+        self::assertSame('12500.00', $utilityOnlyRows['rent']['amount']);
+        self::assertSame((int) $utilityId, $utilityOnlyRows['utility']['id']);
+        self::assertSame('partial', $utilityOnlyRows['utility']['utility']['status']);
+        $discountedRows = $list($discounted);
+        self::assertSame((int) $rentId, $discountedRows['rent']['id']);
+        self::assertSame('0', $discountedRows['rent']['amount']);
+        self::assertSame('unpaid', $discountedRows['utility']['utility']['status']);
+        self::assertSame(['rent'], array_keys($list($cancelled)));
     }
 
     public function testDraftAndTheMonthAfterTheEffectiveEndAreUnavailable(): void

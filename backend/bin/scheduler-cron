@@ -1,0 +1,35 @@
+#!/bin/sh
+set -eu
+
+if [ "${1:-}" = worker ]; then
+    # The worker inherits the lock descriptor and keeps it until exit.
+    exec 9>"$SCHEDULER_RUNTIME_DIR/worker.lock"
+    flock -n 9 || exit 0
+    php /app/bin/console messenger:consume scheduler_default --no-interaction &
+    printf '%s\n' "$!" > "$SCHEDULER_RUNTIME_DIR/worker.pid"
+    exit 0
+fi
+
+SCHEDULER_RUNTIME_DIR=$(mktemp -d)
+export SCHEDULER_RUNTIME_DIR
+supercronic -quiet -no-reap -passthrough-logs /app/bin/scheduler.crontab &
+cron_pid=$!
+
+shutdown() {
+    kill -TERM "$cron_pid" 2>/dev/null || true
+    wait "$cron_pid" 2>/dev/null || true
+    if [ -f "$SCHEDULER_RUNTIME_DIR/worker.pid" ] && ! flock -n "$SCHEDULER_RUNTIME_DIR/worker.lock" true; then
+        read -r worker_pid < "$SCHEDULER_RUNTIME_DIR/worker.pid"
+        kill -TERM "$worker_pid" 2>/dev/null || true
+        while kill -0 "$worker_pid" 2>/dev/null; do
+            sleep 1
+        done
+    fi
+    rm -f "$SCHEDULER_RUNTIME_DIR/worker.pid" "$SCHEDULER_RUNTIME_DIR/worker.lock"
+    rmdir "$SCHEDULER_RUNTIME_DIR"
+}
+
+trap 'shutdown; exit 0' TERM INT
+wait "$cron_pid" || exit_code=$?
+shutdown
+exit "${exit_code:-0}"

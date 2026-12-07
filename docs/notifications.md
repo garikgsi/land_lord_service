@@ -112,8 +112,9 @@ NOTIFICATION_CHANNELS=db,email и NOTIFICATION_EMAIL_ENABLED=1.
 
 ## Запуск
 
-Docker Compose содержит сервис notifications с backend/bin/notifications-worker.
-Он запускает генератор и доставку раз в минуту. Отдельный cron на хосте не нужен.
+В сервисе Compose `notifications` внутренний cron запускает воркер Symfony Scheduler.
+Расписание `backend/src/Scheduler/ApplicationSchedule.php` запускает генерацию и доставку
+раз в минуту. Состояние расписания показывает `php bin/console debug:scheduler`.
 
 Локально после миграций:
 

@@ -37,7 +37,8 @@ services:
   notifications:
     image: ${COMPOSE_PROJECT_NAME:-landlordservice-prod}-php:production
     user: www-data
-    command: [sh, bin/notifications-worker]
+    init: true
+    command: [sh, bin/scheduler-cron]
     restart: unless-stopped
     environment: *application_environment
     depends_on:
