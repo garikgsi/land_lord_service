@@ -69,12 +69,14 @@ const summaryCells = computed(() => {
   if (!values) return [];
 
   const cells = visibleColumns.value.map((column, index) => {
-    const value = values[column.key];
+    const summary = values[column.key];
+    const value = typeof summary === 'string' ? summary : summary?.value;
     const first = index === 0;
 
     return {
       key: column.key,
       value,
+      valueClass: typeof summary === 'object' ? summary.valueClass : undefined,
       first,
       dataLabel: value === undefined ? undefined : column.label,
       classes: [
@@ -90,6 +92,11 @@ const summaryCells = computed(() => {
   const hasActionSummary = hasRowActions() && !!props.summary?.action;
 
   return hasActionSummary || cells.some(({ value }) => value !== undefined) ? cells : [];
+});
+const summaryActionLabel = computed(() => {
+  const action = props.summary?.action;
+
+  return action ? action.label + ' ' + action.value : undefined;
 });
 const columnOptions = computed(() => {
   const visible = new Set(visibleColumns.value.map((column) => column.key));
@@ -621,22 +628,24 @@ function rowKeydown(event: KeyboardEvent, row: T) {
               <div v-if="cell.first">
                 {{ summary.label }}
               </div>
-              {{ cell.value }}
+              <span
+                v-if="cell.value !== undefined"
+                :class="cell.valueClass"
+              >
+                {{ cell.value }}
+              </span>
             </div>
           </td>
           <td
             v-if="hasRowActions()"
             role="cell"
-            :class="{ 'data-table-summary-empty': !summary.action, 'text-end': summary.action }"
-            :data-label="summary.action?.label"
+            :class="{ 'data-table-summary-empty': !summary.action, 'data-table-summary-action text-end': summary.action }"
+            :aria-label="summaryActionLabel"
           >
             <div
               v-if="summary.action"
               class="data-table-cell"
             >
-              <span class="visually-hidden">
-                {{ summary.action.label }}
-              </span>
               <span :class="summary.action.valueClass">
                 {{ summary.action.value }}
               </span>

@@ -3,6 +3,7 @@ import useCreateNavigation from '../use/createNavigation';
 import { computed } from 'vue';
 import { RouterLink } from 'vue-router';
 import DataTable from './ui/DataTable.vue';
+import TableMoney from './ui/TableMoney.vue';
 import { entityColor } from '../store/colors';
 import Badge from './ui/Badge.vue';
 import ContractActions from './ContractActions.vue';
@@ -36,7 +37,7 @@ const rows = computed<LegalContractRow[]>(() =>
     squareLabel: item.space.square,
     statusLabel: contractStatusLabels[item.status],
     statusColor: contractStatusColors[item.status],
-    paymentLabel: item.monthlyPayment.replace('.', ',') + ' ₽',
+    paymentLabel: item.monthlyPayment,
     expiryLabel: item.effectiveEnd.split('-').reverse().join('.'),
     indexationLabel:
       (item.attentionDates?.indexation ?? item.increaseDate)?.split('-').reverse().join('.') ?? '—',
@@ -50,7 +51,7 @@ const columns = computed<TableColumn<LegalContractRow>[]>(() => [
   ...(props.showObject ? [{ key: 'objectLabel' as const, label: 'Объект' }] : []),
   { key: 'renterLabel', label: 'Арендатор' },
   { key: 'squareLabel', label: 'Площадь, м²' },
-  { key: 'paymentLabel', label: 'Аренда в месяц' },
+  { key: 'paymentLabel', label: 'Аренда в месяц, руб', class: 'text-end' },
   { key: 'expiryLabel', label: 'Конец договора' },
   { key: 'indexationLabel', label: 'Индексация' },
   { key: 'percentLabel', label: '% индексации' },
@@ -117,6 +118,10 @@ function rowRoute(row: LegalContractRow) {
       >
         {{ row.statusLabel }}
       </Badge>
+      <TableMoney
+        v-else-if="column.key === 'paymentLabel'"
+        :amount="row.paymentLabel"
+      />
       <ContractActions
         v-else-if="column.key === 'actions' && row.isSigned"
         :contract="row"

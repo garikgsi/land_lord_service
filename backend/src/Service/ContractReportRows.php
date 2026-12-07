@@ -14,9 +14,10 @@ final class ContractReportRows
         'interventionDate' => 'Дата вмешательства', 'reason' => 'Причина', 'contractNum' => 'Договор',
         'object' => 'Объект', 'space' => 'Помещение', 'partyLabel' => 'Арендатор / поставщик',
     ];
+    public const ACCRUAL_MONEY_HEADERS = ['amount' => 'Начислено, руб', 'payment' => 'Оплачено, руб', 'remainingAmount' => 'Долг, руб'];
     public const ACCRUAL_HEADERS = [
         'objectName' => 'Объект', 'renterName' => 'Арендатор', 'accrualType' => 'Тип начисления', 'periodMonth' => 'Период',
-        'amount' => 'Начислено', 'payment' => 'Оплачено', 'remainingAmount' => 'Долг',
+        ...self::ACCRUAL_MONEY_HEADERS,
     ];
 
     public function select(array $headers, iterable $rows, ?string $columns): array
@@ -58,21 +59,25 @@ final class ContractReportRows
         }
     }
 
-    public function accruals(array $items): iterable
+    public function accruals(array $items, bool $notes = false): iterable
     {
         $months = new \IntlDateFormatter('ru_RU', \IntlDateFormatter::NONE, \IntlDateFormatter::NONE, 'UTC', pattern: 'LLLL yyyy');
         foreach ($items as $item) {
             $type = ContractAccrualType::from($item['accrualType']);
-            $month = ContractAccrualType::SecurityDeposit === $type
+            $period = ContractAccrualType::SecurityDeposit === $type
                 ? '—'
                 : $months->format(new \DateTimeImmutable($item['periodMonth'], new \DateTimeZone('UTC')));
+            $identity = [$item['objectName'], $item['renterName'], $type->label(), $period];
+
+            if ($notes) {
+                yield [...$identity, ...$this->accrualNotes($item)];
+                continue;
+            }
+
             if (null !== $item['utility']) {
                 $status = UtilityAccrualStatus::from($item['utility']['status']);
                 yield [
-                    $item['objectName'],
-                    $item['renterName'],
-                    $type->label(),
-                    $month,
+                    ...$identity,
                     UtilityAccrualStatus::Cancelled === $status ? 'Отменено' : '✓',
                     match ($status) {
                         UtilityAccrualStatus::Paid => 'Полностью',
@@ -88,32 +93,37 @@ final class ContractReportRows
                 continue;
             }
 
-            $accrued = match ($item['adjustment']) {
-                'holiday' => 'КАНИКУЛЫ',
-                'discount' => $this->money($item['amount'])." ₽\n".$this->discount($item['discount']),
-                default => $this->money($item['amount']).' ₽',
-            };
-            $paid = '—';
-            if ($item['payment']['fullyPaid'] ?? false) {
-                $paid = 'Полностью';
-            } elseif ([] !== $item['payments']) {
-                $paid = implode(', ', array_map(
-                    fn (array $payment): string => $this->money($payment['amount']).' ₽ '.$this->date($payment['date']),
-                    $item['payments'],
-                ));
-            }
-
-            $remaining = $item['remainingAmount'];
-            yield [
-                $item['objectName'],
-                $item['renterName'],
-                $type->label(),
-                $month,
-                $accrued,
-                $paid,
-                bccomp($remaining, '0', strlen($remaining)) > 0 ? $this->money($remaining).' ₽' : 'Нет',
-            ];
+            yield [...$identity, $item['amount'], $item['payment']['amount'] ?? '0', $item['remainingAmount']];
         }
+    }
+
+    public function hasAccrualNotes(array $items, array $headers): bool
+    {
+        $includeAccrual = in_array(self::ACCRUAL_HEADERS['amount'], $headers, true);
+        $includePayment = in_array(self::ACCRUAL_HEADERS['payment'], $headers, true);
+
+        foreach ($items as $item) {
+            if (($includeAccrual && null !== $item['adjustment']) || ($includePayment && null !== $item['payment'])) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function accrualNotes(array $item): array
+    {
+        $accrued = match ($item['adjustment']) {
+            'holiday' => 'КАНИКУЛЫ',
+            'discount' => $this->discount($item['discount']),
+            default => '',
+        };
+        $paid = ($item['payment']['fullyPaid'] ?? false) ? 'Полностью' : implode(', ', array_map(
+            fn (array $payment): string => $this->money($payment['amount']).' · '.$this->date($payment['date']),
+            $item['payments'],
+        ));
+
+        return [$accrued, $paid, ''];
     }
 
     private function money(string $value): string
@@ -129,11 +139,7 @@ final class ContractReportRows
             return 'СКИДКА';
         }
 
-        [$whole, $fraction] = array_pad(explode('.', $discount['percent'], 2), 2, '');
-        $fraction = rtrim($fraction, '0');
-        $percent = '' === $fraction ? $whole : $whole.','.$fraction;
-
-        return sprintf('СКИДКА (%s %%) = %s руб.', $percent, $this->money($discount['amount']));
+        return sprintf('СКИДКА (%s %%) = %s', bcround($discount['percent'], 0), $this->money($discount['amount']));
     }
 
     private function date(string $date): string

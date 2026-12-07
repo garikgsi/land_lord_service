@@ -15,4 +15,16 @@ class AccessTokenRepository extends ServiceEntityRepository
     {
         parent::__construct($registry, AccessToken::class);
     }
+
+    public function findUsable(#[\SensitiveParameter] string $plainToken): ?AccessToken
+    {
+        $token = $this->findOneBy(['tokenHash' => hash('sha256', $plainToken)]);
+        if (null === $token || $token->isExpired()) {
+            return null;
+        }
+
+        $user = $token->getUser();
+
+        return $user->isActive() && !$user->isBlocked() ? $token : null;
+    }
 }

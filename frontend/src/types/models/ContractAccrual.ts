@@ -53,6 +53,11 @@ export type ContractAccrual = MonetaryContractAccrual | UtilityContractAccrual;
 export type ContractAccrualType = ContractAccrual['accrualType'];
 
 export interface ContractAccrualList extends RegistryList<ContractAccrual> {
+  totals?: {
+    charged: `${number}`;
+    paid: `${number}`;
+    remaining: `${number}`;
+  };
   accruedPeriods?: string[];
   canAddAccrual: boolean;
   nextAccrualPeriod: string | null;

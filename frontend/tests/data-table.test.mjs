@@ -6,6 +6,16 @@ import { build, createServer } from 'vite';
 import { createSSRApp, h } from 'vue';
 import { renderToString } from 'vue/server-renderer';
 import { createRouter, createMemoryHistory } from 'vue-router';
+import { formatTableMoney } from '../src/use/tableMoney.ts';
+
+test('table money uses exact decimal strings, two fractional digits and the correct signs', () => {
+  assert.deepEqual(formatTableMoney('1000'), { value: '1\u00a0000,00', valueClass: undefined });
+  assert.deepEqual(formatTableMoney('-1000.5'), { value: '-1\u00a0000,50', valueClass: 'table-money-negative' });
+  assert.equal(formatTableMoney('9007199254740993.125').value, '9\u00a0007\u00a0199\u00a0254\u00a0740\u00a0993,13');
+  assert.deepEqual(formatTableMoney('1000', true), { value: '+1\u00a0000,00', valueClass: 'text-green' });
+  assert.deepEqual(formatTableMoney('-0.001', true), { value: '0,00', valueClass: 'text-green' });
+});
+
 
 test('DataTable paginates complete lists by default and preserves server pages', async () => {
   const server = await createServer({ server: { middlewareMode: true }, logLevel: 'error' });
@@ -13,11 +23,11 @@ test('DataTable paginates complete lists by default and preserves server pages',
   try {
     const { default: DataTable } = await server.ssrLoadModule('/src/components/ui/DataTable.vue');
 
-    async function render(props) {
+    async function render(props, slots) {
       const router = createRouter({ history: createMemoryHistory(), routes: [] });
       const app = createSSRApp({
         render: () =>
-          h(DataTable, { columns: [{ key: 'name', label: 'Name' }], caption: 'Records', ...props }),
+          h(DataTable, { columns: [{ key: 'name', label: 'Name' }], caption: 'Records', ...props }, slots),
       });
 
       app.use(createPinia());
@@ -43,6 +53,31 @@ test('DataTable paginates complete lists by default and preserves server pages',
     assert.match(grouped, /aria-haspopup="menu"/);
     assert.doesNotMatch(grouped, /title="Скачать таблицу в Excel"|title="Обновить таблицу"/);
 
+    for (const [value, valueClass] of [
+      ['-100,00 ₽', 'table-money-negative'],
+      ['+100,00 ₽', 'text-green'],
+      ['0,00 ₽', 'text-green'],
+    ]) {
+      const summary = await render({
+        rows: [],
+        columns: [{ key: 'name', label: 'Арендатор' }, { key: 'debt', label: 'Долг' }],
+        summary: { label: 'Итого', values: { debt: { value, valueClass } } },
+      });
+
+      assert.ok(summary.includes('<span class="' + valueClass + '">' + value + '</span>'), value);
+      assert.match(summary, /data-label="Долг"/);
+    }
+
+    const withDifference = await render({
+      rows: [],
+      summary: { label: 'Итого', values: {}, action: { label: 'Разница', ...formatTableMoney('100', true) } },
+    }, { rowActions: () => null });
+    const differenceRow = withDifference.match(/<tfoot[\s\S]*?<\/tfoot>/)?.[0] ?? '';
+
+    assert.match(differenceRow, /aria-label="Разница \+100,00"/);
+    assert.match(differenceRow, /\+100,00/);
+    assert.doesNotMatch(differenceRow, /data-label="Разница"|>\s*Разница\s*</);
+
     assert.deepEqual(
       [
         client.includes('record-20'),
@@ -54,6 +89,80 @@ test('DataTable paginates complete lists by default and preserves server pages',
       ],
       [true, false, true, true, true, true],
     );
+  } finally {
+    await server.close();
+  }
+});
+
+test('the contracts registry renders the rent column right aligned without a currency suffix', async () => {
+  const server = await createServer({ server: { middlewareMode: true }, logLevel: 'error' });
+
+  try {
+    const { default: ContractTable } = await server.ssrLoadModule('/src/components/ContractTable.vue');
+    const item = {
+      id: 1,
+      contractNum: 'Тестовый договор',
+      contractType: { name: 'Аренда' },
+      contractDate: '2026-12-01',
+      effectiveEnd: '2027-11-30',
+      monthlyPayment: '1000',
+      renter: { name: 'Арендатор' },
+      space: { name: 'Помещение', object: { name: 'Объект' } },
+      status: 'active',
+      isSigned: true,
+    };
+    const app = createSSRApp({ render: () => h(ContractTable, { items: [item] }) });
+
+    app.use(createPinia());
+    app.use(createRouter({ history: createMemoryHistory(), routes: [] }));
+
+    const html = await renderToString(app);
+    const heading = html.match(/<th\b[^>]*class="text-end[^"]*"[^>]*>[\s\S]*?<\/th>/)?.[0];
+    const amount = html.match(/<td\b[^>]*data-label="Аренда руб\/мес\."[^>]*>[\s\S]*?<\/td>/)?.[0];
+
+    assert.match(heading ?? '', /Аренда руб\/мес\./);
+    assert.match(amount ?? '', /class="text-end"/);
+    assert.match(amount ?? '', /1\u00a0000,00/);
+    assert.doesNotMatch(amount ?? '', /₽|1\u00a0000,00\s*руб/);
+  } finally {
+    await server.close();
+  }
+});
+
+test('table money displays inline details with the secondary text style by default', async () => {
+  const server = await createServer({ server: { middlewareMode: true }, logLevel: 'error' });
+
+  try {
+    const { default: TableMoneyWithDetails } = await server.ssrLoadModule('/src/components/ui/TableMoneyWithDetails.vue');
+
+    async function renderDetails(detailsClass) {
+      const app = createSSRApp({
+        render: () => h(TableMoneyWithDetails, {
+          amount: '1000',
+          details: 'СКИДКА (70 %) = 2\u00a0333,33',
+          detailsClass,
+        }, {
+          icon: () => h('svg', { 'aria-hidden': 'true', stroke: 'currentColor' }),
+        }),
+      });
+
+      return renderToString(app);
+    }
+
+    const html = await renderDetails();
+    const [, classes, details] = html.match(/<div class="([^"]+)">([^]*?)<\/div>/) ?? [];
+
+    assert.match(html, /<div><span[^>]*>1\u00a0000,00<\/span><\/div>/);
+    assert.ok(classes?.split(' ').includes('text-secondary'));
+    assert.ok(classes?.split(' ').includes('small'));
+    assert.equal(details?.replace(/<!--[^]*?-->/g, ''), '<svg aria-hidden="true" stroke="currentColor"></svg> СКИДКА (70 %) = 2\u00a0333,33');
+
+    const customHtml = await renderDetails('text-orange fw-semibold');
+    const customClasses = customHtml.match(/<div class="([^"]+)">/)?.[1].split(' ');
+
+    assert.ok(customClasses?.includes('text-orange'));
+    assert.ok(customClasses?.includes('small'));
+    assert.ok(!customClasses?.includes('text-secondary'));
   } finally {
     await server.close();
   }

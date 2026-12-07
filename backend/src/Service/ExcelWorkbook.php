@@ -11,9 +11,19 @@ final class ExcelWorkbook
 {
     public const MEDIA_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
-    /** @param iterable<list<string>> $rows */
-    public function download(string $filename, string $sheet, array $headers, iterable $rows): BinaryFileResponse
-    {
+    /**
+     * @param iterable<list<string>> $rows
+     * @param list<string>           $moneyHeaders
+     * @param iterable<list<string>> $notes
+     */
+    public function download(
+        string $filename,
+        string $sheet,
+        array $headers,
+        iterable $rows,
+        array $moneyHeaders = [],
+        iterable $notes = [],
+    ): BinaryFileResponse {
         $file = tempnam(sys_get_temp_dir(), 'landlord-xlsx-');
         if (false === $file) {
             throw new \RuntimeException('Не удалось подготовить файл Excel.');
@@ -31,16 +41,17 @@ final class ExcelWorkbook
                         return;
                     }
 
+                    // Monetary columns in accrual exports can also contain utility statuses.
+                    if ('n_numeric' === $num_format_type && !is_numeric($value)) {
+                        $num_format_type = 'n_string';
+                    }
+
                     parent::writeCell($file, $row_number, $column_number, $value, $num_format_type, $cell_style_idx);
                 }
             };
-            $writer->writeSheetHeader($sheet, array_fill_keys($headers, 'string'), [
-                'widths' => array_map(static fn (string $header): int => max(24, mb_strlen($header) + 4), $headers),
-                'font-style' => 'bold',
-                'freeze_rows' => 1,
-            ]);
-            foreach ($rows as $row) {
-                $writer->writeSheetRow($sheet, $row, ['wrap_text' => true, 'valign' => 'top']);
+            $this->writeSheet($writer, $sheet, $headers, $rows, $moneyHeaders);
+            if ([] !== $notes) {
+                $this->writeSheet($writer, 'Пояснения', $headers, $notes, []);
             }
             $writer->writeToFile($file);
             clearstatcache(true, $file);
@@ -61,6 +72,26 @@ final class ExcelWorkbook
             }
 
             throw $error;
+        }
+    }
+
+    private function writeSheet(\XLSXWriter $writer, string $sheet, array $headers, iterable $rows, array $moneyHeaders): void
+    {
+        $columnTypes = [];
+        $headerStyle = [];
+        $rowStyle = [];
+        foreach ($headers as $header) {
+            $isMoney = in_array($header, $moneyHeaders, true);
+            $alignment = $isMoney ? ['halign' => 'right'] : [];
+            $columnTypes[$header] = $isMoney ? '#,##0.00;[Red]-#,##0.00' : 'string';
+            $headerStyle[] = ['font-style' => 'bold', ...$alignment];
+            $rowStyle[] = ['wrap_text' => true, 'valign' => 'top', ...$alignment];
+        }
+        $headerStyle['widths'] = array_map(static fn (string $header): int => max(24, mb_strlen($header) + 4), $headers);
+        $headerStyle['freeze_rows'] = 1;
+        $writer->writeSheetHeader($sheet, $columnTypes, $headerStyle);
+        foreach ($rows as $row) {
+            $writer->writeSheetRow($sheet, $row, $rowStyle);
         }
     }
 }

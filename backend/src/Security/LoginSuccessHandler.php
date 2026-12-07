@@ -14,7 +14,7 @@ use Symfony\Component\Security\Http\Authentication\AuthenticationSuccessHandlerI
 
 final readonly class LoginSuccessHandler implements AuthenticationSuccessHandlerInterface
 {
-    public function __construct(private TokenService $tokens)
+    public function __construct(private TokenService $tokens, private BrowserSessionCookie $browserSession)
     {
     }
 
@@ -25,6 +25,10 @@ final readonly class LoginSuccessHandler implements AuthenticationSuccessHandler
             throw new \LogicException('Неизвестный тип пользователя.');
         }
 
-        return new JsonResponse($this->tokens->issue($user), headers: ['Cache-Control' => 'no-store']);
+        $session = $this->tokens->issue($user);
+        $response = new JsonResponse($session, headers: ['Cache-Control' => 'no-store']);
+        $this->browserSession->set($request, $response, $session['accessToken']);
+
+        return $response;
     }
 }

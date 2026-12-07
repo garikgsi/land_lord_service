@@ -94,6 +94,7 @@ const summaries = computed(() =>
       />
     </template>
     <ContractAccruals
+      debt-report
       emit-summary-filters
       :caption="accrualReportTitle"
       :initial-hidden-columns="accrualHiddenColumns"

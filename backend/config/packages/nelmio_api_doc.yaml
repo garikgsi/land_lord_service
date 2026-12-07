@@ -15,6 +15,11 @@ nelmio_api_doc:
           type: http
           scheme: bearer
           description: 'Вставьте accessToken без префикса Bearer. Это непрозрачный токен, не JWT.'
+        BrowserSessionCookie:
+          type: apiKey
+          in: cookie
+          name: landlordservice_browser_session
+          description: 'Сеансовая cookie браузера. Используется только для восстановления действующего веб-сеанса.'
         InvitationToken:
           type: apiKey
           in: header
@@ -1348,6 +1353,7 @@ nelmio_api_doc:
                     description: Итоговое начисление меньше месячной ставки начисления за выбранный период.
                   canAddAccrual:
                     type: boolean
+                    description: Можно создать недостающую аренду или предусмотренную договором коммуналку за выбранный месяц.
               description: Действующие договоры за выбранный месяц
             total:
               type: integer
@@ -1525,10 +1531,10 @@ nelmio_api_doc:
               type: string
               format: date
               nullable: true
-              description: Первое число следующего неначисленного месяца или первого пропущенного месяца, если более поздних нет. При отсутствии прав или допустимых месяцев возвращается null.
+              description: Первое число доступного месяца после последнего начисления аренды или первого пропущенного месяца, если более поздних нет. При отсутствии прав или допустимых месяцев возвращается null.
             availableAccrualPeriods:
               type: array
-              description: Месяцы аренды, за которые можно создать начисление вручную.
+              description: Месяцы договора, за которые можно вручную начислить недостающую аренду или коммуналку.
               items:
                 type: string
                 format: date
@@ -1542,6 +1548,20 @@ nelmio_api_doc:
               $ref: '#/components/schemas/SecurityDepositBalance'
             canCorrect:
               type: boolean
+            totals:
+              type: object
+              description: Денежные итоги по всей отфильтрованной выборке. Возвращаются для GET /api/accruals.
+              required: [charged, paid, remaining]
+              properties:
+                charged:
+                  type: string
+                  description: Сумма действующих начислений с учётом корректировок.
+                paid:
+                  type: string
+                  description: Сумма действующих оплат, отнесённых на начисления.
+                remaining:
+                  type: string
+                  description: Сумма непогашенных остатков по начислениям.
             total:
               type: integer
             page:

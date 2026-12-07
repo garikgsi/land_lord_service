@@ -43,14 +43,19 @@ export type TableAction = {
   | { type: 'button'; label: string; title: string; variant: 'primary' | 'outline-secondary'; run: () => void }
 );
 
+interface TableSummaryValue {
+  value: string;
+  valueClass?: string;
+}
+
 export interface DataTableProps<T extends TableRecord> {
   rows: readonly T[];
   columns: readonly TableColumn<T>[];
   initialHiddenColumns?: readonly TableColumn<T>['key'][];
   summary?: {
     label: string;
-    values: Partial<Record<TableColumn<T>['key'], string>>;
-    action?: { label: string; value: string; valueClass?: string };
+    values: Partial<Record<TableColumn<T>['key'], string | TableSummaryValue>>;
+    action?: TableSummaryValue & { label: string };
   };
   caption: string;
   hideHeading?: boolean;

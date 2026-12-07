@@ -10,6 +10,7 @@ use App\Dto\InvitationTokenInput;
 use App\Dto\ResetPasswordInput;
 use App\Entity\User;
 use App\Repository\AccessTokenRepository;
+use App\Security\BrowserSessionCookie;
 use App\Service\PasswordResetService;
 use App\Service\UserInvitationService;
 use App\Service\UserView;
@@ -33,6 +34,7 @@ final class AuthController extends AbstractController
 {
     #[Route('/login', name: 'api_auth_login', methods: ['POST'])]
     #[OA\Post(description: 'Активная незаблокированная запись. Ответ успешного входа формирует firewall Symfony; метод контроллера содержит только ответ отказа. Лимит: 5 неудачных попыток за 15 минут.', summary: 'Вход в систему', security: [])]
+    #[OA\Parameter(name: 'X-Browser-Session', description: 'Значение 1 включает выдачу браузерной сеансовой cookie при запросе с того же адреса.', in: 'header', schema: new OA\Schema(type: 'string', enum: ['1']))]
     #[OA\RequestBody(required: true, content: new OA\JsonContent(ref: '#/components/schemas/LoginRequest'))]
     #[OA\Response(response: 200, description: 'Success', content: new OA\JsonContent(ref: '#/components/schemas/Session'))]
     #[OA\Response(ref: '#/components/responses/BadRequest', response: 400)]
@@ -52,23 +54,59 @@ final class AuthController extends AbstractController
     public function me(
         #[CurrentUser]
         User $user,
+        UserView $view,
+        Request $request,
+        BrowserSessionCookie $browserSession
+    ): JsonResponse
+    {
+        $response = $this->json($view->present($user), headers: ['Cache-Control' => 'no-store']);
+        $token = (new HeaderAccessTokenExtractor())->extractAccessToken($request);
+        if (null !== $token && null === $browserSession->get($request)) {
+            $browserSession->set($request, $response, $token);
+        }
+
+        return $response;
+    }
+
+    #[Route('/session', name: 'api_auth_session', methods: ['GET'])]
+    #[OA\Get(description: 'Восстанавливает действующий сеанс из HttpOnly cookie при запросе из браузера на том же адресе. Ответ не кешируется.', summary: 'Восстановить сеанс в новой вкладке', security: [['BrowserSessionCookie' => []]])]
+    #[OA\Parameter(name: 'X-Browser-Session', description: 'Включение браузерного режима', in: 'header', required: true, schema: new OA\Schema(type: 'string', enum: ['1']))]
+    #[OA\Response(response: 200, description: 'Действующий сеанс', content: new OA\JsonContent(ref: '#/components/schemas/Session'))]
+    #[OA\Response(ref: '#/components/responses/Unauthorized', response: 401)]
+    public function session(
+        Request $request,
+        BrowserSessionCookie $browserSession,
+        AccessTokenRepository $tokens,
         UserView $view
     ): JsonResponse
     {
-        return $this->json($view->present($user), headers: ['Cache-Control' => 'no-store']);
+        $plain = $browserSession->get($request);
+        $token = null === $plain ? null : $tokens->findUsable($plain);
+        if (null === $token) {
+            return $this->json(['message' => 'Требуется вход в систему.'], Response::HTTP_UNAUTHORIZED, ['Cache-Control' => 'no-store']);
+        }
+
+        return $this->json([
+            'accessToken' => $plain,
+            'tokenType' => 'Bearer',
+            'expiresAt' => $token->getExpiresAt()->format(DATE_ATOM),
+            'user' => $view->present($token->getUser()),
+        ], headers: ['Cache-Control' => 'no-store']);
     }
 
     #[Route('/logout', name: 'api_auth_logout', methods: ['POST'])]
-    #[OA\Post(description: 'Отзывает только переданный сеансовый токен; после 204 удалить токен на клиенте.', summary: 'Выход')]
+    #[OA\Post(description: 'Отзывает переданный сеансовый токен и очищает соответствующую браузерную cookie.', summary: 'Выход')]
     #[OA\Response(response: 204, description: 'No content')]
     #[OA\Response(ref: '#/components/responses/Unauthorized', response: 401)]
     #[OA\Response(ref: '#/components/responses/ServerError', response: 'default')]
     public function logout(
         Request $request,
         AccessTokenRepository $tokens,
-        EntityManagerInterface $em
+        EntityManagerInterface $em,
+        BrowserSessionCookie $browserSession
     ): Response
     {
+        $response = new Response(status: Response::HTTP_NO_CONTENT);
         $plain = (new HeaderAccessTokenExtractor())->extractAccessToken($request);
         if (null !== $plain) {
             $token = $tokens->findOneBy(['tokenHash' => hash('sha256', $plain)]);
@@ -76,9 +114,10 @@ final class AuthController extends AbstractController
                 $em->remove($token);
                 $em->flush();
             }
+            $browserSession->clear($request, $response, $plain);
         }
 
-        return new Response(status: Response::HTTP_NO_CONTENT);
+        return $response;
     }
 
     #[Route('/forgot-password', name: 'api_auth_forgot', methods: ['POST'])]

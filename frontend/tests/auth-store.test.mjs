@@ -6,6 +6,7 @@ import useApi from '../src/use/api.ts';
 import useEvent from '../src/use/event.ts';
 
 const storageKey = 'landlordservice.session';
+const signOutKey = 'landlordservice.signed-out';
 const user = {
   id: 1,
   email: 'admin@example.com',
@@ -21,6 +22,8 @@ const user = {
 };
 const session = { accessToken: 'test-session', expiresAt: '2099-01-01T00:00:00Z', user };
 const originalStorage = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+const originalLocalStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
 let pinia, auth;
 
 beforeEach(() => {
@@ -44,7 +47,31 @@ afterEach(() => {
 
   if (originalStorage) Object.defineProperty(globalThis, 'sessionStorage', originalStorage);
   else delete globalThis.sessionStorage;
+
+  if (originalLocalStorage) Object.defineProperty(globalThis, 'localStorage', originalLocalStorage);
+  else delete globalThis.localStorage;
+
+  if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);
+  else delete globalThis.window;
 });
+
+function openBrowserTab() {
+  const data = new Map();
+  const window = new EventTarget();
+
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: window });
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: (key) => data.get(key) ?? null,
+      setItem: (key, value) => data.set(key, value),
+      removeItem: (key) => data.delete(key),
+    },
+  });
+  disposePinia(pinia);
+  pinia = createPinia();
+  auth = useAuthStore(pinia);
+}
 
 test('login shares user and roles through Pinia without exposing the bearer in its state', async () => {
   let payload, bearer;
@@ -87,6 +114,76 @@ test('session restoration checks the server once even with concurrent router gua
   });
   await Promise.all([auth.initialize(), auth.initialize()]);
   assert.deepEqual([count, auth.user.email, auth.isSuperAdmin], [1, user.email, true]);
+});
+
+test('a fresh web tab resumes via the browser session with no bearer in shared storage', async () => {
+  openBrowserTab();
+  mock.method(globalThis, 'fetch', async (url, init) => {
+    if (url === '/api/auth/session') {
+      assert.equal(init.headers.get('X-Browser-Session'), '1');
+      assert.equal(init.headers.has('Authorization'), false);
+
+      return Response.json(session);
+    }
+
+    assert.equal(url, '/api/private');
+    assert.equal(init.headers.get('Authorization'), 'Bearer test-session');
+
+    return Response.json({});
+  });
+  await auth.initialize();
+  assert.equal(auth.user?.email, user.email);
+  assert.equal(localStorage.getItem(storageKey), null);
+  await useApi().api('/api/private');
+});
+
+test('offline browser logout prevents a stale cookie from reopening the session in another tab', async () => {
+  openBrowserTab();
+  mock.method(globalThis, 'fetch', async (url, init) => {
+    if (url === '/api/auth/login') {
+      assert.equal(init.headers.get('X-Browser-Session'), '1');
+
+      return Response.json(session);
+    }
+
+    assert.equal(url, '/api/auth/logout');
+    throw new TypeError('offline');
+  });
+  await auth.login(user.email, 'test-password');
+  await auth.logout().catch(() => {});
+  assert.ok(localStorage.getItem(signOutKey));
+  disposePinia(pinia);
+  pinia = createPinia();
+  auth = useAuthStore(pinia);
+  const fetchCall = mock.method(globalThis, 'fetch', async () => Response.json(session));
+
+  await auth.initialize();
+  assert.equal(fetchCall.mock.callCount(), 0);
+  assert.equal(auth.user, null);
+});
+
+test('signing out in another tab clears the open tab and its bearer', async () => {
+  openBrowserTab();
+  mock.method(globalThis, 'fetch', async (url, init) => {
+    if (url === '/api/auth/login') return Response.json(session);
+
+    assert.equal(init.headers.has('Authorization'), false);
+
+    return Response.json({});
+  });
+  await auth.login(user.email, 'test-password');
+
+  const signal = new Event('storage');
+
+  Object.defineProperties(signal, {
+    key: { value: signOutKey },
+    newValue: { value: 'logged-out' },
+  });
+  window.dispatchEvent(signal);
+
+  assert.equal(auth.user, null);
+  assert.equal(sessionStorage.getItem(storageKey), null);
+  await useApi().api('/api/private');
 });
 
 test('invalid expiration is rejected before any authenticated request', async () => {

@@ -112,6 +112,63 @@ final class UserAccessTest extends WebTestCase
         self::assertSame([hash('sha256', $token), ['ROLE_ACCOUNTANT', 'ROLE_DIRECTOR'], false, 204, 401], [$storedHash, $me['roles'] ?? null, array_key_exists('password', $me), $logout, $this->client->getResponse()->getStatusCode()]);
     }
 
+    public function testBrowserCanResumeTheSameSessionWithoutBearerAndLogoutRevokesIt(): void
+    {
+        $user = $this->user('browser@test.example', ['ROLE_ACCOUNTANT']);
+        $browser = ['HTTPS' => 'on', 'HTTP_X_BROWSER_SESSION' => '1', 'HTTP_SEC_FETCH_SITE' => 'same-origin'];
+        $this->client->jsonRequest('POST', '/api/auth/login', ['email' => $user->getEmail(), 'password' => self::PASSWORD], $browser);
+        self::assertResponseIsSuccessful();
+        $session = $this->body();
+        $cookies = $this->client->getResponse()->headers->getCookies();
+        self::assertCount(1, $cookies);
+        $cookie = $cookies[0];
+        self::assertTrue($cookie->isHttpOnly());
+        self::assertTrue($cookie->isSecure());
+        self::assertSame('strict', $cookie->getSameSite());
+        self::assertSame('', (string) $cookie->getDomain());
+        self::assertSame('/api/auth', $cookie->getPath());
+        self::assertSame(0, $cookie->getExpiresTime());
+
+        $this->client->request('GET', '/api/auth/session', server: $browser);
+        self::assertResponseIsSuccessful();
+        self::assertSame($session, $this->body());
+
+        $this->client->request('GET', '/api/auth/session', server: ['HTTPS' => 'on']);
+        self::assertResponseStatusCodeSame(401);
+        $this->client->request('GET', '/api/auth/session', server: [...$browser, 'HTTP_SEC_FETCH_SITE' => 'cross-site']);
+        self::assertResponseStatusCodeSame(401);
+        $this->client->request('GET', '/api/auth/me', server: $browser);
+        self::assertResponseStatusCodeSame(401);
+
+        $this->client->request('POST', '/api/auth/logout', server: [...$browser, 'HTTP_AUTHORIZATION' => 'Bearer '.$session['accessToken']]);
+        self::assertResponseStatusCodeSame(204);
+        $this->client->request('GET', '/api/auth/session', server: $browser);
+        self::assertResponseStatusCodeSame(401);
+        $this->client->request('GET', '/api/auth/me', server: [...$browser, 'HTTP_AUTHORIZATION' => 'Bearer '.$session['accessToken']]);
+        self::assertResponseStatusCodeSame(401);
+    }
+
+    public function testCheckingAnExistingBearerCanEnableBrowserSessionWithoutAnotherLogin(): void
+    {
+        $user = $this->user('existing-browser@test.example', ['ROLE_ACCOUNTANT']);
+        $token = $this->login($user->getEmail());
+        self::assertSame([], $this->client->getResponse()->headers->getCookies());
+
+        $browser = ['HTTPS' => 'on', 'HTTP_X_BROWSER_SESSION' => '1', 'HTTP_SEC_FETCH_SITE' => 'same-origin'];
+        $this->client->request('GET', '/api/auth/me', server: [...$browser, 'HTTP_AUTHORIZATION' => 'Bearer '.$token]);
+        self::assertResponseIsSuccessful();
+        self::assertCount(1, $this->client->getResponse()->headers->getCookies());
+
+        $this->client->request('GET', '/api/auth/session', server: $browser);
+        self::assertResponseIsSuccessful();
+        self::assertSame($user->getEmail(), $this->body()['user']['email']);
+        self::assertSame($token, $this->body()['accessToken']);
+
+        $this->client->request('GET', '/api/auth/me', server: [...$browser, 'HTTP_AUTHORIZATION' => 'Bearer '.$token]);
+        self::assertResponseIsSuccessful();
+        self::assertSame([], $this->client->getResponse()->headers->getCookies());
+    }
+
     public function testAnonymousAndNonAdminCannotManageUsers(): void
     {
         $user = $this->user('staff@test.example', ['ROLE_TECHNICIAN']);

@@ -2,7 +2,7 @@
 import ReportNotice from '../components/ui/ReportNotice.vue';
 import { showNotice } from '../use/notice';
 import { useServerTableSort } from '../use/tableSort';
-import { IconAlertTriangle, IconPlus } from '@tabler/icons-vue';
+import { IconAlertTriangle, IconCircleCheck, IconPlus } from '@tabler/icons-vue';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import ActionMenu from './ui/ActionMenu.vue';
 import Badge from './ui/Badge.vue';
@@ -11,12 +11,15 @@ import ContractAccrualActionModal from './ContractAccrualActionModal.vue';
 import ContractAccrualPaymentsModal from './ContractAccrualPaymentsModal.vue';
 import ConfirmModal from './ui/ConfirmModal.vue';
 import DataTable from './ui/DataTable.vue';
+import TableMoney from './ui/TableMoney.vue';
+import TableMoneyWithDetails from './ui/TableMoneyWithDetails.vue';
 import FormModal from './ui/FormModal.vue';
 import ContractAccrualFilters from './ContractAccrualFilters.vue';
 import useApi, { ApiError } from '../use/api';
 import useEvent from '../use/event';
 import { contractAccrualMenuItems } from '../use/contractAccrualActions';
 import { compareDecimal } from '../use/decimal';
+import { formatTableMoney } from '../use/tableMoney';
 import type {
   ContractAccrualAction,
   ContractAccrualModalState,
@@ -34,6 +37,7 @@ const props = defineProps<{
   draft?: boolean;
   caption?: string;
   accrualReport?: boolean;
+  debtReport?: boolean;
   emitSummaryFilters?: boolean;
   initialHiddenColumns?: readonly TableColumn<ContractAccrual>['key'][];
 }>();
@@ -48,6 +52,7 @@ const rows = ref<ContractAccrual[]>([]);
 const reportRows = ref<ContractAccrualReportRow[]>([]);
 const accruedPeriods = ref<string[]>([]);
 const reportTotals = ref<ContractAccrualReport['totals']>();
+const debtTotals = ref<ContractAccrualList['totals']>();
 const page = ref(1);
 const { sortQuery, changeSort } = useServerTableSort(() => void load(1));
 const total = ref(0);
@@ -198,11 +203,7 @@ const date = new Intl.DateTimeFormat('ru-RU', {
   year: 'numeric',
   timeZone: 'UTC',
 });
-const percent = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 6 });
-const discountRubles = new Intl.NumberFormat('ru-RU', {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
+const percent = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 });
 const utilityDebt = {
   unpaid: { label: 'Да', color: 'red' },
   partial: { label: 'Да', color: 'orange' },
@@ -235,17 +236,17 @@ const columns = computed<TableColumn<ContractAccrual>[]>(() => [
       ]
     : []),
   ...(contract.value ? [periodColumn, typeColumn] : [typeColumn, periodColumn]),
-  { key: 'amount', label: 'Начислено' },
-  { key: 'payment', label: 'Оплачено' },
-  { key: 'remainingAmount', label: 'Долг' },
+  { key: 'amount', label: 'Начислено, руб', class: 'text-end' },
+  { key: 'payment', label: 'Оплачено, руб', class: 'text-end' },
+  { key: 'remainingAmount', label: 'Долг, руб', class: 'text-end' },
 ]);
 const reportColumns: TableColumn<ContractAccrualReportRow>[] = [
   { key: 'contractNum', label: 'Договор', value: (row) => row.contractNum },
   { key: 'renterName', label: 'Арендатор', value: (row) => row.renterName },
   { key: 'objectName', label: 'Объект', value: (row) => row.objectName },
   { key: 'periodMonth', label: 'Период', value: (row) => period(row.periodMonth), sortable: false },
-  { key: 'contractAmount', label: 'Сумма по договору', value: (row) => rubles.format(row.contractAmount) },
-  { key: 'rent', label: 'Начислено', value: (row) => row.rent ? rubles.format(row.rent.amount) : 'Не начислено' },
+  { key: 'contractAmount', label: 'По договору, руб', class: 'text-end' },
+  { key: 'rent', label: 'Начислено, руб', class: 'text-end' },
   { key: 'utility', label: 'Коммуналка' },
 ];
 
@@ -266,19 +267,32 @@ const reportSummary = computed(() => {
 
   if (!totals || !reportRows.value.length) return undefined;
 
-  const differenceSign = compareDecimal(totals.difference, '0');
-  const prefix = differenceSign > 0 ? '+' : '';
+  return {
+    label: 'Итого',
+    values: {
+      contractAmount: formatTableMoney(totals.contractAmount),
+      rent: formatTableMoney(totals.rent),
+    },
+    action: {
+      label: 'Разница',
+      ...formatTableMoney(totals.difference, true),
+    },
+  };
+});
+const debtSummary = computed(() => {
+  const totals = debtTotals.value;
+
+  if (!props.debtReport || !totals) return undefined;
 
   return {
     label: 'Итого',
     values: {
-      contractAmount: rubles.format(totals.contractAmount),
-      rent: rubles.format(totals.rent),
-    },
-    action: {
-      label: 'Разница',
-      value: prefix + rubles.format(differenceSign === 0 ? 0 : totals.difference),
-      valueClass: differenceSign < 0 ? 'accrual-report-negative' : 'text-green',
+      amount: formatTableMoney(totals.charged),
+      payment: formatTableMoney(totals.paid),
+      remainingAmount: {
+        value: formatTableMoney(totals.remaining).value,
+        valueClass: compareDecimal(totals.remaining, '0') === 0 ? 'text-green' : 'table-money-negative',
+      },
     },
   };
 });
@@ -290,10 +304,16 @@ function period(value: string): string {
   return month.format(new Date(value)) + ' ' + value.slice(0, 4);
 }
 
-function partialPaymentLabel(row: ContractAccrual): string {
-  return row.payments
-    .map((payment) => rubles.format(payment.amount) + ' ' + date.format(new Date(payment.date)))
-    .join(', ');
+function discountDetails(discount: ContractAccrual['discount']): string {
+  if (!discount) return 'СКИДКА';
+
+  return 'СКИДКА (' + percent.format(discount.percent) + ' %) = ' + formatTableMoney(discount.amount).value;
+}
+
+function paymentDetails(row: ContractAccrual): string {
+  if (row.payment?.fullyPaid) return 'Полностью';
+
+  return [...new Set(row.payments.map((payment) => date.format(new Date(payment.date))))].join(', ');
 }
 
 function refreshPaymentPermissions() {
@@ -615,6 +635,7 @@ async function load(nextPage = page.value) {
     }
 
     rows.value = result.items;
+    debtTotals.value = result.totals;
     accruedPeriods.value = result.accruedPeriods ?? [];
     refreshPaymentPermissions();
     canRecordPayment.value = result.canRecordPayment;
@@ -750,12 +771,20 @@ const tableActions = computed<TableAction[]>(() => registry.value ? [
       >
         {{ row.utilityBadge.text }}
       </Badge>
-      <span
-        v-else-if="column.key === 'rent' && row.rentBelowMonthlyPayment"
-        class="text-orange fw-semibold"
-      >
-        {{ column.value?.(row) }}
-      </span>
+      <TableMoney
+        v-else-if="column.key === 'contractAmount'"
+        :amount="row.contractAmount"
+      />
+      <template v-else-if="column.key === 'rent'">
+        <TableMoney
+          v-if="row.rent"
+          :amount="row.rent.amount"
+          :class="{ 'text-orange fw-semibold': row.rentBelowMonthlyPayment && compareDecimal(row.rent.amount, '0') >= 0 }"
+        />
+        <template v-else>
+          Не начислено
+        </template>
+      </template>
       <template v-else>
         {{ column.value?.(row) }}
       </template>
@@ -778,6 +807,7 @@ const tableActions = computed<TableAction[]>(() => registry.value ? [
     :rows="rows"
     :columns="columns"
     :initial-hidden-columns="initialHiddenColumns"
+    :summary="debtSummary"
     :actions="tableActions"
     :page="page"
     :total="total"
@@ -869,35 +899,28 @@ const tableActions = computed<TableAction[]>(() => registry.value ? [
         >
           КАНИКУЛЫ
         </div>
-        <template v-else>
-          <div class="d-inline-flex align-items-center gap-1">
+        <TableMoney
+          v-else-if="row.adjustment !== 'discount'"
+          :amount="row.amount"
+        />
+        <TableMoneyWithDetails
+          v-else
+          :amount="row.amount"
+          :details="discountDetails(row.discount)"
+          details-class="text-orange fw-semibold"
+        >
+          <template #icon>
             <IconAlertTriangle
-              v-if="row.adjustment === 'discount'"
-              :size="16"
-              class="text-orange flex-shrink-0"
+              :size="14"
+              class="align-text-bottom"
               aria-hidden="true"
             />
-            <span>
-              {{ rubles.format(row.amount) }}
-            </span>
-          </div>
-          <div
-            v-if="row.adjustment === 'discount'"
-            class="small text-orange fw-semibold"
-          >
-            <template v-if="row.discount">
-              СКИДКА ({{ percent.format(row.discount.percent) }} %) =
-              {{ discountRubles.format(row.discount.amount) }}&nbsp;руб.
-            </template>
-            <template v-else>
-              СКИДКА
-            </template>
-          </div>
-        </template>
+          </template>
+        </TableMoneyWithDetails>
       </template>
       <template v-else-if="column.key === 'payment'">
         <Badge
-          v-if="row.utility?.status === 'paid' || row.payment?.fullyPaid"
+          v-if="row.utility?.status === 'paid'"
           color="green"
         >
           Полностью
@@ -908,21 +931,30 @@ const tableActions = computed<TableAction[]>(() => registry.value ? [
         >
           Частично
         </Badge>
-        <template v-else-if="row.payments.length">
-          <div class="d-inline-flex align-items-start gap-1">
-            <IconAlertTriangle
-              :size="16"
-              class="text-orange flex-shrink-0 mt-1"
+        <TableMoneyWithDetails
+          v-else-if="row.payment"
+          :amount="row.payment.amount"
+          :details="paymentDetails(row)"
+        >
+          <template #icon>
+            <IconCircleCheck
+              v-if="row.payment.fullyPaid"
+              :size="14"
+              class="align-text-bottom"
               aria-hidden="true"
             />
-            <span class="visually-hidden">
-              Частичная оплата
-            </span>
-            <span>
-              {{ partialPaymentLabel(row) }}
-            </span>
-          </div>
-        </template>
+            <template v-else>
+              <span class="visually-hidden">
+                Частичная оплата
+              </span>
+              <IconAlertTriangle
+                :size="14"
+                class="align-text-bottom"
+                aria-hidden="true"
+              />
+            </template>
+          </template>
+        </TableMoneyWithDetails>
         <template v-else>
           —
         </template>
@@ -940,14 +972,16 @@ const tableActions = computed<TableAction[]>(() => registry.value ? [
           </template>
         </template>
         <Badge
-          v-else-if="compareDecimal(row.remainingAmount, '0') <= 0"
+          v-else-if="compareDecimal(row.remainingAmount, '0') === 0"
           color="green"
         >
           Нет
         </Badge>
-        <template v-else>
-          {{ rubles.format(row.remainingAmount) }}
-        </template>
+        <TableMoney
+          v-else
+          :amount="row.remainingAmount"
+          :class="{ 'table-money-negative': debtReport && compareDecimal(row.remainingAmount, '0') > 0 }"
+        />
       </template>
       <Badge
         v-else-if="column.key === 'contract'"

@@ -118,6 +118,20 @@ test('full payment leaves the payment list and authorized deletion available', (
   });
 });
 
+test('payment actions end with deposit credit after deleting payments', () => {
+  const partiallyPaid = {
+    ...accrual,
+    depositCreditAmount: '1000',
+    payment: { ...payment, fullyPaid: false },
+    payments: [{ id: 1, amount: payment.amount, date: payment.date }],
+  };
+
+  assert.deepEqual(
+    contractAccrualMenuItems(partiallyPaid, true, true, 1).map(({ value }) => value),
+    ['full', 'payment', 'payments', 'discount', 'delete', 'credit'],
+  );
+});
+
 test('deposit credit is discoverable on rent and explains when it cannot be applied', () => {
   const depositCredit = (row) =>
     contractAccrualMenuItems({ ...accrual, ...row }, true, true, 0).find((item) => item.value === 'credit');

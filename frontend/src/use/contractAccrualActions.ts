@@ -72,25 +72,6 @@ export function contractAccrualMenuItems(
       });
     }
 
-    if (!row.isSecurityDeposit) {
-      let description: string | undefined;
-
-      if (fullyPaid) description = 'Начисление полностью оплачено.';
-      else if (onHoliday || compareDecimal(row.remainingAmount, '0') <= 0)
-        description = 'Нет суммы к оплате.';
-      else if (compareDecimal(row.depositCreditAmount ?? '0', '0') <= 0)
-        description = 'Нет доступного остатка обеспечения.';
-
-      items.push({
-        value: 'credit',
-        label: 'Зачесть обеспечительный платёж',
-        icon: IconTransfer,
-        iconColor: 'success',
-        disabled: !!description,
-        description,
-      });
-    }
-
     items.push(
       {
         value: 'payment',
@@ -135,6 +116,25 @@ export function contractAccrualMenuItems(
       icon: IconTrash,
       iconColor: 'secondary',
       disabled: deletablePaymentCount !== row.payments.length,
+    });
+  }
+
+  if (canRecordPayment && !row.isSecurityDeposit) {
+    let description: string | undefined;
+
+    if (fullyPaid) description = 'Начисление полностью оплачено.';
+    else if (onHoliday || compareDecimal(row.remainingAmount, '0') <= 0)
+      description = 'Нет суммы к оплате.';
+    else if (compareDecimal(row.depositCreditAmount ?? '0', '0') <= 0)
+      description = 'Нет доступного остатка обеспечения.';
+
+    items.push({
+      value: 'credit',
+      label: 'Зачесть обеспечительный платёж',
+      icon: IconTransfer,
+      iconColor: 'success',
+      disabled: !!description,
+      description,
     });
   }
 

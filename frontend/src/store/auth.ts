@@ -1,6 +1,6 @@
 import { computed, onScopeDispose, ref } from 'vue';
 import { defineStore } from 'pinia';
-import useApi from '../use/api.ts';
+import useApi, { usesBrowserSession } from '../use/api.ts';
 import useEvent from '../use/event.ts';
 import { useRolesStore } from './roles.ts';
 import { useServiceSettingsStore } from './serviceSettings.ts';
@@ -13,6 +13,9 @@ export const useAuthStore = defineStore('auth', () => {
   const settings = useServiceSettingsStore();
   const events = useEvent();
   const storageKey = 'landlordservice.session';
+  const signOutKey = 'landlordservice.signed-out';
+  const browser = usesBrowserSession();
+  const browserOptions = browser ? { headers: { 'X-Browser-Session': '1' } } : {};
   const user = ref<User | null>(null);
   const isAdmin = computed(
     () =>
@@ -54,53 +57,40 @@ export const useAuthStore = defineStore('auth', () => {
     useNotificationsStore().reset();
   }
 
-  events.on('session-expired', clear);
-  onScopeDispose(() => events.off('session-expired', clear));
+  function updateSignOutMarker(signedOut: boolean) {
+    if (!browser) return;
 
-  async function initialize() {
-    initialization ??= (async () => {
-      let saved: StoredSession | null = null;
-
-      try {
-        saved = JSON.parse(sessionStorage.getItem(storageKey) ?? 'null');
-      } catch {
-        clear();
-      }
-
-      if (
-        !saved ||
-        typeof saved.accessToken !== 'string' ||
-        !Number.isFinite(Date.parse(saved.expiresAt)) ||
-        Date.parse(saved.expiresAt) <= Date.now()
-      ) {
-        clear();
-
-        return;
-      }
-
-      const version = sessionVersion;
-
-      token = saved.accessToken;
-      setToken(token);
-
-      try {
-        const current = await api<User>('/api/auth/me');
-
-        if (version === sessionVersion) user.value = current;
-      } catch {
-        if (version === sessionVersion) clear();
-      }
-    })();
-    await initialization;
+    try {
+      if (signedOut) localStorage.setItem(signOutKey, String(Date.now()));
+      else localStorage.removeItem(signOutKey);
+    } catch {
+      // Server-side revocation still applies when the browser blocks local storage.
+    }
   }
 
-  async function login(email: string, password: string) {
-    const session = await api<AuthSession>(
-      '/api/auth/login',
-      { method: 'POST', body: JSON.stringify({ email: email.trim().toLowerCase(), password }) },
-      false,
-    );
+  function signedOutInBrowser() {
+    try {
+      return browser && localStorage.getItem(signOutKey) !== null;
+    } catch {
+      return false;
+    }
+  }
 
+  function handleStorage(event: StorageEvent) {
+    if (event.key === signOutKey && event.newValue !== null) clear();
+  }
+
+  events.on('session-expired', clear);
+
+  if (browser) window.addEventListener('storage', handleStorage);
+
+  onScopeDispose(() => {
+    events.off('session-expired', clear);
+
+    if (browser) window.removeEventListener('storage', handleStorage);
+  });
+
+  function saveSession(session: AuthSession) {
     sessionVersion++;
     token = session.accessToken;
     user.value = session.user;
@@ -111,10 +101,65 @@ export const useAuthStore = defineStore('auth', () => {
     );
   }
 
+  async function initialize() {
+    initialization ??= (async () => {
+      if (signedOutInBrowser()) {
+        clear();
+
+        return;
+      }
+
+      let saved: StoredSession | null = null;
+
+      try {
+        saved = JSON.parse(sessionStorage.getItem(storageKey) ?? 'null');
+      } catch {
+        clear();
+      }
+
+      const version = sessionVersion;
+
+      try {
+        if (saved && typeof saved.accessToken === 'string' && Date.parse(saved.expiresAt) > Date.now()) {
+          token = saved.accessToken;
+          setToken(token);
+          const current = await api<User>('/api/auth/me', browserOptions);
+
+          if (version === sessionVersion) user.value = current;
+        } else if (browser) {
+          const session = await api<AuthSession>('/api/auth/session', browserOptions, false);
+
+          if (version === sessionVersion) saveSession(session);
+        } else {
+          clear();
+        }
+      } catch {
+        if (version === sessionVersion) clear();
+      }
+    })();
+    await initialization;
+  }
+
+  async function login(email: string, password: string) {
+    const session = await api<AuthSession>(
+      '/api/auth/login',
+      {
+        ...browserOptions,
+        method: 'POST',
+        body: JSON.stringify({ email: email.trim().toLowerCase(), password }),
+      },
+      false,
+    );
+
+    updateSignOutMarker(false);
+    saveSession(session);
+  }
+
   async function logout() {
     try {
-      if (token) await api('/api/auth/logout', { method: 'POST' });
+      if (token) await api('/api/auth/logout', { ...browserOptions, method: 'POST' });
     } finally {
+      updateSignOutMarker(true);
       clear();
     }
   }

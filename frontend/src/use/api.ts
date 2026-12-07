@@ -19,6 +19,11 @@ const apiBase = (import.meta.env?.VITE_API_BASE_URL ?? '').replace(/\/$/, '');
 const events = useEvent();
 let accessToken: string | null = null;
 
+export function usesBrowserSession(): boolean {
+  return typeof window !== 'undefined'
+    && (!apiBase || new URL(apiBase, window.location.href).origin === window.location.origin);
+}
+
 function setToken(token: string | null) {
   if (accessToken !== token) useSessionCacheStore(pinia).reset();
 

@@ -80,7 +80,7 @@ final readonly class ContractAccrualService
         ] = $this->accrualListSelection($contract, $filters, $reportContractIds);
         $holidayAvailable = $withActions && (bool) $connection->fetchOne("SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'contract_accruals'::regclass AND attname = 'is_holiday' AND NOT attisdropped)");
         $holidayColumns = $holidayAvailable ? 'a.is_holiday, a.amount::text AS base_amount, contract.holiday_until,' : '';
-        $totalPaid = $paymentsAvailable ? 'COALESCE(paid.amount, 0)' : '0';
+        $paidAmountSql = $paymentsAvailable ? 'COALESCE(paid.amount, 0)' : '0';
         $accrualTypeOrder = "CASE WHEN a.utility_status IS NOT NULL THEN 1 WHEN $depositFlag THEN 2 ELSE 0 END";
         $order = ListSort::sql($filters->sort, [
             'contract' => 'LOWER(contract.contract_num)', 'objectName' => 'LOWER(object.name)',
@@ -88,8 +88,8 @@ final readonly class ContractAccrualService
             'periodMonth' => null === $contract ? "ROW($accrualTypeOrder, a.period_month)" : 'a.period_month',
             'accrualType' => $accrualTypeOrder,
             'amount' => 'COALESCE(c.amount, a.amount)',
-            'payment' => "ROW(CASE a.utility_status WHEN 'partial' THEN 1 WHEN 'paid' THEN 2 WHEN 'cancelled' THEN -1 ELSE CASE WHEN $totalPaid = 0 THEN 0 WHEN $totalPaid < COALESCE(c.amount, a.amount) THEN 1 ELSE 2 END END, $totalPaid)",
-            'remainingAmount' => "CASE WHEN a.utility_status IS NULL THEN GREATEST(COALESCE(c.amount, a.amount) - $totalPaid, 0) END",
+            'payment' => "ROW(CASE a.utility_status WHEN 'partial' THEN 1 WHEN 'paid' THEN 2 WHEN 'cancelled' THEN -1 ELSE CASE WHEN $paidAmountSql = 0 THEN 0 WHEN $paidAmountSql < COALESCE(c.amount, a.amount) THEN 1 ELSE 2 END END, $paidAmountSql)",
+            'remainingAmount' => "CASE WHEN a.utility_status IS NULL THEN GREATEST(COALESCE(c.amount, a.amount) - $paidAmountSql, 0) END",
         ], "a.period_month DESC, ($difference) DESC NULLS LAST, a.id DESC");
         $sql = <<<SQL
                 SELECT a.id, a.period_month, a.period_start AS base_start, a.period_end AS base_end,
@@ -227,6 +227,21 @@ final readonly class ContractAccrualService
         }
 
         $canAddAccrual = null !== $contract && $this->isAccountantDirectorOrSuperAdmin($actor);
+        $totals = null;
+        if ($paginate && null === $contract) {
+            $moneyOnly = 'FILTER (WHERE a.utility_status IS NULL)';
+            $totals = $connection->fetchAssociative(
+                <<<SQL
+                    SELECT COUNT(*) AS total,
+                           COALESCE(SUM(COALESCE(c.amount, a.amount)) $moneyOnly, 0)::text AS charged,
+                           COALESCE(SUM($paidAmountSql) $moneyOnly, 0)::text AS paid,
+                           COALESCE(SUM(GREATEST($difference, 0)) $moneyOnly, 0)::text AS remaining
+                    $source
+                    SQL,
+                $params,
+                $paramTypes,
+            );
+        }
 
         return [
             'items' => $items,
@@ -236,7 +251,12 @@ final readonly class ContractAccrualService
             'canRecordPayment' => $paymentsAvailable && $this->payments->canRecord($actor),
             'canCorrect' => $hasCorrections,
             'securityBalance' => null === $contract ? null : ($balances[$contract->getId()] ?? null),
-            'total' => $paginate ? (int) $connection->fetchOne("SELECT COUNT(*) $source", $params, $paramTypes) : count($items),
+            ...($totals ? ['totals' => [
+                'charged' => $totals['charged'],
+                'paid' => $totals['paid'],
+                'remaining' => $totals['remaining'],
+            ]] : []),
+            'total' => $paginate ? (int) ($totals['total'] ?? $connection->fetchOne("SELECT COUNT(*) $source", $params, $paramTypes)) : count($items),
             'page' => $page,
             'pageSize' => $pageSize,
         ];
@@ -479,7 +499,7 @@ final readonly class ContractAccrualService
 
     public function accrualReport(AccrualReportQuery $input, User $actor): array
     {
-        [$source, $filter, $params, $contractAmount, $rentAmount, $utilityRequired, $utilityAccrued, $canAddRent] =
+        [$source, $filter, $params, $contractAmount, $rentAmount, $utilityRequired, $utilityAccrued, $canAddRent, $canAddUtility] =
             $this->accrualReportSelection($input, $actor);
         $connection = $this->em->getConnection();
         $pageSize = 20;
@@ -495,7 +515,7 @@ final readonly class ContractAccrualService
         ], 'LOWER(renter.name), LOWER(contract.contract_num), contract.id ASC');
         $contracts = $connection->fetchAllAssociative(
             <<<SQL
-                SELECT contract.id, contract.contract_num, ($canAddRent) AS can_add_rent,
+                SELECT contract.id, contract.contract_num, ($canAddRent OR $canAddUtility) AS can_add_accrual,
                        renter.name AS renter_name, object.name AS object_name, $utilityRequired AS utility_required,
                        ($contractAmount)::text AS contract_amount,
                        COALESCE($rentAmount < $contractAmount, false) AS rent_below_monthly_payment
@@ -523,7 +543,7 @@ final readonly class ContractAccrualService
                 'rentBelowMonthlyPayment' => (bool) $contract['rent_below_monthly_payment'],
                 'rent' => null,
                 'utility' => null,
-                'canAddAccrual' => (bool) $contract['can_add_rent'],
+                'canAddAccrual' => (bool) $contract['can_add_accrual'],
             ];
         }
 
@@ -540,9 +560,6 @@ final readonly class ContractAccrualService
                 $id = $accrual['contract']['id'];
                 $type = $accrual['accrualType'];
                 $items[$id][$type] = $accrual;
-                if (ContractAccrualType::Rent->value === $type) {
-                    $items[$id]['canAddAccrual'] = false;
-                }
             }
         }
 
@@ -563,7 +580,7 @@ final readonly class ContractAccrualService
 
     public function accrualReportSummary(AccrualReportQuery $input, User $actor): array
     {
-        [$source, $filter, $params, $contractAmount, $rentAmount, $utilityRequired, $utilityAccrued, $canAddRent] =
+        [$source, $filter, $params, $contractAmount, $rentAmount, , $utilityAccrued, $canAddRent, $canAddUtility] =
             $this->accrualReportSelection($input, $actor);
         $latestCorrection = self::LATEST_CORRECTION_JOIN;
         $rows = $this->em->getConnection()->fetchAllAssociative(
@@ -573,9 +590,9 @@ final readonly class ContractAccrualService
                            COALESCE(SUM($contractAmount), 0) AS contract_amount,
                            COALESCE(SUM($rentAmount), 0) AS rent,
                            COUNT(*) FILTER (WHERE a.id IS NOT NULL) AS rent_posted,
-                           COUNT(*) FILTER (WHERE a.id IS NULL AND ($canAddRent)) AS rent_missing,
+                           COUNT(*) FILTER (WHERE $canAddRent) AS rent_missing,
                            COUNT(*) FILTER (WHERE $utilityAccrued) AS utility_posted,
-                           COUNT(*) FILTER (WHERE $utilityRequired AND utility.id IS NULL) AS utility_missing
+                           COUNT(*) FILTER (WHERE $canAddUtility) AS utility_missing
                     $source
                     $latestCorrection
                     $filter
@@ -652,29 +669,13 @@ final readonly class ContractAccrualService
             : new \DateTimeImmutable($input->periodMonth, $today->getTimezone());
         $monthEnd = $month->modify('last day of this month');
         $periodMonth = $month->format('Y-m-d');
-        $latestCorrection = self::LATEST_CORRECTION_JOIN;
-        $accrualCreated = ContractHistoryAction::AccrualCreated->value;
+        $accruals = $this->accrualMonthJoins(':month');
         $source = <<<SQL
             FROM contracts contract
             JOIN renters renter ON renter.id = contract.renter_id
             JOIN spaces space ON space.id = contract.space_id
             JOIN objects object ON object.id = space.object_id
-            LEFT JOIN contract_accruals a ON a.contract_id = contract.id AND a.period_month = :month
-                AND a.utility_status IS NULL AND NOT a.is_security_deposit
-            LEFT JOIN contract_accruals utility ON utility.contract_id = contract.id AND utility.period_month = :month
-                AND utility.utility_status IS NOT NULL
-            LEFT JOIN LATERAL (
-                SELECT version.utility_payment
-                FROM contract_history_events event
-                JOIN contracts_history version ON version.id = event.contract_id
-                    AND (version.valid_from IS NULL OR version.valid_from <= event.occurred_at)
-                    AND event.occurred_at < version.valid_to
-                WHERE a.id IS NOT NULL AND utility.id IS NULL
-                    AND event.contract_id = contract.id AND event.period_month = a.period_month
-                    AND event.action = '$accrualCreated'
-                ORDER BY event.occurred_at DESC, event.id DESC
-                LIMIT 1
-            ) posted_contract ON true
+            $accruals
             SQL;
         $filter = <<<'SQL'
             WHERE contract.is_signed AND NOT contract.is_deleted
@@ -691,8 +692,7 @@ final readonly class ContractAccrualService
             $params['object_id'] = $input->objectId;
         }
 
-        $independent = ContractUtilityPayment::Independent->value;
-        $utilityRequired = "(utility.id IS NOT NULL OR COALESCE(posted_contract.utility_payment, contract.utility_payment) <> '$independent')";
+        [$canAddRent, $canAddUtility, $utilityRequired] = $this->accrualMonthRules(':month', ':month_end');
         $utilityAccrued = "COALESCE(utility.utility_status <> 'cancelled', false)";
         if (ContractAccrualType::Utility === $input->accrualType) {
             $filter .= " AND $utilityRequired";
@@ -711,14 +711,55 @@ final readonly class ContractAccrualService
             $filter .= " AND $rentAmount < $contractAmount";
         }
 
+        return [$source, $filter, $params, $contractAmount, $rentAmount, $utilityRequired, $utilityAccrued, $canAddRent, $canAddUtility];
+    }
+
+    private function accrualMonthJoins(string $month): string
+    {
+        $accrualCreated = ContractHistoryAction::AccrualCreated->value;
+
+        return <<<SQL
+            LEFT JOIN contract_accruals a ON a.contract_id = contract.id AND a.period_month = $month
+                AND a.utility_status IS NULL AND NOT a.is_security_deposit
+            LEFT JOIN contract_accruals utility ON utility.contract_id = contract.id AND utility.period_month = $month
+                AND utility.utility_status IS NOT NULL
+            LEFT JOIN LATERAL (
+                SELECT version.utility_payment
+                FROM contract_history_events event
+                JOIN contracts_history version ON version.id = event.contract_id
+                    AND (version.valid_from IS NULL OR version.valid_from <= event.occurred_at)
+                    AND event.occurred_at < version.valid_to
+                WHERE a.id IS NOT NULL AND utility.id IS NULL
+                    AND event.contract_id = contract.id AND event.period_month = a.period_month
+                    AND event.action = '$accrualCreated'
+                ORDER BY event.occurred_at DESC, event.id DESC
+                LIMIT 1
+            ) posted_contract ON true
+            SQL;
+    }
+
+    private function accrualMonthRules(string $month, string $monthEnd): array
+    {
         $accountingStart = self::ACCOUNTING_START;
+        $independent = ContractUtilityPayment::Independent->value;
+        $utilityRequired = "(utility.id IS NOT NULL OR COALESCE(posted_contract.utility_payment, contract.utility_payment) <> '$independent')";
         $canAddRent = <<<SQL
-            GREATEST(contract.contract_date, DATE '$accountingStart',
-                (date_trunc('month', contract.holiday_until::timestamp) + INTERVAL '1 month')::date, :month)
-            <= LEAST(LEAST(contract.expiry_date, contract.annulment_date), :month_end)
+            (a.id IS NULL AND GREATEST(contract.contract_date, DATE '$accountingStart',
+                (date_trunc('month', contract.holiday_until::timestamp) + INTERVAL '1 month')::date, $month)
+            <= LEAST(contract.expiry_date, contract.annulment_date, $monthEnd))
+            SQL;
+        $utilityCreated = ContractHistoryAction::UtilityAccrualCreated->value;
+        $utilityCancelled = ContractHistoryAction::UtilityAccrualCancelled->value;
+        $canAddUtility = <<<SQL
+            (utility.id IS NULL AND $utilityRequired AND $monthEnd >= DATE '$accountingStart'
+                AND NOT EXISTS (
+                    SELECT 1 FROM contract_history_events event
+                    WHERE event.contract_id = contract.id AND event.period_month = $month
+                        AND event.action IN ('$utilityCreated', '$utilityCancelled')
+                ))
             SQL;
 
-        return [$source, $filter, $params, $contractAmount, $rentAmount, $utilityRequired, $utilityAccrued, $canAddRent];
+        return [$canAddRent, $canAddUtility, $utilityRequired];
     }
 
     public function addAccrual(Contract $contract, string $periodMonth, User $actor): void
@@ -731,45 +772,102 @@ final readonly class ContractAccrualService
             if ($contract->isDeleted()) {
                 throw new NotFoundHttpException('Договор не найден.');
             }
-            $options = $this->accrualPeriodOptions($contract);
-            if (!in_array($periodMonth, $options['availableAccrualPeriods'], true)) {
+            $month = $this->manualAccrualMonths($contract, $periodMonth)[0] ?? null;
+            if (null === $month || (!$month['can_add_rent'] && !$month['can_add_utility'])) {
                 throw new ConflictHttpException('Выбранный период недоступен. Обновите список начислений.');
             }
-            $period = $this->rentPeriod(
-                new \DateTimeImmutable($periodMonth),
-                $this->rentStart($contract->getContractDate(), $contract->getHolidayUntil()),
-                $contract->getEffectiveEnd(),
-                $contract->getMonthlyPayment(),
-            );
-            $this->postPlannedAccruals($contract, [$period], $actor);
+
+            if ($month['can_add_rent']) {
+                $period = $this->rentPeriod(
+                    new \DateTimeImmutable($periodMonth),
+                    $this->rentStart($contract->getContractDate(), $contract->getHolidayUntil()),
+                    $contract->getEffectiveEnd(),
+                    $contract->getMonthlyPayment(),
+                );
+                if (null !== $month['utility_status'] && UtilityAccrualStatus::Cancelled->value !== $month['utility_status']) {
+                    $period['amount'] = bcround($contract->getMonthlyPayment(), 2);
+                }
+                $this->postRentAccrual($contract, $period, $actor);
+            }
+
+            if ($month['can_add_utility']) {
+                $this->postUtilityAccrual(
+                    $contract,
+                    $periodMonth,
+                    $month['period_start'],
+                    $month['period_end'],
+                    $month['is_holiday'],
+                    $actor,
+                );
+            }
         });
     }
 
     private function accrualPeriodOptions(Contract $contract): array
     {
         $periods = [];
-        $next = null;
-        if ($contract->isSigned() && !$contract->isDeleted()) {
-            $start = $this->rentStart($contract->getContractDate(), $contract->getHolidayUntil());
-            $end = $contract->getEffectiveEnd();
-            $existing = $this->em->getConnection()->fetchFirstColumn(
-                'SELECT period_month FROM contract_accruals WHERE contract_id = ? AND utility_status IS NULL AND NOT is_security_deposit ORDER BY period_month',
-                [$contract->getId()],
-            );
-            $latest = [] === $existing ? null : $existing[array_key_last($existing)];
-            $occupied = array_fill_keys($existing, true);
-            for ($month = $start->modify('first day of this month'); max($start, $month) <= $end; $month = $month->modify('+1 month')) {
-                $date = $month->format('Y-m-d');
-                if (!isset($occupied[$date])) {
-                    $periods[] = $date;
-                    if (null === $next && (null === $latest || $date > $latest)) {
-                        $next = $date;
-                    }
-                }
+        foreach ($this->manualAccrualMonths($contract) as $month) {
+            if ($month['can_add_rent'] || $month['can_add_utility']) {
+                $periods[] = $month['month'];
+            }
+        }
+        if ([] === $periods) {
+            return ['nextAccrualPeriod' => null, 'availableAccrualPeriods' => []];
+        }
+
+        $latestRent = $this->em->getConnection()->fetchOne(
+            'SELECT MAX(period_month) FROM contract_accruals WHERE contract_id = ? AND utility_status IS NULL AND NOT is_security_deposit',
+            [$contract->getId()],
+        );
+        foreach ($periods as $period) {
+            if (null === $latestRent || $period > $latestRent) {
+                return ['nextAccrualPeriod' => $period, 'availableAccrualPeriods' => $periods];
             }
         }
 
-        return ['nextAccrualPeriod' => $next ?? $periods[0] ?? null, 'availableAccrualPeriods' => $periods];
+        return ['nextAccrualPeriod' => $periods[0], 'availableAccrualPeriods' => $periods];
+    }
+
+    /**
+     * @return list<array{
+     *     month: string, utility_status: ?string, can_add_rent: bool, can_add_utility: bool,
+     *     period_start: string, period_end: string, is_holiday: bool
+     * }>
+     */
+    private function manualAccrualMonths(Contract $contract, ?string $selectedMonth = null): array
+    {
+        $start = $contract->getContractDate();
+        $end = $contract->getEffectiveEnd();
+        if (!$contract->isSigned() || $contract->isDeleted() || $start > $end) {
+            return [];
+        }
+
+        $first = max($start->modify('first day of this month')->format('Y-m-d'), self::ACCOUNTING_START);
+        $last = $end->modify('first day of this month')->format('Y-m-d');
+        if (null !== $selectedMonth && ($selectedMonth < $first || $selectedMonth > $last)) {
+            return [];
+        }
+
+        $month = 'period.month::date';
+        $monthEnd = "(period.month + INTERVAL '1 month - 1 day')::date";
+        $accruals = $this->accrualMonthJoins($month);
+        [$canAddRent, $canAddUtility] = $this->accrualMonthRules($month, $monthEnd);
+
+        return $this->em->getConnection()->fetchAllAssociative(
+            <<<SQL
+                SELECT $month AS month, utility.utility_status,
+                       $canAddRent AS can_add_rent, $canAddUtility AS can_add_utility,
+                       COALESCE(a.period_start, GREATEST(contract.contract_date, $month)) AS period_start,
+                       COALESCE(a.period_end, LEAST(contract.expiry_date, contract.annulment_date, $monthEnd)) AS period_end,
+                       COALESCE(a.is_holiday, false) AS is_holiday
+                FROM contracts contract
+                CROSS JOIN generate_series(CAST(:first AS date)::timestamp, CAST(:last AS date)::timestamp, INTERVAL '1 month') period(month)
+                $accruals
+                WHERE contract.id = :contract_id
+                ORDER BY period.month
+                SQL,
+            ['first' => $selectedMonth ?? $first, 'last' => $selectedMonth ?? $last, 'contract_id' => $contract->getId()],
+        );
     }
 
     /** Called with the contract locked, in the same transaction as the change of terms. */
@@ -1291,29 +1389,59 @@ final readonly class ContractAccrualService
             if (!$contract->isSigned() && !$period['isHoliday']) {
                 throw new \LogicException('An unsigned contract can receive only holiday accruals.');
             }
-            $inserted = $this->em->getConnection()->executeStatement(
-                'INSERT INTO contract_accruals (contract_id, period_month, period_start, period_end, monthly_payment, amount, is_holiday) VALUES (?, ?, ?, ?, ?, ?, ?::boolean) ON CONFLICT DO NOTHING',
-                [$contract->getId(), $period['periodMonth'], $period['periodStart'], $period['periodEnd'], $period['monthlyPayment'], $period['amount'], $period['isHoliday'] ? 'true' : 'false'],
-            );
-            if ($inserted > 0) {
-                $this->events->dispatch(new ContractHistoryEvent(
-                    $contract->getId(),
-                    ContractHistoryAction::AccrualCreated,
-                    $actor?->getId(),
+            if ($this->postRentAccrual($contract, $period, $actor)
+                && ContractUtilityPayment::Independent !== $contract->getUtilityPayment()
+            ) {
+                $this->postUtilityAccrual(
+                    $contract,
                     $period['periodMonth'],
-                    $period['amount'],
-                ));
-
-                if (ContractUtilityPayment::Independent !== $contract->getUtilityPayment()) {
-                    $utilityInserted = $this->em->getConnection()->executeStatement(
-                        'INSERT INTO contract_accruals (contract_id, period_month, period_start, period_end, is_holiday, utility_status) VALUES (?, ?, ?, ?, ?::boolean, ?) ON CONFLICT DO NOTHING',
-                        [$contract->getId(), $period['periodMonth'], $period['periodStart'], $period['periodEnd'], $period['isHoliday'] ? 'true' : 'false', UtilityAccrualStatus::Unpaid->value],
-                    );
-                    if ($utilityInserted > 0) {
-                        $this->events->dispatch(new ContractHistoryEvent($contract->getId(), ContractHistoryAction::UtilityAccrualCreated, $actor?->getId(), $period['periodMonth']));
-                    }
-                }
+                    $period['periodStart'],
+                    $period['periodEnd'],
+                    $period['isHoliday'],
+                    $actor,
+                );
             }
+        }
+    }
+
+    private function postRentAccrual(Contract $contract, array $period, ?User $actor): bool
+    {
+        $inserted = $this->em->getConnection()->executeStatement(
+            'INSERT INTO contract_accruals (contract_id, period_month, period_start, period_end, monthly_payment, amount, is_holiday) VALUES (?, ?, ?, ?, ?, ?, ?::boolean) ON CONFLICT DO NOTHING',
+            [$contract->getId(), $period['periodMonth'], $period['periodStart'], $period['periodEnd'], $period['monthlyPayment'], $period['amount'], $period['isHoliday'] ? 'true' : 'false'],
+        );
+        if ($inserted > 0) {
+            $this->events->dispatch(new ContractHistoryEvent(
+                $contract->getId(),
+                ContractHistoryAction::AccrualCreated,
+                $actor?->getId(),
+                $period['periodMonth'],
+                $period['amount'],
+            ));
+        }
+
+        return $inserted > 0;
+    }
+
+    private function postUtilityAccrual(
+        Contract $contract,
+        string $periodMonth,
+        string $periodStart,
+        string $periodEnd,
+        bool $isHoliday,
+        ?User $actor,
+    ): void {
+        $inserted = $this->em->getConnection()->executeStatement(
+            'INSERT INTO contract_accruals (contract_id, period_month, period_start, period_end, is_holiday, utility_status) VALUES (?, ?, ?, ?, ?::boolean, ?) ON CONFLICT DO NOTHING',
+            [$contract->getId(), $periodMonth, $periodStart, $periodEnd, $isHoliday ? 'true' : 'false', UtilityAccrualStatus::Unpaid->value],
+        );
+        if ($inserted > 0) {
+            $this->events->dispatch(new ContractHistoryEvent(
+                $contract->getId(),
+                ContractHistoryAction::UtilityAccrualCreated,
+                $actor?->getId(),
+                $periodMonth,
+            ));
         }
     }
 }

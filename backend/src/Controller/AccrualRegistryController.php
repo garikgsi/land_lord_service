@@ -22,7 +22,7 @@ use Symfony\Component\Security\Http\Attribute\CurrentUser;
 final class AccrualRegistryController extends AbstractController
 {
     #[Route('/api/accruals', methods: ['GET'])]
-    #[OA\Get(description: 'Начисления всех договоров. Сортировка по умолчанию идёт по убыванию месяца и разницы между действующим начислением и суммой активных оплат.', summary: 'Реестр начислений')]
+    #[OA\Get(description: 'Начисления всех договоров и денежные итоги по всей отфильтрованной выборке. Сортировка по умолчанию идёт по убыванию месяца и разницы между действующим начислением и суммой активных оплат.', summary: 'Реестр начислений')]
     #[OA\Parameter(name: 'activeOnly', description: 'Действующие договоры на текущую дату в Москве', in: 'query', schema: new OA\Schema(type: 'boolean', default: true))]
     #[OA\Parameter(name: 'unpaidOnly', description: 'Начисления с положительным остатком, неоплаченная и частично оплаченная коммуналка', in: 'query', schema: new OA\Schema(type: 'boolean', default: true))]
     #[OA\Parameter(name: 'debtOnly', description: 'Положительный остаток с 5-го числа месяца начисления. Применяется при отсутствии unpaidOnly.', in: 'query', deprecated: true, schema: new OA\Schema(type: 'boolean'))]
@@ -97,7 +97,7 @@ final class AccrualRegistryController extends AbstractController
     }
 
     #[Route('/api/accruals/export', methods: ['GET'])]
-    #[OA\Get(description: 'Все начисления по тем же фильтрам и в том же порядке, что в реестре. Параметр page не ограничивает выгрузку.', summary: 'Скачать начисления в Excel')]
+    #[OA\Get(description: 'Все начисления по тем же фильтрам и в том же порядке, что в реестре. Параметр page не ограничивает выгрузку. Денежные ячейки числовые. Скидки и даты оплат при наличии вынесены на лист «Пояснения».', summary: 'Скачать начисления в Excel')]
     #[OA\Parameter(name: 'allPeriods', description: 'Убрать ограничение по месяцу, остальные фильтры применяются', in: 'query', schema: new OA\Schema(type: 'boolean', default: false))]
     #[OA\Parameter(name: 'accrualType', description: 'Выгрузить начисления выбранного типа', in: 'query', schema: new OA\Schema(ref: '#/components/schemas/ContractAccrualType'))]
     #[OA\Parameter(name: 'columns', description: 'Столбцы через запятую. Для «Тип начисления» используйте accrualType, для «Период» — periodMonth, для «Долг» — remainingAmount.', in: 'query', schema: new OA\Schema(type: 'string'))]
@@ -116,6 +116,10 @@ final class AccrualRegistryController extends AbstractController
 
         [$headers, $selectedRows] = $rows->select(ContractReportRows::ACCRUAL_HEADERS, $rows->accruals($items), $input->columns);
 
-        return $excel->download('accruals.xlsx', 'Начисления', $headers, $selectedRows);
+        $notes = $rows->hasAccrualNotes($items, $headers)
+            ? $rows->select(ContractReportRows::ACCRUAL_HEADERS, $rows->accruals($items, notes: true), $input->columns)[1]
+            : [];
+
+        return $excel->download('accruals.xlsx', 'Начисления', $headers, $selectedRows, array_values(ContractReportRows::ACCRUAL_MONEY_HEADERS), $notes);
     }
 }

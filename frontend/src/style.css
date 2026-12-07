@@ -1182,10 +1182,15 @@ a:focus-visible {
 .data-table > .data-table-summary {
   border-top: 2px solid var(--tblr-secondary-color);
 }
-.accrual-report-negative {
+.table-money-details svg {
+  width: 1em;
+  height: 1em;
+}
+
+.table-money-negative {
   color: var(--tblr-red);
 }
-[data-bs-theme="dark"] .accrual-report-negative {
+[data-bs-theme="dark"] .table-money-negative {
   color: #eebcb5;
 }
 @media (max-width: 767px) {
@@ -1250,6 +1255,9 @@ a:focus-visible {
   }
   .data-table > .data-table-summary > tr > td.data-table-summary-empty {
     display: none;
+  }
+  .data-table > .data-table-summary > tr > td.data-table-summary-action {
+    grid-template-columns: minmax(0, 1fr);
   }
   .data-table td.data-table-primary::before {
     display: none;
@@ -1358,6 +1366,18 @@ a:focus-visible {
   display: flex;
   align-items: center;
   gap: .5rem;
+}
+
+.data-table th.text-end > .data-table-heading-cell {
+  justify-content: flex-end;
+}
+
+.data-table th.text-end .data-table-sort {
+  text-align: end;
+}
+
+.data-table th.text-end .data-table-columns {
+  margin-inline-start: 0;
 }
 
 .data-table-columns {

@@ -3,6 +3,7 @@ import Badge from './ui/Badge.vue';
 import { computed } from 'vue';
 import { useAuthStore } from '../store/auth';
 import DataTable from './ui/DataTable.vue';
+import TableMoney from './ui/TableMoney.vue';
 import { contractStatusColors, contractStatusLabels } from '../store/contracts';
 import type { ContractTableProps, ContractTableRow } from '../types/components/ContractTable';
 import type { TableColumn, TableSort } from '../types/components/ui/DataTable';
@@ -18,7 +19,7 @@ const rows = computed<ContractTableRow[]>(() =>
   props.items.map((record) => ({
     ...record,
     period: record.contractDate + ' — ' + record.effectiveEnd,
-    payment: record.monthlyPayment + ' ₽',
+    payment: record.monthlyPayment,
     statusLabel: contractStatusLabels[record.status],
     statusColor: contractStatusColors[record.status],
   })),
@@ -28,7 +29,7 @@ const columns: TableColumn<ContractTableRow>[] = [
   { key: 'space', label: 'Объект / помещение' },
   { key: 'renter', label: 'Арендатор' },
   { key: 'period', label: 'Период аренды' },
-  { key: 'payment', label: 'В месяц' },
+  { key: 'payment', label: 'Аренда руб/мес.', class: 'text-end' },
   { key: 'status', label: 'Статус' },
 ];
 
@@ -98,9 +99,10 @@ function rowLabel(row: ContractTableRow) {
       <template v-else-if="column.key === 'period'">
         {{ row.period }}
       </template>
-      <template v-else-if="column.key === 'payment'">
-        {{ row.payment }}
-      </template>
+      <TableMoney
+        v-else-if="column.key === 'payment'"
+        :amount="row.payment"
+      />
       <Badge
         v-else-if="column.key === 'status'"
         :color="row.statusColor"

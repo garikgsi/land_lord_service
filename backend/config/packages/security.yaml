@@ -34,7 +34,7 @@ security:
   access_control:
     - { path: ^/api/healthz$, roles: PUBLIC_ACCESS }
     - {
-        path: ^/api/auth/(login|forgot-password|reset-password|invitation(?:/avatar)?|activate)$,
+        path: ^/api/auth/(login|session|forgot-password|reset-password|invitation(?:/avatar)?|activate)$,
         roles: PUBLIC_ACCESS,
       }
     - { path: ^/api/admin(?:/|$), roles: ROLE_ADMIN }
