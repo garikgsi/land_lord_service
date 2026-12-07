@@ -7,7 +7,7 @@ export const useNotificationsStore = defineStore('notifications', () => {
   const { api } = useApi();
   const unreadCount = ref(0);
   const countLabel = computed(() => (unreadCount.value > 99 ? '99+' : String(unreadCount.value)));
-  const accessibleLabel = computed(() => 'Уведомления: ' + unreadCount.value + ' непрочитанных');
+  const accessibleLabel = computed(() => 'Уведомления: ' + unreadCount.value + ' невыполненных');
   let version = 0;
   let controller: AbortController | undefined;
 
@@ -35,15 +35,15 @@ export const useNotificationsStore = defineStore('notifications', () => {
     }
   }
 
-  async function markRead(id: number): Promise<Notification> {
+  async function markCompleted(id: number): Promise<Notification> {
     const result = await api<Notification>('/api/notifications/' + id + '/read', { method: 'PUT' });
 
-    await refresh();
+    await refresh().catch(() => undefined);
 
     return result;
   }
 
-  async function markAllRead() {
+  async function markAllCompleted() {
     const session = version;
     const result = await api<NotificationCount>('/api/notifications/read-all', { method: 'PUT' });
 
@@ -52,5 +52,5 @@ export const useNotificationsStore = defineStore('notifications', () => {
     if (session === version) unreadCount.value = result.unreadCount;
   }
 
-  return { unreadCount, countLabel, accessibleLabel, refresh, markRead, markAllRead, reset };
+  return { unreadCount, countLabel, accessibleLabel, refresh, markCompleted, markAllCompleted, reset };
 });

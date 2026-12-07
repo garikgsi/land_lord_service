@@ -17,6 +17,8 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 
 final class RentalCataloguesTest extends WebTestCase
 {
+    use CreatesSignedContract;
+
     private KernelBrowser $client;
     private EntityManagerInterface $em;
     private string $token;
@@ -198,7 +200,7 @@ final class RentalCataloguesTest extends WebTestCase
     public function testCatalogueRenamePreservesExistingRenterAndContractRelations(): void
     {
         $input = $this->input();
-        $contract = $this->call('POST', '/api/contracts', $input);
+        $contract = $this->createSignedContract($input);
         $this->call('PUT', '/api/ownerships/2', ['name' => 'Renamed ownership']);
         $this->call('PUT', '/api/contract-types/1', ['name' => 'Renamed contract type']);
         $this->em->clear();

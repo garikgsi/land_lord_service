@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Service;
 
+use App\Calendar\CalendarScope;
 use App\Notification\NotificationChannel;
 use App\Notification\NotificationKind;
 use Doctrine\ORM\EntityManagerInterface;
@@ -23,7 +24,7 @@ final readonly class MeterNotificationService
     ) {
     }
 
-    public function generate(?\DateTimeImmutable $today = null): int
+    public function generate(?\DateTimeImmutable $today = null, ?RoleCalendarService $calendar = null): int
     {
         if (!$this->settings->meterReadingsEnabled()) {
             return 0;
@@ -35,27 +36,18 @@ final readonly class MeterNotificationService
             return 0;
         }
         $windowEnd = $today->modify('+'.$type->getDays().' days');
-        $recipients = $this->types->recipients($type);
-        if ([] === $recipients) {
+        $recipients = null === $calendar ? $this->types->recipients($type) : [];
+        if (null === $calendar && [] === $recipients) {
             return 0;
         }
 
-        $channels = array_map(static fn (string $channel): NotificationChannel => NotificationChannel::from(trim($channel)), $this->channels);
+        $channels = null === $calendar
+            ? array_map(static fn (string $channel): NotificationChannel => NotificationChannel::from(trim($channel)), $this->channels)
+            : [];
         $groups = [];
 
         for ($month = $today->modify('first day of this month'); $month <= $windowEnd; $month = $month->modify('+1 month')) {
-            $records = $this->em->getConnection()->fetchAllAssociative(
-                'SELECT m.id, m.create_date, COALESCE(m.reading_day, o.reading_day) AS reading_day, o.id AS object_id, o.name AS object_name, u.id AS utility_id, u.name AS utility_name
-                 FROM meters m
-                 JOIN unities u ON u.id = m.utility_id
-                 LEFT JOIN object_meters om ON om.meter_id = m.id
-                 LEFT JOIN space_meters sm ON sm.meter_id = m.id
-                 LEFT JOIN spaces s ON s.id = sm.space_id
-                 JOIN objects o ON o.id = COALESCE(om.object_id, s.object_id)
-                 WHERE NOT m.is_deleted AND NOT o.is_deleted AND (s.id IS NULL OR NOT s.is_deleted) AND NOT EXISTS (SELECT 1 FROM meter_readings r WHERE r.meter_id = m.id AND r.meter_reading_date >= ? AND r.meter_reading_date < ?)
-                 ORDER BY o.id, u.name, u.id, m.id',
-                [$month->format('Y-m-d'), $month->modify('+1 month')->format('Y-m-d')],
-            );
+            $records = $this->schedule->missingMonthlyReadings($month);
 
             foreach ($records as $record) {
                 $due = $this->schedule->deadline($month, (int) $record['reading_day']);
@@ -78,6 +70,19 @@ final readonly class MeterNotificationService
             $title = 'Передача показаний: '.$group['name'];
             $message = 'Объект: '.$group['name'].".\nСрок передачи показаний: ".$group['due']->format('d.m.Y').".\nСчётчики без показаний за ".$group['due']->format('m.Y').":\n".implode("\n", $lines);
 
+            $path = '/objects/'.$group['objectId'];
+            if (null !== $calendar) {
+                $created += $calendar->publish(
+                    CalendarScope::Technician,
+                    $key,
+                    NotificationKind::MeterReading->code(),
+                    'object',
+                    $group['objectId'],
+                    $this->notifications->calendarReminder(NotificationKind::MeterReading->code(), $title, $message, $group['due'], $path),
+                );
+                continue;
+            }
+
             foreach ($recipients as $recipient) {
                 if (false !== $this->em->getConnection()->fetchOne('SELECT id FROM notifications WHERE user_id = ? AND deduplication_key = ?', [$recipient->getId(), $key])) {
                     continue;
@@ -89,7 +94,7 @@ final readonly class MeterNotificationService
                     $title,
                     $message,
                     $group['due'],
-                    '/objects/'.$group['objectId'],
+                    $path,
                     $channels,
                     $key,
                 );

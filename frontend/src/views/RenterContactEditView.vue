@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ReportNotice from '../components/ui/ReportNotice.vue';
+import { showNotice } from '../use/notice';
 import FormBackButton from '../components/ui/FormBackButton.vue';
 import useCreateNavigation from '../use/createNavigation';
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
@@ -13,6 +15,7 @@ import type { Renter } from '../types/models/Renter';
 import type { RenterContact } from '../types/models/RenterContact';
 import type { RenterContactDraft } from '../types/forms/RenterContact';
 import type { ApiErrors } from '../types/use/Api';
+import { DATA_SAVED_MESSAGE } from '../messages';
 
 const { returnAfterCreate, returnAfterSave } = useCreateNavigation();
 const route = useRoute();
@@ -27,7 +30,6 @@ const loading = ref(true);
 const saving = ref(false);
 const loadError = ref('');
 const error = ref('');
-const notice = ref('');
 const errors = ref<ApiErrors>({});
 const form = reactive<RenterContactDraft>({
   name: '',
@@ -74,7 +76,6 @@ let controller: AbortController | undefined;
 
 function clearErrors() {
   errors.value = {};
-  notice.value = '';
 }
 
 async function load() {
@@ -140,7 +141,7 @@ async function save() {
 
     record.value = result;
     original.value = JSON.stringify(payload.value);
-    notice.value = 'Изменения сохранены.';
+    showNotice(DATA_SAVED_MESSAGE);
     saving.value = false;
 
     if (creating.value)
@@ -166,6 +167,9 @@ onBeforeRouteLeave(() => !auth.user || !saving.value);
       <h1>
         {{ title }}
       </h1>
+      <p>
+        Имя и способы связи с представителем арендатора.
+      </p>
     </div>
     <RouterLink
       :to="backRoute"
@@ -180,19 +184,13 @@ onBeforeRouteLeave(() => !auth.user || !saving.value);
   >
     Загрузка…
   </p>
-  <div
+  <ReportNotice
     v-else-if="loadError"
-    class="alert alert-danger"
-    role="alert"
-  >
-    {{ loadError }}
-    <button
-      class="btn ms-2"
-      @click="load"
-    >
-      Повторить
-    </button>
-  </div>
+    :message="loadError"
+    action-label="Повторить"
+    action-title="Повторить загрузку контакта арендатора"
+    @action="load"
+  />
   <section
     v-else
     class="card"
@@ -204,20 +202,10 @@ onBeforeRouteLeave(() => !auth.user || !saving.value);
       @change="clearErrors"
     >
       <div class="card-body">
-        <div
+        <ReportNotice
           v-if="error"
-          class="alert alert-danger"
-          role="alert"
-        >
-          {{ error }}
-        </div>
-        <div
-          v-if="notice"
-          class="alert alert-success"
-          role="status"
-        >
-          {{ notice }}
-        </div>
+          :message="error"
+        />
         <div class="row g-3">
           <div class="col-12 col-md-4">
             <TextInput
@@ -286,6 +274,7 @@ onBeforeRouteLeave(() => !auth.user || !saving.value);
             type="submit"
             class="btn btn-primary"
             :disabled="!canSave"
+            :title="saveLabel"
           >
             {{ saveLabel }}
           </button>

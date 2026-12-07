@@ -5,9 +5,7 @@ declare(strict_types=1);
 namespace App\Service;
 
 use App\Entity\Contract;
-use App\Entity\ContractFile;
 use App\Entity\Meter;
-use App\Entity\ObjectEgrnFile;
 use App\Entity\ObjectMeter;
 use App\Entity\RentalObject;
 use App\Entity\Renter;
@@ -26,12 +24,12 @@ final readonly class RegistryRestoration
     }
 
     /** The controller supplies the entity class, never the request. */
-    public function restore(string $class, int $id, ?int $objectId = null): void
+    public function restore(string $class, int $id): void
     {
         try {
-            $this->em->wrapInTransaction(function () use ($class, $id, $objectId): void {
+            $this->em->wrapInTransaction(function () use ($class, $id): void {
                 $record = $this->em->find($class, $id);
-                if (null === $record || ($record instanceof ObjectEgrnFile && $record->object->getId() !== $objectId)) {
+                if (null === $record) {
                     throw new NotFoundHttpException('Запись не найдена.');
                 }
                 if ($record instanceof Contract) {
@@ -44,8 +42,6 @@ final readonly class RegistryRestoration
                     return;
                 }
                 $parents = match (true) {
-                    $record instanceof ContractFile => [$record->getContract()],
-                    $record instanceof ObjectEgrnFile => [$record->object],
                     $record instanceof RentalObject => [$record->getLandLord()],
                     $record instanceof Renter => [$record->getOwnership()],
                     $record instanceof UnityProviderContract => [$record->getObject(), $record->getUnityProvider(), ...$record->getUnities(), $record->getMeter()],

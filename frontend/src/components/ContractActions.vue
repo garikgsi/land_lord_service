@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ReportNotice from '../components/ui/ReportNotice.vue';
 import { computed, reactive, ref } from 'vue';
 import { onBeforeRouteLeave } from 'vue-router';
 import ActionMenu from './ui/ActionMenu.vue';
@@ -52,6 +53,7 @@ const amendmentIndexationErrorId = computed(() =>
   errors.value.indexationOnRenewal ? 'amend-indexation-error' : undefined,
 );
 const menuLabel = computed(() => (props.table ? 'Действия' : 'Действия с договором'));
+const menuVariant = computed(() => (props.table ? 'outline-secondary' : 'primary'));
 const original = ref('');
 const payload = computed(() => {
   if (action.value === 'amendment')
@@ -213,6 +215,8 @@ defineExpose({ busy, open });
   <ActionMenu
     v-if="!hideMenu"
     :label="menuLabel"
+    title="Открыть доступные действия с договором"
+    :variant="menuVariant"
     :floating="table"
     :items="contractActionItems"
     :disabled="busy"
@@ -232,13 +236,10 @@ defineExpose({ busy, open });
       @change="clearErrors"
     >
       <div class="modal-body">
-        <div
+        <ReportNotice
           v-if="error"
-          class="alert alert-danger"
-          role="alert"
-        >
-          {{ error }}
-        </div>
+          :message="error"
+        />
         <div
           v-if="isAmendment"
           class="row g-3"
@@ -403,6 +404,7 @@ defineExpose({ busy, open });
           type="submit"
           class="btn btn-primary"
           :disabled="!canSave"
+          :title="saveLabel"
         >
           {{ saveLabel }}
         </button>

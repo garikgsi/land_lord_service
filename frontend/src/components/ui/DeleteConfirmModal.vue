@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ReportNotice from './ReportNotice.vue';
 import { computed, onBeforeUnmount, onMounted, ref, useId } from 'vue';
 import { IconAlertTriangle } from '@tabler/icons-vue';
 import type { DeleteConfirmModalProps } from '../../types/components/ui/DeleteConfirmModal';
@@ -52,6 +53,7 @@ onBeforeUnmount(() => dialog.value?.close());
           class="btn-close position-absolute top-0 end-0 m-3"
           aria-label="Закрыть"
           :disabled="busy"
+          title="Закрыть"
           @click="cancel"
         >
         </button>
@@ -81,13 +83,10 @@ onBeforeUnmount(() => dialog.value?.close());
               {{ itemName }}
             </div>
           </div>
-          <div
+          <ReportNotice
             v-if="error"
-            class="alert alert-danger mt-3 mb-0 text-start"
-            role="alert"
-          >
-            {{ error }}
-          </div>
+            :message="error"
+          />
         </div>
         <div class="modal-footer">
           <div class="row g-2 w-100 m-0">
@@ -97,6 +96,7 @@ onBeforeUnmount(() => dialog.value?.close());
                 type="button"
                 class="btn btn-secondary w-100"
                 :disabled="busy"
+                title="Отменить удаление записи"
                 @click="cancel"
               >
                 Не удалять
@@ -107,6 +107,7 @@ onBeforeUnmount(() => dialog.value?.close());
                 type="button"
                 class="btn btn-danger w-100"
                 :disabled="busy"
+                :title="confirmLabel"
                 @click="confirm"
               >
                 {{ confirmLabel }}

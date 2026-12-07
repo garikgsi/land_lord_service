@@ -4,9 +4,14 @@ import MeterTable from '../components/MeterTable.vue';
 
 <template>
   <div class="page-heading">
-    <h1>
-      Приборы учёта
-    </h1>
+    <div>
+      <h1>
+        Приборы учёта
+      </h1>
+      <p>
+        Найдите прибор по объекту, месту установки или коммуникации.
+      </p>
+    </div>
   </div>
   <section class="card">
     <MeterTable />

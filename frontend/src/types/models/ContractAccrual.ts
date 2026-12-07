@@ -53,10 +53,33 @@ export type ContractAccrual = MonetaryContractAccrual | UtilityContractAccrual;
 export type ContractAccrualType = ContractAccrual['accrualType'];
 
 export interface ContractAccrualList extends RegistryList<ContractAccrual> {
+  accruedPeriods?: string[];
   canAddAccrual: boolean;
   nextAccrualPeriod: string | null;
   availableAccrualPeriods: string[];
   canRecordPayment: boolean;
   securityBalance: SecurityDepositBalance | null;
   canCorrect: boolean;
+}
+
+export interface ContractAccrualReportRow {
+  id: number;
+  contractNum: string;
+  renterName: string;
+  objectName: string;
+  contractAmount: `${number}`;
+  periodMonth: string;
+  utilityRequired: boolean;
+  rentBelowMonthlyPayment: boolean;
+  rent: MonetaryContractAccrual | null;
+  utility: UtilityContractAccrual | null;
+  canAddAccrual: boolean;
+}
+
+export interface ContractAccrualReport extends RegistryList<ContractAccrualReportRow> {
+  totals: {
+    contractAmount: `${number}`;
+    rent: `${number}`;
+    difference: `${number}`;
+  };
 }

@@ -435,7 +435,7 @@ final class MeterRegistryTest extends WebTestCase
 
     public function testCalendarRetainsLateFlagAndCorrectionRecalculatesIt(): void
     {
-        $meter = $this->create();
+        $meter = $this->create(['objectId' => null, 'spaceId' => $this->spaceId, 'nextVerificationDate' => '2026-10-31']);
         $base = '/api/meters/'.$meter['id'].'/readings';
         $reading = $this->call('POST', $base, ['meterReadingDate' => '2026-10-26T12:00:00', 'meterRead' => 100]);
         $calendar = $this->call('GET', '/api/calendar/meters?start=2026-10-01&end=2026-11-01');
@@ -446,6 +446,18 @@ final class MeterRegistryTest extends WebTestCase
             ['#d63939', true, '#2fb344'],
             [$calendar['items'][0]['color'], str_contains($calendar['items'][0]['title'], 'с просрочкой'), $corrected['items'][0]['color']]
         );
+        self::assertSame('meter-reading', $calendar['items'][0]['category']);
+        self::assertSame('meter-reading', $corrected['items'][0]['category']);
+        self::assertSame('submitted-late', $calendar['items'][0]['status']);
+        self::assertSame('submitted', $corrected['items'][0]['status']);
+        $meterLabel = [
+            'communication' => $meter['utility']['name'],
+            'objectName' => $meter['installation']['object']['name'],
+        ];
+        self::assertSame(['text' => 'Передать показания'] + $meterLabel, $calendar['items'][0]['calendarLabel'] ?? null);
+        self::assertSame($calendar['items'][0]['calendarLabel'], $corrected['items'][0]['calendarLabel']);
+        self::assertSame(['text' => 'Поверить счетчик'] + $meterLabel, $calendar['items'][1]['calendarLabel'] ?? null);
+        self::assertContains('/meters/'.$meter['id'], array_column($calendar['items'][0]['links'], 'path'));
     }
 
     public function testObjectAcceptsSeveralProvidersOfOneUtilityWithoutAnyMeters(): void

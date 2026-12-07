@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { DATA_SAVED_MESSAGE } from '../messages';
+import { showNotice } from '../use/notice';
+import ReportNotice from '../components/ui/ReportNotice.vue';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRoute, onBeforeRouteLeave } from 'vue-router';
 import Badge from '../components/ui/Badge.vue';
@@ -61,6 +64,7 @@ async function save() {
       }),
     });
     saving.value = false;
+    showNotice(DATA_SAVED_MESSAGE);
     await returnAfterCreate(backRoute.value);
   } catch (e) {
     error.value = errorText(e);
@@ -94,17 +98,19 @@ onBeforeRouteLeave(() => !auth.user || !saving.value);
 
 <template>
   <div class="page-heading">
-    <h1>
-      Добавить счетчик
-    </h1>
+    <div>
+      <h1>
+        Добавить счетчик
+      </h1>
+      <p>
+        Выберите коммуникацию и прибор для места установки.
+      </p>
+    </div>
   </div>
-  <div
+  <ReportNotice
     v-if="error"
-    class="alert alert-danger"
-    role="alert"
-  >
-    {{ error }}
-  </div>
+    :message="error"
+  />
   <section class="card">
     <form
       class="card-body"
@@ -156,6 +162,7 @@ onBeforeRouteLeave(() => !auth.user || !saving.value);
           type="submit"
           class="btn btn-primary"
           :disabled="!canSave"
+          :title="saveLabel"
         >
           {{ saveLabel }}
         </button>

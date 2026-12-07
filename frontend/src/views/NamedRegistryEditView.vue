@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ReportNotice from '../components/ui/ReportNotice.vue';
 import useCreateNavigation from '../use/createNavigation';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { RouterLink, onBeforeRouteLeave, useRoute, useRouter } from 'vue-router';
@@ -19,7 +20,6 @@ const record = ref<NamedRecord>();
 const form = ref<FormState | null>(null);
 const loading = ref(true);
 const loadError = ref('');
-const notice = ref('');
 const creating = computed(() => !route.params.id);
 const basePath = computed(() => '/catalogues/' + props.kind);
 const title = computed(() =>
@@ -49,7 +49,6 @@ async function load() {
 
 async function saved(value: NamedRecord) {
   record.value = value;
-  notice.value = 'Изменения сохранены.';
 
   if (creating.value) await returnAfterCreate(basePath.value);
   else await returnAfterSave();
@@ -70,6 +69,9 @@ onBeforeRouteLeave(() => !auth.user || !form.value?.saving);
       <h1>
         {{ title }}
       </h1>
+      <p>
+        Наименование записи, которое отображается при выборе в формах.
+      </p>
     </div>
     <RouterLink
       :to="basePath"
@@ -84,27 +86,14 @@ onBeforeRouteLeave(() => !auth.user || !form.value?.saving);
   >
     Загрузка…
   </p>
-  <div
+  <ReportNotice
     v-else-if="loadError"
-    class="alert alert-danger"
-    role="alert"
-  >
-    {{ loadError }}
-    <button
-      class="btn ms-2"
-      @click="load"
-    >
-      Повторить
-    </button>
-  </div>
+    :message="loadError"
+    action-label="Повторить"
+    action-title="Повторить загрузку записи справочника"
+    @action="load"
+  />
   <template v-else>
-    <div
-      v-if="notice"
-      class="alert alert-success"
-      role="status"
-    >
-      {{ notice }}
-    </div>
     <section class="card">
       <NamedCatalogueForm
         ref="form"

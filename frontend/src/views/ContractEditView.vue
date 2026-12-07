@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ReportNotice from '../components/ui/ReportNotice.vue';
+import { showNotice } from '../use/notice';
 import { entityColor } from '../store/colors';
 import FormBackButton from '../components/ui/FormBackButton.vue';
 import Badge from '../components/ui/Badge.vue';
@@ -28,6 +30,7 @@ import type { Renter } from '../types/models/Renter';
 import type { NamedRecord } from '../types/models/NamedRecord';
 import type { RegistryList } from '../types/api/Registry';
 import type { ApiErrors } from '../types/use/Api';
+import { DATA_SAVED_MESSAGE } from '../messages';
 
 const { returnTarget, returnAfterCreate, returnAfterSave } = useCreateNavigation();
 const route = useRoute();
@@ -49,7 +52,6 @@ const contractTypes = ref<NamedRecord[]>([]);
 const loading = ref(true);
 const loadError = ref('');
 const error = ref('');
-const notice = ref('');
 const saving = ref(false);
 const activeTab = computed<ContractTab>(() => {
   if (record.value && route.query.tab === 'meters') return 'meters';
@@ -280,7 +282,6 @@ async function selectTab(tab: ContractTab) {
 
 function clearErrors() {
   errors.value = {};
-  notice.value = '';
 }
 
 function clearErrorsFromInput(event: Event) {
@@ -461,6 +462,7 @@ async function persist(confirmation?: string) {
     },
   );
 
+  showNotice(DATA_SAVED_MESSAGE);
   signingPreview.value = null;
   saving.value = false;
 
@@ -475,7 +477,6 @@ async function persist(confirmation?: string) {
   initialObject.value = result.space.object;
   original.value = JSON.stringify(payload.value);
   await loadAvailability(form.objectId);
-  notice.value = 'Изменения сохранены.';
   await returnAfterSave();
 }
 
@@ -511,7 +512,7 @@ async function updated(result: Contract) {
   form.indexationOnRenewal = result.indexationOnRenewal;
   form.increaseDate = result.increaseDate ?? '';
   form.increasePercent = result.increasePercent ?? '';
-  notice.value = 'Изменения сохранены.';
+  showNotice(DATA_SAVED_MESSAGE);
   original.value = JSON.stringify(payload.value);
   void history.value?.reload();
   void accruals.value?.reload();
@@ -533,9 +534,14 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="page-heading d-block d-md-flex">
-    <h1>
-      {{ title }}
-    </h1>
+    <div>
+      <h1>
+        {{ title }}
+      </h1>
+      <p>
+        Условия аренды, начисления и документы по договору.
+      </p>
+    </div>
     <div class="d-flex flex-wrap gap-2">
       <ContractActions
         v-if="record?.isSigned && auth.canManageRentalRegistry"
@@ -557,34 +563,18 @@ onBeforeUnmount(() => {
   >
     Загрузка…
   </p>
-  <div
+  <ReportNotice
     v-else-if="loadError"
-    class="alert alert-danger"
-    role="alert"
-  >
-    {{ loadError }}
-    <button
-      class="btn ms-2"
-      @click="load"
-    >
-      Повторить
-    </button>
-  </div>
+    :message="loadError"
+    action-label="Повторить"
+    action-title="Повторить загрузку данных договора"
+    @action="load"
+  />
   <template v-else>
-    <div
+    <ReportNotice
       v-if="error"
-      class="alert alert-danger"
-      role="alert"
-    >
-      {{ error }}
-    </div>
-    <div
-      v-if="notice"
-      class="alert alert-success"
-      role="status"
-    >
-      {{ notice }}
-    </div>
+      :message="error"
+    />
     <section class="card">
       <div
         v-if="record"
@@ -689,32 +679,25 @@ onBeforeUnmount(() => {
                   {{ securityBadge.label }}
                 </Badge>
               </div>
-              <div
+              <p
                 v-if="previous"
-                class="alert alert-info"
+                class="text-secondary"
               >
                 {{ spaceCaption }}
-              </div>
+              </p>
               <p
                 v-if="reminderCaption"
                 class="text-secondary"
               >
                 {{ reminderCaption }}
               </p>
-              <div
+              <ReportNotice
                 v-if="needsAvailability && availabilityError"
-                class="alert alert-danger"
-                role="alert"
-              >
-                {{ availabilityError }}
-                <button
-                  type="button"
-                  class="btn ms-2"
-                  @click="loadAvailability(form.objectId)"
-                >
-                  Повторить
-                </button>
-              </div>
+                :message="availabilityError"
+                action-label="Повторить"
+                action-title="Повторить проверку свободной площади"
+                @action="loadAvailability(form.objectId)"
+              />
               <div class="row g-3">
                 <div
                   v-if="!fixedObject"
@@ -993,6 +976,7 @@ onBeforeUnmount(() => {
                   type="submit"
                   class="btn btn-primary"
                   :disabled="!canSave"
+                  :title="saveLabel"
                 >
                   {{ saveLabel }}
                 </button>

@@ -1,10 +1,11 @@
 <script setup lang="ts">
+import ReportNotice from '../components/ui/ReportNotice.vue';
 import { useServerTableSort } from '../use/tableSort';
 import useCreateNavigation from '../use/createNavigation';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { RouterLink, useRoute } from 'vue-router';
-import { IconPlus } from '@tabler/icons-vue';
 import ContractTable from '../components/ContractTable.vue';
+import DataTableFilters from '../components/ui/DataTableFilters.vue';
 import DateRangeInput from '../components/ui/DateRangeInput.vue';
 import ReferenceSelect from '../components/ui/ReferenceSelect.vue';
 import { useAuthStore } from '../store/auth';
@@ -12,6 +13,7 @@ import useApi from '../use/api';
 import type { Contract } from '../types/models/Contract';
 import type { NamedRecord } from '../types/models/NamedRecord';
 import type { RegistryList } from '../types/api/Registry';
+import type { TableCreateAction } from '../types/components/ui/DataTable';
 
 const { fromTable } = useCreateNavigation();
 const route = useRoute();
@@ -25,6 +27,13 @@ const initialObject = ref<NamedRecord>();
 const expiryFrom = ref('');
 const expiryTo = ref('');
 const status = ref('all');
+const filtered = computed(() =>
+  query.value.trim() !== '' ||
+  objectId.value !== null ||
+  status.value !== 'all' ||
+  expiryFrom.value !== '' ||
+  expiryTo.value !== '',
+);
 const page = ref(1);
 const { sortQuery, changeSort } = useServerTableSort(() => changePage(1));
 const total = ref(0);
@@ -128,6 +137,11 @@ onBeforeUnmount(() => {
   controller?.abort();
   clearTimeout(timer);
 });
+
+const createAction = computed<TableCreateAction | undefined>(() => auth.canManageRentalRegistry ? {
+  label: 'Добавить договор',
+  to: createRoute.value,
+} : undefined);
 </script>
 
 <template>
@@ -141,21 +155,16 @@ onBeforeUnmount(() => {
       </p>
     </div>
   </div>
-  <div
+  <ReportNotice
     v-if="error"
-    class="alert alert-danger"
-    role="alert"
-  >
-    {{ error }}
-    <button
-      class="btn ms-2"
-      @click="load"
-    >
-      Повторить
-    </button>
-  </div>
+    :message="error"
+    action-label="Повторить"
+    action-title="Повторить загрузку списка договоров"
+    @action="load"
+  />
   <section class="card">
     <ContractTable
+      :create-action="createAction"
       v-model:show-deleted="showDeleted"
       @visibility-changed="changePage(1)"
       @restored="load()"
@@ -168,104 +177,90 @@ onBeforeUnmount(() => {
       @page-change="changePage"
       @sort-change="changeSort"
     >
-      <template #header>
-        <div class="w-100">
-          <input
-            v-model="query"
-            type="search"
-            class="form-control"
-            aria-label="Поиск договоров"
-            placeholder="Номер, арендатор или помещение"
-            maxlength="120"
-            @input="searchChanged"
-          />
-          <div class="row g-3 mt-0">
-            <div class="col-12 col-lg-5">
-              <ReferenceSelect
-                id="contracts-object-filter"
-                v-model="objectId"
-                label="Объект"
-                endpoint="/api/objects"
-                :required="false"
-                :allow-create="false"
-                :validate-on-blur="false"
-                :initial="initialObject"
-                @update:model-value="filterChanged"
-              />
-            </div>
-            <div class="col-12 col-lg-3">
-              <label
-                for="contracts-status"
-                class="form-label"
-              >
-                Статус
-              </label>
-              <select
-                id="contracts-status"
-                v-model="status"
-                class="form-select"
-                @change="filterChanged"
-              >
-                <option value="all">
-                  Все статусы
-                </option>
-                <option value="active">
-                  Действует
-                </option>
-                <option value="upcoming">
-                  Ожидается
-                </option>
-                <option value="finished">
-                  Завершён
-                </option>
-                <option value="cancelled">
-                  Отменён
-                </option>
-              </select>
-            </div>
-            <div class="col-12 col-lg-4">
-              <DateRangeInput
-                id="contracts-period"
-                v-model:from="expiryFrom"
-                v-model:to="expiryTo"
-                label="Период действия"
-                @change="filterChanged"
-              />
-            </div>
-            <div class="col-12">
-              <div
-                v-if="filterError"
-                class="text-danger mb-2"
-                role="alert"
-              >
-                {{ filterError }}
-              </div>
-              <button
-                type="button"
-                class="btn btn-sm"
-                @click="resetFilters"
-              >
-                Сбросить фильтры
-              </button>
-            </div>
-          </div>
-        </div>
-      </template>
-      <template
-        v-if="auth.canManageRentalRegistry"
-        #actions
-      >
-        <RouterLink
-          :to="createRoute"
-          class="btn btn-primary list-add-button"
-          aria-label="Добавить договор"
-          title="Добавить договор"
+      <template #filters>
+        <DataTableFilters
+          :reset="filtered"
+          @reset="resetFilters"
         >
-          <IconPlus :size="18" />
-          <span class="list-add-label">
-            Добавить
-          </span>
-        </RouterLink>
+          <div class="col-12 col-lg-3">
+            <label
+              for="contracts-search"
+              class="form-label"
+            >
+              Поиск
+            </label>
+            <input
+              id="contracts-search"
+              v-model="query"
+              type="search"
+              title="Поиск"
+              class="form-control"
+              aria-label="Поиск договоров"
+              placeholder="Номер, арендатор или помещение"
+              maxlength="120"
+              @input="searchChanged"
+            />
+          </div>
+          <div class="col-12 col-lg-3">
+            <ReferenceSelect
+              id="contracts-object-filter"
+              v-model="objectId"
+              label="Объект"
+              endpoint="/api/objects"
+              :required="false"
+              :allow-create="false"
+              :validate-on-blur="false"
+              :initial="initialObject"
+              @update:model-value="filterChanged"
+            />
+          </div>
+          <div class="col-12 col-lg-3">
+            <label
+              for="contracts-status"
+              class="form-label"
+            >
+              Статус
+            </label>
+            <select
+              id="contracts-status"
+              v-model="status"
+              class="form-select"
+              @change="filterChanged"
+            >
+              <option value="all">
+                Все статусы
+              </option>
+              <option value="active">
+                Действует
+              </option>
+              <option value="upcoming">
+                Ожидается
+              </option>
+              <option value="finished">
+                Завершён
+              </option>
+              <option value="cancelled">
+                Отменён
+              </option>
+            </select>
+          </div>
+          <div class="col-12 col-lg-3">
+            <DateRangeInput
+              id="contracts-period"
+              v-model:from="expiryFrom"
+              v-model:to="expiryTo"
+              label="Период действия"
+              @change="filterChanged"
+            />
+          </div>
+          <div
+            v-if="filterError"
+            class="col-12 text-danger"
+            role="alert"
+          >
+            {{ filterError }}
+          </div>
+        </DataTableFilters>
       </template>
     </ContractTable>
   </section>

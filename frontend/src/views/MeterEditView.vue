@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ReportNotice from '../components/ui/ReportNotice.vue';
+import { showNotice } from '../use/notice';
 import { entityColor } from '../store/colors';
 import FormBackButton from '../components/ui/FormBackButton.vue';
 import type { FormState } from '../types/components/FormState';
@@ -16,6 +18,7 @@ import useApi, { ApiError } from '../use/api';
 import { meterErrors } from '../use/meterValidation';
 import type { Meter } from '../types/models/Meter';
 import type { MeterDraft } from '../types/forms/Meter';
+import { DATA_SAVED_MESSAGE } from '../messages';
 
 const { returnTarget, returnAfterCreate, returnAfterSave } = useCreateNavigation();
 const route = useRoute();
@@ -43,7 +46,6 @@ const loading = ref(true);
 const saving = ref(false);
 const error = ref('');
 const errors = ref<Record<string, string>>({});
-const notice = ref('');
 const editing = computed(() => !!route.params.id);
 const backRoute = computed(() => returnTarget('/meters'));
 const title = computed(() =>
@@ -93,6 +95,10 @@ const readingDateLabel = computed(
 const verificationDateLabel = computed(
   () => record.value?.nextVerificationDate.split('-').reverse().join('.') ?? '—',
 );
+const verificationBadgeColor = computed(() => (record.value?.verificationExpired ? 'orange' : undefined));
+const verificationBadgeLabel = computed(
+  () => (record.value?.verificationExpired ? 'Требуется поверка' : 'Поверка') + ': ' + verificationDateLabel.value,
+);
 const tabs = computed(() =>
   [
     { id: 'main', label: 'Основное' },
@@ -138,7 +144,6 @@ function utilityChanged() {
 
 function clearErrors() {
   errors.value = {};
-  notice.value = '';
 }
 
 async function save() {
@@ -153,6 +158,7 @@ async function save() {
       body: JSON.stringify(payload.value),
     });
 
+    showNotice(DATA_SAVED_MESSAGE);
     saving.value = false;
 
     if (!editing.value) {
@@ -163,7 +169,6 @@ async function save() {
       assign(meter);
     }
 
-    notice.value = 'Прибор сохранён.';
     saving.value = false;
     await returnAfterSave();
   } catch (e) {
@@ -192,9 +197,14 @@ onMounted(load);
 
 <template>
   <div class="page-heading">
-    <h1>
-      {{ title }}
-    </h1>
+    <div>
+      <h1>
+        {{ title }}
+      </h1>
+      <p>
+        Параметры прибора, место установки и сроки поверки.
+      </p>
+    </div>
     <RouterLink
       :to="backRoute"
       class="btn"
@@ -202,73 +212,26 @@ onMounted(load);
       К списку
     </RouterLink>
   </div>
-  <div
+  <ReportNotice
     v-if="error"
-    class="alert alert-danger"
-    role="alert"
-  >
-    {{ error }}
-  </div>
-  <div
-    v-if="notice"
-    class="alert alert-success"
-    role="status"
-  >
-    {{ notice }}
-  </div>
-  <div
+    :message="error"
+  />
+  <ReportNotice
     v-if="record?.verificationExpired"
-    class="alert alert-warning"
-    role="alert"
-  >
-    Требуется поверка: срок истёк {{ record.nextVerificationDate }}. Прибор можно использовать с
-    предупреждением до проведения поверки.
-  </div>
-  <div
+    tone="warning"
+    :message="`Требуется поверка: срок истёк ${verificationDateLabel}. Прибор можно использовать с предупреждением до проведения поверки.`"
+  />
+  <ReportNotice
     v-if="settings.meterReadingsEnabled && record?.readingSubmittedLate"
-    class="alert alert-warning"
-    role="status"
-  >
-    Показания за текущий месяц переданы с просрочкой: дата снятия позже установленного срока.
-  </div>
+    tone="warning"
+    message="Показания за текущий месяц переданы с просрочкой: дата снятия позже установленного срока."
+  />
   <p
     v-if="loading"
     role="status"
   >
     Загрузка…
   </p>
-  <div
-    v-if="record"
-    class="d-flex flex-wrap align-items-center gap-2 mb-3"
-  >
-    <Badge
-      v-if="record.installation"
-      :to="'/objects/' + record.installation.object.id"
-      :entity-color="objectBadgeColor"
-      wrap
-    >
-      Объект: {{ record.installation.object.name }}
-    </Badge>
-    <Badge
-      v-if="record.installation?.type === 'space'"
-      :to="'/spaces/' + record.installation.id"
-      wrap
-    >
-      Помещение: {{ record.installation.name }}
-    </Badge>
-    <Badge
-      v-if="!record.installation"
-      color="green"
-    >
-      Не установлен
-    </Badge>
-    <Badge v-if="settings.meterReadingsEnabled">
-      Показания: {{ readingDateLabel }}
-    </Badge>
-    <Badge>
-      Поверка: {{ verificationDateLabel }}
-    </Badge>
-  </div>
   <section
     v-if="!loading && (!editing || record)"
     class="card"
@@ -293,6 +256,38 @@ onMounted(load);
           {{ item.label }}
         </button>
       </nav>
+    </div>
+    <div
+      v-if="record"
+      class="card-body d-flex flex-wrap align-items-center gap-2 py-2 flex-grow-0"
+    >
+      <Badge
+        v-if="record.installation"
+        :to="'/objects/' + record.installation.object.id"
+        :entity-color="objectBadgeColor"
+        wrap
+      >
+        Объект: {{ record.installation.object.name }}
+      </Badge>
+      <Badge
+        v-if="record.installation?.type === 'space'"
+        :to="'/spaces/' + record.installation.id"
+        wrap
+      >
+        Помещение: {{ record.installation.name }}
+      </Badge>
+      <Badge
+        v-if="!record.installation"
+        color="green"
+      >
+        Не установлен
+      </Badge>
+      <Badge v-if="settings.meterReadingsEnabled">
+        Показания: {{ readingDateLabel }}
+      </Badge>
+      <Badge :color="verificationBadgeColor">
+        {{ verificationBadgeLabel }}
+      </Badge>
     </div>
     <div
       v-if="tab === 'main' || !editing"
@@ -322,6 +317,7 @@ onMounted(load);
             type="submit"
             class="btn btn-primary"
             :disabled="!canSave"
+            :title="saveLabel"
           >
             {{ saveLabel }}
           </button>

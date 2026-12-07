@@ -74,6 +74,7 @@ function reset() {
         class="btn btn-sm"
         :style="resetStyle"
         :disabled="model === null"
+        title="Вернуть цвет по умолчанию"
         @click="reset"
       >
         По умолчанию

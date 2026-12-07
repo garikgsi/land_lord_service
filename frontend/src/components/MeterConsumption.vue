@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ReportNotice from '../components/ui/ReportNotice.vue';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { IconArrowDown, IconArrowUp } from '@tabler/icons-vue';
 import RadialComparisonChart from './ui/RadialComparisonChart.vue';
@@ -84,20 +85,13 @@ onBeforeUnmount(() => controller?.abort());
       >
         Загрузка…
       </div>
-      <div
+      <ReportNotice
         v-else-if="error"
-        class="text-danger small"
-        role="alert"
-      >
-        {{ error }}
-        <button
-          type="button"
-          class="btn btn-sm mt-2"
-          @click="load"
-        >
-          Повторить
-        </button>
-      </div>
+        :message="error"
+        action-label="Повторить"
+        action-title="Повторить загрузку данных о потреблении"
+        @action="load"
+      />
       <template v-else>
         <div class="d-flex align-items-baseline flex-wrap gap-2 mb-2">
           <span class="h2 mb-0">

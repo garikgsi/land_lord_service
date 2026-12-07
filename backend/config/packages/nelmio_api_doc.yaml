@@ -855,6 +855,34 @@ nelmio_api_doc:
                   paid:
                     type: string
                     description: Общая сумма действующих платежей по месяцу даты оплаты.
+        UserPreferences:
+          type: object
+          required: [values]
+          properties:
+            values:
+              type: object
+              description: Сохранённые настройки. Отсутствующее состояние виджета означает, что он раскрыт.
+              additionalProperties: false
+              properties:
+                theme:
+                  type: string
+                  enum: [light, dark]
+                dashboard.debt-report:
+                  type: boolean
+                dashboard.accrual-report:
+                  type: boolean
+                dashboard.contracts:
+                  type: boolean
+        UserPreferenceInput:
+          type: object
+          required: [value]
+          properties:
+            value:
+              description: Для виджета true означает раскрытое состояние, для темы передаётся название режима.
+              oneOf:
+                - type: boolean
+                - type: string
+                  enum: [light, dark]
         ServiceSettings:
           type: object
           required: [meterReadingsEnabled]
@@ -1280,6 +1308,65 @@ nelmio_api_doc:
           type: string
           enum: [rent, utility, securityDeposit]
           description: 'Тип начисления: аренда, коммуналка или обеспечительный платёж.'
+        ContractAccrualReport:
+          type: object
+          required: [items, total, page, pageSize, totals]
+          properties:
+            items:
+              type: array
+              items:
+                type: object
+                required: [id, contractNum, renterName, objectName, contractAmount, periodMonth, rent, utility, utilityRequired, rentBelowMonthlyPayment, canAddAccrual]
+                properties:
+                  id:
+                    type: integer
+                    description: Идентификатор договора
+                  contractNum:
+                    type: string
+                  renterName:
+                    type: string
+                  objectName:
+                    type: string
+                  contractAmount:
+                    type: string
+                    description: Месячная плата, по которой рассчитано начисление. При отсутствии начисления используется действующая плата договора.
+                  periodMonth:
+                    type: string
+                    format: date
+                  rent:
+                    nullable: true
+                    allOf:
+                      - $ref: '#/components/schemas/ContractAccrualList/properties/items/items'
+                  utility:
+                    nullable: true
+                    allOf:
+                      - $ref: '#/components/schemas/ContractAccrualList/properties/items/items'
+                  utilityRequired:
+                    type: boolean
+                  rentBelowMonthlyPayment:
+                    type: boolean
+                    description: Итоговое начисление меньше месячной ставки начисления за выбранный период.
+                  canAddAccrual:
+                    type: boolean
+              description: Действующие договоры за выбранный месяц
+            total:
+              type: integer
+            page:
+              type: integer
+            pageSize:
+              type: integer
+            totals:
+              type: object
+              description: Суммы по всем строкам с учётом фильтров, независимо от страницы.
+              required: [contractAmount, rent, difference]
+              properties:
+                contractAmount:
+                  type: string
+                rent:
+                  type: string
+                difference:
+                  type: string
+                  description: Итог начислений за вычетом итога сумм по договору.
         ContractAccrualList:
           type: object
           required: [items, total, page, pageSize, canRecordPayment, canCorrect, canAddAccrual, nextAccrualPeriod, availableAccrualPeriods]
@@ -1445,6 +1532,12 @@ nelmio_api_doc:
               items:
                 type: string
                 format: date
+            accruedPeriods:
+              type: array
+              description: Месяцы с начислениями по договору до применения фильтров. Возвращается в карточке договора.
+              items:
+                type: string
+                format: date
             securityBalance:
               $ref: '#/components/schemas/SecurityDepositBalance'
             canCorrect:
@@ -1499,9 +1592,85 @@ nelmio_api_doc:
             expectedCorrectionId:
               type: integer
               description: Обязателен для restore, ID корректировки из fullAccrual.correctionId
+        CalendarScopes:
+          type: object
+          required: [items, canAssign]
+          properties:
+            items:
+              type: array
+              items:
+                type: object
+                required: [id, label]
+                properties:
+                  id:
+                    type: string
+                    enum: [all, lawyer, technician, accountant, personal]
+                  label:
+                    type: string
+            canAssign:
+              type: boolean
+        CalendarEmployee:
+          type: object
+          nullable: true
+          required: [id, name]
+          properties:
+            id:
+              type: integer
+            name:
+              type: string
+        CalendarEmployees:
+          type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/CalendarEmployee'
+        PersonalCalendarEventInput:
+          type: object
+          required: [title, date]
+          properties:
+            title:
+              type: string
+              maxLength: 255
+            date:
+              type: string
+              format: date
+            description:
+              type: string
+              description: При редактировании пропущенное значение сохраняет прежнее описание
+            color:
+              type: string
+              nullable: true
+              description: Цвет #RRGGBB. Пустая строка возвращает цвет по умолчанию.
+            responsibleId:
+              type: integer
+              nullable: true
+              description: Активный сотрудник. Поле доступно директору при создании.
+        CalendarCompletion:
+          type: object
+          nullable: true
+          required: [kind, subjectType, subjectId, userId, userName, completedAt]
+          properties:
+            kind:
+              type: string
+              example: contract.expiry
+            subjectType:
+              type: string
+              example: contract
+            subjectId:
+              type: integer
+            userId:
+              type: integer
+            userName:
+              type: string
+              nullable: true
+            completedAt:
+              type: string
+              format: date-time
         ContractCalendarEvent:
           type: object
-          required: [id, title, start, allDay, url, color]
+          required: [id, title, start, allDay, category, description, links]
           properties:
             id:
               type: string
@@ -1516,6 +1685,68 @@ nelmio_api_doc:
               type: string
             color:
               type: string
+              nullable: true
+              description: Цвет личного события. Для ролевого календаря цвет группы определяется по category.
+            category:
+              type: string
+              enum: [contract-renewal, contract-indexation, contract-termination, contract-signing, meter-verification, meter-reading, other, personal]
+            summary:
+              type: string
+              description: Короткое название в превью
+            calendarLabel:
+              type: object
+              required: [text]
+              description: Части видимой подписи события в сетке и списке, в порядке отображения
+              properties:
+                text:
+                  type: string
+                  example: Передать показания
+                communication:
+                  type: string
+                  description: Название коммуникации для выделения курсивом
+                  example: Электричество
+                objectName:
+                  type: string
+                  example: Корпус А
+            description:
+              type: string
+            links:
+              type: array
+              items:
+                type: object
+                required: [path, label]
+                properties:
+                  path:
+                    type: string
+                  label:
+                    type: string
+            notificationId:
+              type: integer
+              description: ID сообщения в прежнем календаре уведомлений
+            scope:
+              type: string
+              enum: [lawyer, technician, accountant, personal]
+              description: Исходный календарь события, в том числе в объединённой выдаче
+            canEdit:
+              type: boolean
+              description: Может ли текущий пользователь изменить личное событие
+            canComplete:
+              type: boolean
+              description: Может ли текущий пользователь отметить поручение выполненным
+            responsible:
+              $ref: '#/components/schemas/CalendarEmployee'
+            roleEventId:
+              type: integer
+              description: ID события ролевого календаря
+            personalEventId:
+              type: integer
+              description: ID события личного календаря
+            completion:
+              $ref: '#/components/schemas/CalendarCompletion'
+            status:
+              type: string
+              enum: [pending, completed, submitted, submitted-late]
+              description: Состояние ролевого события, поручения или передачи показаний
         ContractCalendar:
           type: object
           required: [items]

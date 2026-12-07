@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace App\Service;
 
+use App\Calendar\CalendarScope;
 use App\Dto\MeterReadingInput;
 use App\Dto\RegistryListQuery;
 use App\Entity\Meter;
 use App\Entity\MeterReading;
+use App\Entity\User;
 use App\Exception\InputException;
 use Doctrine\DBAL\LockMode;
 use Doctrine\ORM\EntityManagerInterface;
@@ -15,8 +17,12 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 final readonly class MeterReadingService
 {
-    public function __construct(private EntityManagerInterface $em, private MeterScheduleService $schedule, private MeterInstallationService $installations)
-    {
+    public function __construct(
+        private EntityManagerInterface $em,
+        private MeterScheduleService $schedule,
+        private MeterInstallationService $installations,
+        private RoleCalendarService $calendar,
+    ) {
     }
 
     public function latest(Meter $meter): ?array
@@ -80,13 +86,13 @@ final readonly class MeterReadingService
         ];
     }
 
-    public function save(Meter $meter, MeterReadingInput $input, ?MeterReading $record = null): MeterReading
+    public function save(Meter $meter, MeterReadingInput $input, ?MeterReading $record = null, ?User $actor = null): MeterReading
     {
         if (null !== $record && $record->getMeter()->getId() !== $meter->getId()) {
             throw new NotFoundHttpException('Показание не найдено у этого прибора.');
         }
 
-        return $this->em->wrapInTransaction(function () use ($meter, $input, $record): MeterReading {
+        return $this->em->wrapInTransaction(function () use ($meter, $input, $record, $actor): MeterReading {
             $this->em->refresh($meter, LockMode::PESSIMISTIC_WRITE);
             $date = new \DateTimeImmutable($input->meterReadingDate);
             if ($date->format('Y-m-d') < $meter->getCreateDate()->format('Y-m-d')) {
@@ -107,6 +113,21 @@ final readonly class MeterReadingService
             $record->setMeterRead((int) $input->meterRead);
             $this->em->persist($record);
             $this->em->flush();
+            $object = null === $actor ? null : $this->installations->present($meter)['object'] ?? null;
+            if (null !== $object) {
+                $due = $this->schedule->deadline($date, $meter->getReadingDay() ?? $object['readingDay']);
+                if ($meter->getCreateDate() <= $due) {
+                    $this->calendar->completeForChange(
+                        CalendarScope::Technician,
+                        'meter.reading',
+                        'object',
+                        $object['id'],
+                        $actor,
+                        $due,
+                        fn (): bool => $this->schedule->groupIsComplete($object['id'], $due),
+                    );
+                }
+            }
 
             return $record;
         });

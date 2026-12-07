@@ -1,10 +1,9 @@
 <script setup lang="ts">
+import ReportNotice from '../components/ui/ReportNotice.vue';
 import { useServerTableSort } from '../use/tableSort';
 import useCreateNavigation from '../use/createNavigation';
 import Badge from './ui/Badge.vue';
 import { computed, onMounted, ref } from 'vue';
-import { RouterLink } from 'vue-router';
-import { IconPlus } from '@tabler/icons-vue';
 import DataTable from './ui/DataTable.vue';
 import useApi from '../use/api';
 import {
@@ -17,7 +16,7 @@ import { useAuthStore } from '../store/auth';
 import type { MeterReading, MeterVerification } from '../types/models/Meter';
 import type { MeterRecordsProps, MeterRecordRow } from '../types/components/MeterRecords';
 import type { RegistryList } from '../types/api/Registry';
-import type { TableColumn } from '../types/components/ui/DataTable';
+import type { TableColumn, TableCreateAction } from '../types/components/ui/DataTable';
 
 const { fromTable } = useCreateNavigation();
 const props = defineProps<MeterRecordsProps>();
@@ -106,26 +105,30 @@ function changePage(value: number) {
 }
 
 onMounted(load);
+
+const createAction = computed<TableCreateAction | undefined>(() => {
+  if (!canAdd.value) return undefined;
+
+  return isReadings.value
+    ? { label: 'Добавить показание счётчика', variant: 'secondary', run: () => emit('createReading') }
+    : { label: 'Добавить поверку счётчика', variant: 'secondary', to: fromTable(base.value + '/new') };
+});
 </script>
 
 <template>
-  <div
+  <ReportNotice
     v-if="error"
-    class="alert alert-danger"
-    role="alert"
-  >
-    {{ error }}
-    <button
-      class="btn ms-2"
-      @click="load"
-    >
-      Повторить
-    </button>
-  </div>
+    :message="error"
+    action-label="Повторить"
+    action-title="Повторить загрузку записей прибора учёта"
+    @action="load"
+  />
   <DataTable
+    :create-action="createAction"
     :rows="rows"
     :columns="columns"
     :caption="title"
+    hide-heading
     :total="total"
     :page="page"
     :page-size="pageSize"
@@ -137,20 +140,17 @@ onMounted(load);
     @page-change="changePage"
     @sort-change="changeSort"
   >
-    <template #header>
-      <div class="d-flex flex-wrap align-items-center gap-2">
-        <h2 class="card-title">
-          {{ title }}
-        </h2>
-        <Badge
-          v-if="pendingBadge"
-          :title="pendingBadge.title"
-          role="status"
-          :color="pendingBadge.color"
-        >
-          {{ pendingBadge.label }}
-        </Badge>
-      </div>
+    <template
+      v-if="pendingBadge"
+      #header
+    >
+      <Badge
+        :title="pendingBadge.title"
+        role="status"
+        :color="pendingBadge.color"
+      >
+        {{ pendingBadge.label }}
+      </Badge>
     </template>
     <template #cell="{ row, column }">
       <Badge
@@ -163,36 +163,6 @@ onMounted(load);
       <template v-else>
         {{ row[column.key as keyof MeterRecordRow] }}
       </template>
-    </template>
-    <template
-      v-if="canAdd"
-      #actions
-    >
-      <button
-        v-if="isReadings"
-        type="button"
-        class="btn btn-primary list-add-button"
-        aria-label="Добавить запись"
-        title="Добавить запись"
-        @click="emit('createReading')"
-      >
-        <IconPlus :size="18" />
-        <span class="list-add-label">
-          Добавить
-        </span>
-      </button>
-      <RouterLink
-        v-else
-        :to="fromTable(base + '/new')"
-        class="btn btn-primary list-add-button"
-        aria-label="Добавить запись"
-        title="Добавить запись"
-      >
-        <IconPlus :size="18" />
-        <span class="list-add-label">
-          Добавить
-        </span>
-      </RouterLink>
     </template>
   </DataTable>
 </template>

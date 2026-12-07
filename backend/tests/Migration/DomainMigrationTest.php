@@ -343,6 +343,51 @@ final class DomainMigrationTest extends KernelTestCase
         ]);
     }
 
+    public function testPolymorphicAttachmentMigrationKeepsPublicIdsMetadataAndAvatar(): void
+    {
+        $this->migrate('DomainMigrations\\Version20261206120000');
+        $this->fixtures();
+        $contract = $this->connection->fetchOne('SELECT id FROM contracts LIMIT 1');
+        $object = $this->connection->fetchOne('SELECT id FROM objects LIMIT 1');
+        $author = $this->connection->fetchOne(
+            "INSERT INTO users (email, password, roles, avatar, blocked, active, createdat)
+             VALUES ('files-migration@test.example', '', '[]', 'profile.png', false, false, CURRENT_TIMESTAMP) RETURNING id",
+        );
+        $this->connection->insert('contract_files', [
+            'id' => 42, 'contract_id' => $contract, 'original_name' => 'contract.pdf', 'storage_name' => 'same-key',
+            'mime_type' => 'application/octet-stream', 'size_bytes' => 12, 'created_at' => '2026-12-02 10:00:00', 'is_deleted' => true,
+        ]);
+        $this->connection->insert('object_egrn_files', [
+            'id' => 42, 'object_id' => $object, 'author_id' => $author,
+            'document_date' => '2026-12-01', 'name' => 'extract.pdf', 'storage_name' => 'same-key',
+        ]);
+        $this->connection->insert('fileables', [
+            'entity_type' => 'land_lords', 'entity_id' => '100', 'original_name' => 'current',
+            'storage_name' => str_repeat('a', 48), 'mime_type' => 'application/octet-stream', 'size_bytes' => 2,
+        ]);
+
+        $this->migrate('DomainMigrations\\Version20261206140000');
+
+        self::assertNull($this->connection->fetchOne("SELECT to_regclass('contract_files')"));
+        self::assertNull($this->connection->fetchOne("SELECT to_regclass('object_egrn_files')"));
+        self::assertFalse($this->connection->fetchOne("SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'users'::regclass AND attname = 'avatar' AND NOT attisdropped)"));
+        self::assertSame([[(string) $contract, 42, 'contract.pdf', 'same-key', 12, '2026-12-02 10:00:00', true]], $this->connection->fetchAllNumeric(
+            "SELECT entity_id, legacy_id, original_name, storage_name, size_bytes, created_at, is_deleted FROM fileables WHERE entity_type = 'contracts'",
+        ));
+        self::assertSame([[(string) $object, 42, 'extract.pdf', 'same-key', '2026-12-01', $author, false]], $this->connection->fetchAllNumeric(
+            "SELECT entity_id, legacy_id, original_name, storage_name, document_date, uploaded_by_id, is_deleted FROM fileables WHERE purpose = 'egrn'",
+        ));
+        self::assertSame([[(string) $author, 'avatar', 'avatar', 'profile.png', 'image/png']], $this->connection->fetchAllNumeric(
+            'SELECT f.entity_id, f.purpose, f.storage_location, f.storage_name, f.mime_type FROM users u JOIN fileables f ON f.id = u.avatar_file_id WHERE u.id = ?',
+            [$author],
+        ));
+        self::assertSame(1, $this->connection->fetchOne("SELECT COUNT(*) FROM fileables WHERE entity_type = 'land_lords' AND purpose = 'attachment' AND storage_location = 'fileable'"));
+        self::assertGreaterThan(42, $this->connection->fetchOne(
+            "INSERT INTO fileables (entity_type, entity_id, original_name, storage_name, mime_type, size_bytes)
+             VALUES ('contracts', '100', 'new.pdf', 'new-key', 'application/octet-stream', 2) RETURNING id",
+        ));
+    }
+
     public function testLatestAccrualCorrectionReplacesAmountIncludingZero(): void
     {
         $this->migrate('DomainMigrations\\Version20261120130000');

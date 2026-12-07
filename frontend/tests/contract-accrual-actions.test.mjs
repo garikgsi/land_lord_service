@@ -176,7 +176,7 @@ test('accrual modals show the expected colors, amounts and bulk payment confirma
     for (const [kind, expectedClass] of [
       ['discount', 'btn-danger'],
       ['restore', 'btn-success'],
-      ['payment', 'btn-primary'],
+      ['payment', 'btn-info'],
       ['deleteAll', 'btn-danger'],
     ]) {
       const context = {};

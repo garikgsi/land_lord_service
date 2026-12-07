@@ -5,17 +5,21 @@ declare(strict_types=1);
 namespace App\Service;
 
 use App\Dto\AccrualRegistryQuery;
+use App\Dto\AccrualReportQuery;
 use App\Dto\ContractAccrualCorrectionInput;
+use App\Dto\ContractAccrualListQuery;
 use App\Dto\ContractPaymentInput;
 use App\Entity\Contract;
 use App\Entity\ContractAccrualType;
 use App\Entity\ContractUtilityPayment;
+use App\Entity\LandLord;
 use App\Entity\User;
 use App\Entity\UtilityAccrualStatus;
 use App\Event\ContractHistoryAction;
 use App\Event\ContractHistoryEvent;
 use App\Exception\InputException;
 use App\Security\Role;
+use Doctrine\DBAL\ArrayParameterType;
 use Doctrine\DBAL\LockMode;
 use Doctrine\DBAL\ParameterType;
 use Doctrine\ORM\EntityManagerInterface;
@@ -35,6 +39,15 @@ final readonly class ContractAccrualService
         'discount' => 'Скидка',
         'restore' => 'Полное начисление',
     ];
+    private const LATEST_CORRECTION_JOIN = <<<'SQL'
+        LEFT JOIN LATERAL (
+            SELECT id, amount, monthly_payment, comment, created_at
+            FROM contract_accruals_correction
+            WHERE contract_accrual_id = a.id
+            ORDER BY created_at DESC, id DESC
+            LIMIT 1
+        ) c ON true
+        SQL;
 
     public function __construct(
         private EntityManagerInterface $em,
@@ -50,102 +63,29 @@ final readonly class ContractAccrualService
         return $this->clock->now()->setTimezone(new \DateTimeZone(self::TIME_ZONE))->setTime(0, 0);
     }
 
-    public function list(?Contract $contract, int $page, User $actor, ?AccrualRegistryQuery $filters = null, bool $paginate = true, ?string $sort = null): array
-    {
+    public function list(
+        ?Contract $contract,
+        int $page,
+        User $actor,
+        AccrualRegistryQuery|ContractAccrualListQuery $filters,
+        bool $paginate = true,
+        array $reportContractIds = [],
+    ): array {
+        $withActions = $paginate || [] !== $reportContractIds;
         $connection = $this->em->getConnection();
         $pageSize = 20;
-        $paymentsAvailable = $this->payments->isAvailable();
-        $depositAvailable = $this->payments->isDepositAvailable();
-        $depositFlag = $depositAvailable ? 'a.is_security_deposit' : 'FALSE';
-        $today = $this->today();
-        $filter = 'NOT contract.is_deleted';
-        $params = [];
-        $paramTypes = [];
-        if (null !== $contract) {
-            $filter .= ' AND a.contract_id = ? AND (contract.is_signed OR a.is_holiday)';
-            $params[] = $contract->getId();
-            $paramTypes[] = ParameterType::INTEGER;
-        } else {
-            $filter .= ' AND contract.is_signed';
-        }
-
-        $paid = '';
-        $difference = 'COALESCE(c.amount, a.amount)';
-        if ($paymentsAvailable) {
-            $paid = <<<'SQL'
-                LEFT JOIN LATERAL (
-                    SELECT SUM(allocation.amount) AS amount
-                    FROM contract_payment_allocations allocation
-                    JOIN contract_payments payment ON payment.id = allocation.contract_payment_id
-                    WHERE allocation.contract_accrual_id = a.id AND NOT payment.is_deleted
-                ) paid ON true
-                SQL;
-            if (null === $contract) {
-                $difference .= ' - COALESCE(paid.amount, 0)';
-            }
-        }
-
-        if (null !== $filters) {
-            if (!$filters->allPeriods) {
-                $month = $filters->periodMonth ?? $today->format('Y-m-01');
-                $filter .= " AND (a.period_month = ? OR ($depositFlag AND a.period_month <= ? AND ($difference) > 0))";
-                $params[] = $month;
-                $params[] = $month;
-                $paramTypes[] = ParameterType::STRING;
-                $paramTypes[] = ParameterType::STRING;
-            }
-            $filter .= match ($filters->accrualType) {
-                ContractAccrualType::Rent => " AND a.utility_status IS NULL AND NOT ($depositFlag)",
-                ContractAccrualType::Utility => ' AND a.utility_status IS NOT NULL',
-                ContractAccrualType::SecurityDeposit => " AND a.utility_status IS NULL AND $depositFlag",
-                null => '',
-            };
-            if ($filters->activeOnly) {
-                $filter .= " AND (?::date BETWEEN contract.contract_date AND LEAST(contract.expiry_date, contract.annulment_date) OR ($depositFlag AND ($difference) > 0))";
-                $params[] = $today->format('Y-m-d');
-                $paramTypes[] = ParameterType::STRING;
-            }
-            if ($filters->unpaidOnly ?? $filters->debtOnly ?? true) {
-                $filter .= " AND (($difference) > 0 OR a.utility_status IN ('unpaid', 'partial'))";
-            }
-            if (null === $filters->unpaidOnly && true === $filters->debtOnly) {
-                $filter .= " AND a.utility_status IS NULL AND CASE WHEN $depositFlag THEN a.period_start ELSE a.period_month + 4 END <= ?::date";
-                $params[] = $today->format('Y-m-d');
-                $paramTypes[] = ParameterType::STRING;
-            }
-            foreach (['contract.renter_id' => $filters->renterId, 'space.object_id' => $filters->objectId] as $column => $id) {
-                if (null !== $id) {
-                    $filter .= " AND $column = ?";
-                    $params[] = $id;
-                    $paramTypes[] = ParameterType::INTEGER;
-                }
-            }
-        }
-
-        $source = <<<SQL
-                FROM contract_accruals a
-                JOIN contracts contract ON contract.id = a.contract_id
-                JOIN spaces space ON space.id = contract.space_id
-                JOIN objects object ON object.id = space.object_id
-                JOIN renters renter ON renter.id = contract.renter_id
-                LEFT JOIN LATERAL (
-                    SELECT id, amount, comment, created_at
-                    FROM contract_accruals_correction
-                    WHERE contract_accrual_id = a.id
-                    ORDER BY created_at DESC, id DESC
-                    LIMIT 1
-                ) c ON true
-                $paid
-                WHERE $filter
-            SQL;
-        $holidayAvailable = $paginate && (bool) $connection->fetchOne("SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'contract_accruals'::regclass AND attname = 'is_holiday' AND NOT attisdropped)");
+        [
+            $source, $params, $paramTypes, $paymentsAvailable, $depositAvailable, $depositFlag,
+            $today, $accruedPeriods, $difference,
+        ] = $this->accrualListSelection($contract, $filters, $reportContractIds);
+        $holidayAvailable = $withActions && (bool) $connection->fetchOne("SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'contract_accruals'::regclass AND attname = 'is_holiday' AND NOT attisdropped)");
         $holidayColumns = $holidayAvailable ? 'a.is_holiday, a.amount::text AS base_amount, contract.holiday_until,' : '';
         $totalPaid = $paymentsAvailable ? 'COALESCE(paid.amount, 0)' : '0';
         $accrualTypeOrder = "CASE WHEN a.utility_status IS NOT NULL THEN 1 WHEN $depositFlag THEN 2 ELSE 0 END";
-        $order = ListSort::sql($filters?->sort ?? $sort, [
+        $order = ListSort::sql($filters->sort, [
             'contract' => 'LOWER(contract.contract_num)', 'objectName' => 'LOWER(object.name)',
             'renterName' => 'LOWER(renter.name)',
-            'periodMonth' => "ROW($accrualTypeOrder, a.period_month)",
+            'periodMonth' => null === $contract ? "ROW($accrualTypeOrder, a.period_month)" : 'a.period_month',
             'accrualType' => $accrualTypeOrder,
             'amount' => 'COALESCE(c.amount, a.amount)',
             'payment' => "ROW(CASE a.utility_status WHEN 'partial' THEN 1 WHEN 'paid' THEN 2 WHEN 'cancelled' THEN -1 ELSE CASE WHEN $totalPaid = 0 THEN 0 WHEN $totalPaid < COALESCE(c.amount, a.amount) THEN 1 ELSE 2 END END, $totalPaid)",
@@ -185,11 +125,11 @@ final readonly class ContractAccrualService
             }
         }
         $now = $this->clock->now();
-        $balances = $paginate && $depositAvailable
+        $balances = $withActions && $depositAvailable
             ? $this->payments->securityBalances(null === $contract ? array_unique(array_column($rows, 'contract_id')) : [$contract->getId()], $now)
             : [];
         $items = [];
-        $canRestore = $paginate && $this->isDirectorOrSuperAdmin($actor);
+        $canRestore = $withActions && $this->isDirectorOrSuperAdmin($actor);
         $canCorrect = $this->canCorrect($actor);
         $todayDate = $today->format('Y-m-d');
         $hasCorrections = $canCorrect;
@@ -212,8 +152,8 @@ final readonly class ContractAccrualService
                     'amount' => null,
                     'utility' => [
                         'status' => $utilityStatus->value,
-                        'canRecordPayment' => $paginate && $this->isAccountantDirectorOrSuperAdmin($actor),
-                        'canCancel' => $paginate && $this->isDirectorOrSuperAdmin($actor),
+                        'canRecordPayment' => $withActions && $this->isAccountantDirectorOrSuperAdmin($actor),
+                        'canCancel' => $withActions && $this->isDirectorOrSuperAdmin($actor),
                     ],
                     'adjustment' => null,
                     'isSecurityDeposit' => false,
@@ -244,7 +184,7 @@ final readonly class ContractAccrualService
                     'createdByName' => $payment['created_by_name'],
                     'isDepositCredit' => (bool) $payment['is_deposit_credit'],
                 ];
-                if ($paginate && $this->payments->canDelete($payment, $actor, $now)) {
+                if ($withActions && $this->payments->canDelete($payment, $actor, $now)) {
                     $deletablePayments[] = [
                         'id' => (int) $payment['id'],
                         'amount' => $payment['amount'],
@@ -254,7 +194,7 @@ final readonly class ContractAccrualService
                 }
             }
             $adjustment = $this->adjustment($row['correction_comment']);
-            $lawyerCanCorrect = $paginate && $this->canCorrectHoliday($actor, $row, $todayDate);
+            $lawyerCanCorrect = $withActions && $this->canCorrectHoliday($actor, $row, $todayDate);
             $isDeposit = ContractAccrualType::SecurityDeposit === $accrualType;
             $rowCanCorrect = !$isDeposit && ($canCorrect || $lawyerCanCorrect);
             $creditAmount = !$isDeposit && isset($balances[$contractId]) && $this->payments->canRecord($actor)
@@ -290,6 +230,7 @@ final readonly class ContractAccrualService
 
         return [
             'items' => $items,
+            ...(null !== $contract ? ['accruedPeriods' => $accruedPeriods] : []),
             'canAddAccrual' => $canAddAccrual,
             ...($canAddAccrual ? $this->accrualPeriodOptions($contract) : ['nextAccrualPeriod' => null, 'availableAccrualPeriods' => []]),
             'canRecordPayment' => $paymentsAvailable && $this->payments->canRecord($actor),
@@ -299,6 +240,485 @@ final readonly class ContractAccrualService
             'page' => $page,
             'pageSize' => $pageSize,
         ];
+    }
+
+    public function debtReportSummary(AccrualRegistryQuery $input, User $actor): array
+    {
+        if (!$this->isAccountantDirectorOrSuperAdmin($actor)) {
+            throw new AccessDeniedHttpException('У вас нет прав для этого отчёта.');
+        }
+
+        // Use the same report selection and include settled rows when computing the payment ratio.
+        $filters = new AccrualRegistryQuery(
+            activeOnly: $input->activeOnly,
+            periodMonth: $input->periodMonth,
+            renterId: $input->renterId,
+            objectId: $input->objectId,
+            unpaidOnly: false,
+            accrualType: $input->accrualType,
+            allPeriods: $input->allPeriods,
+        );
+        [
+            $source, $params, $paramTypes, $paymentsAvailable, , $depositFlag,
+            $today, , $difference,
+        ] = $this->accrualListSelection(null, $filters, []);
+        $connection = $this->em->getConnection();
+        $amount = 'GREATEST(COALESCE(c.amount, a.amount), 0)';
+        $balance = "GREATEST($difference, 0)";
+        $debts = $connection->fetchAllAssociative(
+            <<<SQL
+                WITH debts AS (
+                    SELECT object.id AS object_id, object.name AS object_name, object.land_lord_id,
+                           COALESCE(SUM($balance) FILTER (WHERE a.utility_status IS NULL AND NOT ($depositFlag)), 0) AS rent_due,
+                           COALESCE(SUM($balance) FILTER (WHERE a.utility_status IS NULL AND ($depositFlag)), 0) AS deposit_due,
+                           COALESCE(SUM($amount) FILTER (WHERE a.utility_status IS NULL), 0) AS charged,
+                           COALESCE(SUM(GREATEST($amount - $balance, 0)) FILTER (WHERE a.utility_status IS NULL), 0) AS paid,
+                           COUNT(*) FILTER (WHERE a.utility_status = 'unpaid') AS utility_unpaid,
+                           COUNT(*) FILTER (WHERE a.utility_status = 'partial') AS utility_partial,
+                           COUNT(*) FILTER (WHERE a.utility_status = 'paid') AS utility_paid
+                    $source
+                    GROUP BY GROUPING SETS ((), (object.id, object.name, object.land_lord_id))
+                )
+                SELECT debts.object_id, debts.object_name, colors.color, rent_due::text, deposit_due::text,
+                       (rent_due + deposit_due)::text AS remaining, charged::text, paid::text,
+                       utility_unpaid, utility_partial, utility_paid
+                FROM debts
+                LEFT JOIN entity_colors colors ON colors.entity_type = ? AND colors.entity_id = debts.land_lord_id
+                WHERE debts.object_id IS NULL OR rent_due + deposit_due > 0
+                ORDER BY debts.object_id IS NULL DESC, rent_due + deposit_due DESC, debts.object_id
+                SQL,
+            [...$params, LandLord::colorType()],
+            [...$paramTypes, ParameterType::STRING],
+        );
+        $totals = array_shift($debts);
+        $byObject = array_map(static fn (array $row): array => [
+            'id' => (int) $row['object_id'],
+            'name' => $row['object_name'],
+            'color' => $row['color'],
+            'amount' => $row['remaining'],
+        ], $debts);
+
+        $month = null === $input->periodMonth
+            ? $today->modify('first day of this month')
+            : new \DateTimeImmutable($input->periodMonth, $today->getTimezone());
+        $byDate = $paymentsAvailable ? $this->receiptTotalsByDate($filters, $month) : [];
+
+        $previous = $current = '0';
+        $days = [];
+        $nextMonth = $month->modify('first day of next month');
+        for ($day = $month->modify('first day of last month'); $day < $nextMonth; $day = $day->modify('+1 day')) {
+            $date = $day->format('Y-m-d');
+            $value = $byDate[$date] ?? '0';
+            if ($day < $month) {
+                $previous = bcadd($previous, $value, $this->amountScale($previous, $value));
+                continue;
+            }
+
+            $current = bcadd($current, $value, $this->amountScale($current, $value));
+            $days[] = ['date' => $date, 'amount' => $value];
+        }
+
+        return [
+            'periodMonth' => $input->allPeriods ? null : $month->format('Y-m-d'),
+            'paymentMonth' => $month->format('Y-m-d'),
+            'rentDue' => $totals['rent_due'],
+            'depositDue' => $totals['deposit_due'],
+            'remaining' => $totals['remaining'],
+            'charged' => $totals['charged'],
+            'paid' => $totals['paid'],
+            'utilityUnpaid' => (int) $totals['utility_unpaid'],
+            'utilityPartial' => (int) $totals['utility_partial'],
+            'utilityPaid' => (int) $totals['utility_paid'],
+            'received' => $current,
+            'previousReceived' => $previous,
+            'receivedChangePercent' => $this->percentageChange($current, $previous),
+            'days' => $days,
+            'objectDebts' => $byObject,
+        ];
+    }
+
+    private function receiptTotalsByDate(AccrualRegistryQuery $input, \DateTimeImmutable $month): array
+    {
+        // Compare both months by the date of receipt, regardless of the accrual's own period.
+        $filters = new AccrualRegistryQuery(
+            activeOnly: $input->activeOnly,
+            renterId: $input->renterId,
+            objectId: $input->objectId,
+            unpaidOnly: false,
+            accrualType: $input->accrualType,
+            allPeriods: true,
+        );
+        [$source, $params, $paramTypes, , $depositAvailable] = $this->accrualListSelection(null, $filters, []);
+        $creditFlag = $depositAvailable ? 'payment.is_deposit_credit' : 'FALSE';
+
+        return $this->em->getConnection()->fetchAllKeyValue(
+            <<<SQL
+                WITH selected AS (SELECT a.id $source AND a.utility_status IS NULL)
+                SELECT payment.payment_date AS day, SUM(allocation.amount)::text AS amount
+                FROM selected
+                JOIN contract_payment_allocations allocation ON allocation.contract_accrual_id = selected.id
+                JOIN contract_payments payment ON payment.id = allocation.contract_payment_id
+                WHERE NOT payment.is_deleted AND NOT ($creditFlag)
+                  AND payment.payment_date >= ? AND payment.payment_date < ?
+                GROUP BY payment.payment_date
+                SQL,
+            [...$params, $month->modify('first day of last month')->format('Y-m-d'), $month->modify('first day of next month')->format('Y-m-d')],
+            [...$paramTypes, ParameterType::STRING, ParameterType::STRING],
+        );
+    }
+
+    private function accrualListSelection(
+        ?Contract $contract,
+        AccrualRegistryQuery|ContractAccrualListQuery $filters,
+        array $reportContractIds,
+    ): array {
+        $connection = $this->em->getConnection();
+        $paymentsAvailable = $this->payments->isAvailable();
+        $depositAvailable = $this->payments->isDepositAvailable();
+        $depositFlag = $depositAvailable ? 'a.is_security_deposit' : 'FALSE';
+        $today = $this->today();
+        $filter = 'NOT contract.is_deleted';
+        $params = [];
+        $paramTypes = [];
+        $accruedPeriods = [];
+        if (null !== $contract) {
+            $filter .= ' AND a.contract_id = ? AND (contract.is_signed OR a.is_holiday)';
+            $params[] = $contract->getId();
+            $paramTypes[] = ParameterType::INTEGER;
+            $accruedPeriods = $connection->fetchFirstColumn(
+                "SELECT DISTINCT a.period_month FROM contract_accruals a JOIN contracts contract ON contract.id = a.contract_id WHERE $filter ORDER BY a.period_month DESC",
+                $params,
+                $paramTypes,
+            );
+        } else {
+            $filter .= ' AND contract.is_signed';
+        }
+
+        if ([] !== $reportContractIds) {
+            $filter .= " AND contract.id IN (?) AND NOT ($depositFlag)";
+            $params[] = $reportContractIds;
+            $paramTypes[] = ArrayParameterType::INTEGER;
+        }
+
+        $paid = '';
+        $difference = 'COALESCE(c.amount, a.amount)';
+        if ($paymentsAvailable) {
+            $paid = <<<'SQL'
+                LEFT JOIN LATERAL (
+                    SELECT SUM(allocation.amount) AS amount
+                    FROM contract_payment_allocations allocation
+                    JOIN contract_payments payment ON payment.id = allocation.contract_payment_id
+                    WHERE allocation.contract_accrual_id = a.id AND NOT payment.is_deleted
+                ) paid ON true
+                SQL;
+            if (null === $contract) {
+                $difference .= ' - COALESCE(paid.amount, 0)';
+            }
+        }
+
+        if ($filters instanceof ContractAccrualListQuery && null !== $filters->periodMonth) {
+            $filter .= ' AND a.period_month = ?';
+            $params[] = $filters->periodMonth;
+            $paramTypes[] = ParameterType::STRING;
+        }
+        $filter .= match ($filters->accrualType) {
+            ContractAccrualType::Rent => " AND a.utility_status IS NULL AND NOT ($depositFlag)",
+            ContractAccrualType::Utility => ' AND a.utility_status IS NOT NULL',
+            ContractAccrualType::SecurityDeposit => " AND a.utility_status IS NULL AND $depositFlag",
+            null => '',
+        };
+
+        if ($filters instanceof AccrualRegistryQuery) {
+            if (!$filters->allPeriods) {
+                $month = $filters->periodMonth ?? $today->format('Y-m-01');
+                $filter .= " AND (a.period_month = ? OR ($depositFlag AND a.period_month <= ? AND ($difference) > 0))";
+                $params[] = $month;
+                $params[] = $month;
+                $paramTypes[] = ParameterType::STRING;
+                $paramTypes[] = ParameterType::STRING;
+            }
+            if ($filters->activeOnly) {
+                $filter .= " AND (?::date BETWEEN contract.contract_date AND LEAST(contract.expiry_date, contract.annulment_date) OR ($depositFlag AND ($difference) > 0))";
+                $params[] = $today->format('Y-m-d');
+                $paramTypes[] = ParameterType::STRING;
+            }
+            if ($filters->unpaidOnly ?? $filters->debtOnly ?? true) {
+                $filter .= " AND (($difference) > 0 OR a.utility_status IN ('unpaid', 'partial'))";
+            }
+            if (null === $filters->unpaidOnly && true === $filters->debtOnly) {
+                $filter .= " AND a.utility_status IS NULL AND CASE WHEN $depositFlag THEN a.period_start ELSE a.period_month + 4 END <= ?::date";
+                $params[] = $today->format('Y-m-d');
+                $paramTypes[] = ParameterType::STRING;
+            }
+            foreach (['contract.renter_id' => $filters->renterId, 'space.object_id' => $filters->objectId] as $column => $id) {
+                if (null !== $id) {
+                    $filter .= " AND $column = ?";
+                    $params[] = $id;
+                    $paramTypes[] = ParameterType::INTEGER;
+                }
+            }
+        }
+
+        $latestCorrection = self::LATEST_CORRECTION_JOIN;
+        $source = <<<SQL
+                FROM contract_accruals a
+                JOIN contracts contract ON contract.id = a.contract_id
+                JOIN spaces space ON space.id = contract.space_id
+                JOIN objects object ON object.id = space.object_id
+                JOIN renters renter ON renter.id = contract.renter_id
+                $latestCorrection
+                $paid
+                WHERE $filter
+            SQL;
+
+        return [
+            $source, $params, $paramTypes, $paymentsAvailable, $depositAvailable, $depositFlag,
+            $today, $accruedPeriods, $difference,
+        ];
+    }
+
+    public function accrualReport(AccrualReportQuery $input, User $actor): array
+    {
+        [$source, $filter, $params, $contractAmount, $rentAmount, $utilityRequired, $utilityAccrued, $canAddRent] =
+            $this->accrualReportSelection($input, $actor);
+        $connection = $this->em->getConnection();
+        $pageSize = 20;
+        $periodMonth = $params['month'];
+        $latestCorrection = self::LATEST_CORRECTION_JOIN;
+        $order = ListSort::sql($input->sort, [
+            'contractNum' => 'LOWER(contract.contract_num)',
+            'renterName' => 'LOWER(renter.name)',
+            'objectName' => 'LOWER(object.name)',
+            'contractAmount' => $contractAmount,
+            'rent' => $rentAmount,
+            'utility' => "CASE WHEN $utilityAccrued THEN 2 WHEN $utilityRequired THEN 1 ELSE 0 END",
+        ], 'LOWER(renter.name), LOWER(contract.contract_num), contract.id ASC');
+        $contracts = $connection->fetchAllAssociative(
+            <<<SQL
+                SELECT contract.id, contract.contract_num, ($canAddRent) AS can_add_rent,
+                       renter.name AS renter_name, object.name AS object_name, $utilityRequired AS utility_required,
+                       ($contractAmount)::text AS contract_amount,
+                       COALESCE($rentAmount < $contractAmount, false) AS rent_below_monthly_payment
+                $source
+                $latestCorrection
+                $filter
+                ORDER BY $order
+                LIMIT :limit OFFSET :offset
+                SQL,
+            [...$params, 'limit' => $pageSize, 'offset' => ($input->page - 1) * $pageSize],
+            ['limit' => ParameterType::INTEGER, 'offset' => ParameterType::INTEGER],
+        );
+
+        $items = [];
+        foreach ($contracts as $contract) {
+            $id = (int) $contract['id'];
+            $items[$id] = [
+                'id' => $id,
+                'contractNum' => $contract['contract_num'],
+                'renterName' => $contract['renter_name'],
+                'objectName' => $contract['object_name'],
+                'contractAmount' => $contract['contract_amount'],
+                'periodMonth' => $periodMonth,
+                'utilityRequired' => (bool) $contract['utility_required'],
+                'rentBelowMonthlyPayment' => (bool) $contract['rent_below_monthly_payment'],
+                'rent' => null,
+                'utility' => null,
+                'canAddAccrual' => (bool) $contract['can_add_rent'],
+            ];
+        }
+
+        if ([] !== $items) {
+            $accruals = $this->list(
+                null,
+                1,
+                $actor,
+                new AccrualRegistryQuery(activeOnly: false, periodMonth: $periodMonth, unpaidOnly: false),
+                paginate: false,
+                reportContractIds: array_keys($items),
+            );
+            foreach ($accruals['items'] as $accrual) {
+                $id = $accrual['contract']['id'];
+                $type = $accrual['accrualType'];
+                $items[$id][$type] = $accrual;
+                if (ContractAccrualType::Rent->value === $type) {
+                    $items[$id]['canAddAccrual'] = false;
+                }
+            }
+        }
+
+        $totals = $this->accrualReportTotals($source, $filter, $params, $contractAmount, $rentAmount);
+
+        return [
+            'items' => array_values($items),
+            'total' => (int) $totals['total'],
+            'page' => $input->page,
+            'pageSize' => $pageSize,
+            'totals' => [
+                'contractAmount' => $totals['contract_amount'],
+                'rent' => $totals['rent'],
+                'difference' => bcsub($totals['rent'], $totals['contract_amount'], $this->amountScale($totals['rent'], $totals['contract_amount'])),
+            ],
+        ];
+    }
+
+    public function accrualReportSummary(AccrualReportQuery $input, User $actor): array
+    {
+        [$source, $filter, $params, $contractAmount, $rentAmount, $utilityRequired, $utilityAccrued, $canAddRent] =
+            $this->accrualReportSelection($input, $actor);
+        $latestCorrection = self::LATEST_CORRECTION_JOIN;
+        $rows = $this->em->getConnection()->fetchAllAssociative(
+            <<<SQL
+                WITH totals AS (
+                    SELECT renter.id AS renter_id, renter.name AS renter_name,
+                           COALESCE(SUM($contractAmount), 0) AS contract_amount,
+                           COALESCE(SUM($rentAmount), 0) AS rent,
+                           COUNT(*) FILTER (WHERE a.id IS NOT NULL) AS rent_posted,
+                           COUNT(*) FILTER (WHERE a.id IS NULL AND ($canAddRent)) AS rent_missing,
+                           COUNT(*) FILTER (WHERE $utilityAccrued) AS utility_posted,
+                           COUNT(*) FILTER (WHERE $utilityRequired AND utility.id IS NULL) AS utility_missing
+                    $source
+                    $latestCorrection
+                    $filter
+                    GROUP BY GROUPING SETS ((), (renter.id, renter.name))
+                )
+                SELECT renter_id, renter_name, contract_amount::text, rent::text,
+                       rent_posted, rent_missing, utility_posted, utility_missing
+                FROM totals
+                WHERE renter_id IS NULL OR rent > 0
+                ORDER BY renter_id IS NULL DESC, totals.rent DESC, renter_id
+                SQL,
+            $params,
+        );
+        $totals = array_shift($rows);
+        $tenantAccruals = array_map(static fn (array $row): array => [
+            'id' => (int) $row['renter_id'],
+            'name' => $row['renter_name'],
+            'amount' => $row['rent'],
+        ], $rows);
+
+        $previousMonth = (new \DateTimeImmutable($params['month']))->modify('first day of previous month');
+        $previous = $this->accrualReportTotals($source, $filter, [
+            ...$params,
+            'month' => $previousMonth->format('Y-m-d'),
+            'month_end' => $previousMonth->modify('last day of this month')->format('Y-m-d'),
+        ], $contractAmount, $rentAmount);
+
+        return [
+            'periodMonth' => $params['month'],
+            'contractAmount' => $totals['contract_amount'],
+            'rent' => $totals['rent'],
+            'difference' => bcsub($totals['rent'], $totals['contract_amount'], $this->amountScale($totals['rent'], $totals['contract_amount'])),
+            'rentPosted' => (int) $totals['rent_posted'],
+            'rentMissing' => (int) $totals['rent_missing'],
+            'utilityPosted' => (int) $totals['utility_posted'],
+            'utilityMissing' => (int) $totals['utility_missing'],
+            'previousRent' => $previous['rent'],
+            'rentChangePercent' => $this->percentageChange($totals['rent'], $previous['rent']),
+            'tenantAccruals' => $tenantAccruals,
+        ];
+    }
+
+    private function accrualReportTotals(
+        string $source,
+        string $filter,
+        array $params,
+        string $contractAmount,
+        string $rentAmount,
+    ): array {
+        $latestCorrection = self::LATEST_CORRECTION_JOIN;
+
+        return $this->em->getConnection()->fetchAssociative(
+            <<<SQL
+                SELECT COUNT(*) AS total,
+                       COALESCE(SUM($contractAmount), 0)::text AS contract_amount,
+                       COALESCE(SUM($rentAmount), 0)::text AS rent
+                $source
+                $latestCorrection
+                $filter
+                SQL,
+            $params,
+        );
+    }
+
+    private function accrualReportSelection(AccrualReportQuery $input, User $actor): array
+    {
+        if (!$this->isAccountantDirectorOrSuperAdmin($actor)) {
+            throw new AccessDeniedHttpException('У вас нет прав для этого отчёта.');
+        }
+
+        $today = $this->today();
+        $month = null === $input->periodMonth
+            ? $today->modify('first day of this month')
+            : new \DateTimeImmutable($input->periodMonth, $today->getTimezone());
+        $monthEnd = $month->modify('last day of this month');
+        $periodMonth = $month->format('Y-m-d');
+        $latestCorrection = self::LATEST_CORRECTION_JOIN;
+        $accrualCreated = ContractHistoryAction::AccrualCreated->value;
+        $source = <<<SQL
+            FROM contracts contract
+            JOIN renters renter ON renter.id = contract.renter_id
+            JOIN spaces space ON space.id = contract.space_id
+            JOIN objects object ON object.id = space.object_id
+            LEFT JOIN contract_accruals a ON a.contract_id = contract.id AND a.period_month = :month
+                AND a.utility_status IS NULL AND NOT a.is_security_deposit
+            LEFT JOIN contract_accruals utility ON utility.contract_id = contract.id AND utility.period_month = :month
+                AND utility.utility_status IS NOT NULL
+            LEFT JOIN LATERAL (
+                SELECT version.utility_payment
+                FROM contract_history_events event
+                JOIN contracts_history version ON version.id = event.contract_id
+                    AND (version.valid_from IS NULL OR version.valid_from <= event.occurred_at)
+                    AND event.occurred_at < version.valid_to
+                WHERE a.id IS NOT NULL AND utility.id IS NULL
+                    AND event.contract_id = contract.id AND event.period_month = a.period_month
+                    AND event.action = '$accrualCreated'
+                ORDER BY event.occurred_at DESC, event.id DESC
+                LIMIT 1
+            ) posted_contract ON true
+            SQL;
+        $filter = <<<'SQL'
+            WHERE contract.is_signed AND NOT contract.is_deleted
+                AND :today BETWEEN contract.contract_date AND LEAST(contract.expiry_date, contract.annulment_date)
+                AND contract.contract_date <= :month_end AND LEAST(contract.expiry_date, contract.annulment_date) >= :month
+            SQL;
+        $params = ['today' => $today->format('Y-m-d'), 'month' => $periodMonth, 'month_end' => $monthEnd->format('Y-m-d')];
+        if (null !== $input->renterId) {
+            $filter .= ' AND renter.id = :renter_id';
+            $params['renter_id'] = $input->renterId;
+        }
+        if (null !== $input->objectId) {
+            $filter .= ' AND object.id = :object_id';
+            $params['object_id'] = $input->objectId;
+        }
+
+        $independent = ContractUtilityPayment::Independent->value;
+        $utilityRequired = "(utility.id IS NOT NULL OR COALESCE(posted_contract.utility_payment, contract.utility_payment) <> '$independent')";
+        $utilityAccrued = "COALESCE(utility.utility_status <> 'cancelled', false)";
+        if (ContractAccrualType::Utility === $input->accrualType) {
+            $filter .= " AND $utilityRequired";
+        }
+        if ($input->noAccruals) {
+            $filter .= match ($input->accrualType) {
+                ContractAccrualType::Rent => ' AND a.id IS NULL',
+                ContractAccrualType::Utility => " AND NOT $utilityAccrued",
+                default => " AND a.id IS NULL AND NOT $utilityAccrued",
+            };
+        }
+
+        $contractAmount = 'COALESCE(c.monthly_payment, a.monthly_payment, contract.monthly_payment)';
+        $rentAmount = 'COALESCE(c.amount, a.amount)';
+        if ($input->discountOnly) {
+            $filter .= " AND $rentAmount < $contractAmount";
+        }
+
+        $accountingStart = self::ACCOUNTING_START;
+        $canAddRent = <<<SQL
+            GREATEST(contract.contract_date, DATE '$accountingStart',
+                (date_trunc('month', contract.holiday_until::timestamp) + INTERVAL '1 month')::date, :month)
+            <= LEAST(LEAST(contract.expiry_date, contract.annulment_date), :month_end)
+            SQL;
+
+        return [$source, $filter, $params, $contractAmount, $rentAmount, $utilityRequired, $utilityAccrued, $canAddRent];
     }
 
     public function addAccrual(Contract $contract, string $periodMonth, User $actor): void
@@ -723,6 +1143,15 @@ final readonly class ContractAccrualService
     private function compareAmounts(string $left, string $right): int
     {
         return bccomp($left, $right, $this->amountScale($left, $right));
+    }
+
+    private function percentageChange(string $current, string $previous): ?string
+    {
+        $scale = $this->amountScale($current, $previous);
+
+        return bccomp($previous, '0', $scale) > 0
+            ? bcdiv(bcmul(bcsub($current, $previous, $scale), '100', $scale), $previous, 4)
+            : null;
     }
 
     private function amountScale(string $left, string $right): int

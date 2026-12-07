@@ -1,12 +1,12 @@
 <script setup lang="ts">
+import ReportNotice from '../components/ui/ReportNotice.vue';
 import { useServerTableSort } from '../use/tableSort';
 import { computed, onMounted, ref } from 'vue';
-import { IconPlus } from '@tabler/icons-vue';
 import FormModal from './ui/FormModal.vue';
 import ModalFormActions from './ui/ModalFormActions.vue';
 import DataTable from './ui/DataTable.vue';
 import TextInput from './ui/TextInput.vue';
-import type { TableColumn } from '../types/components/ui/DataTable';
+import type { TableColumn, TableCreateAction } from '../types/components/ui/DataTable';
 import type { ObjectEgrnFile } from '../types/models/ObjectEgrnFile';
 import useApi from '../use/api';
 import { dateError } from '../use/meterValidation';
@@ -102,24 +102,25 @@ async function download(row: ObjectEgrnFile) {
 }
 
 onMounted(load);
+
+const createAction: TableCreateAction = {
+  label: 'Добавить документ ЕГРН',
+  variant: 'secondary',
+  run: openForm,
+};
 </script>
 
 <template>
   <div class="card-body">
-    <div
+    <ReportNotice
       v-if="error"
-      class="alert alert-danger"
-      role="alert"
-    >
-      {{ error }}
-      <button
-        class="btn ms-2"
-        @click="load"
-      >
-        Повторить
-      </button>
-    </div>
+      :message="error"
+      action-label="Повторить"
+      action-title="Повторить загрузку документов ЕГРН"
+      @action="load"
+    />
     <DataTable
+      :create-action="createAction"
       server-sorting
       @sort-change="changeSort"
       v-model:show-deleted="showDeleted"
@@ -135,20 +136,6 @@ onMounted(load);
       :delete-allowed="(row) => row.canDelete"
       @deleted="load"
     >
-      <template #actions>
-        <button
-          type="button"
-          class="btn btn-primary list-add-button"
-          aria-label="Добавить документ ЕГРН"
-          title="Добавить документ ЕГРН"
-          @click="openForm"
-        >
-          <IconPlus :size="18" />
-          <span class="list-add-label">
-            Добавить
-          </span>
-        </button>
-      </template>
       <template #cell="{ row, column }">
         <a
           v-if="column.key === 'name'"
@@ -175,13 +162,10 @@ onMounted(load);
         @input="uploadError = ''"
       >
         <div class="modal-body">
-          <div
+          <ReportNotice
             v-if="uploadError"
-            class="alert alert-danger"
-            role="alert"
-          >
-            {{ uploadError }}
-          </div>
+            :message="uploadError"
+          />
           <div class="mb-3">
             <TextInput
               id="egrn-date"

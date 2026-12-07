@@ -1,14 +1,16 @@
 <script setup lang="ts">
+import ReportNotice from '../components/ui/ReportNotice.vue';
+import { showNotice } from '../use/notice';
 import { computed, onMounted, ref } from 'vue';
 import { useServiceSettingsStore } from '../store/serviceSettings';
 import useApi from '../use/api';
+import { DATA_SAVED_MESSAGE } from '../messages';
 
 const settings = useServiceSettingsStore();
 const { errorText } = useApi();
 const draft = ref<boolean | null>(null);
 const loading = ref(true);
 const error = ref('');
-const notice = ref('');
 const enabled = computed({
   get: () => draft.value ?? settings.meterReadingsEnabled,
   set: (value) => { draft.value = value; },
@@ -29,12 +31,11 @@ async function load() {
 
 async function save() {
   error.value = '';
-  notice.value = '';
 
   try {
     await settings.save(enabled.value);
     draft.value = null;
-    notice.value = 'Настройки сохранены для всех пользователей.';
+    showNotice(DATA_SAVED_MESSAGE);
   } catch (cause) {
     error.value = errorText(cause);
   }
@@ -45,29 +46,24 @@ onMounted(load);
 
 <template>
   <div class="page-heading">
-    <h1>
-      Настройки
-    </h1>
+    <div>
+      <h1>
+        Настройки
+      </h1>
+      <p>
+        Общие параметры сервиса и учёта показаний.
+      </p>
+    </div>
   </div>
   <form
     class="card"
     @submit.prevent="save"
   >
     <div class="card-body">
-      <p
+      <ReportNotice
         v-if="error"
-        class="alert alert-danger"
-        role="alert"
-      >
-        {{ error }}
-      </p>
-      <p
-        v-if="notice"
-        class="alert alert-success"
-        role="status"
-      >
-        {{ notice }}
-      </p>
+        :message="error"
+      />
       <label class="form-check form-switch mb-0">
         <input
           v-model="enabled"

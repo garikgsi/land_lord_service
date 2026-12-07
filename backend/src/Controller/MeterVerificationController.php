@@ -6,6 +6,7 @@ namespace App\Controller;
 
 use App\Dto\MeterVerificationInput;
 use App\Entity\Meter;
+use App\Entity\User;
 use App\Service\MeterVerificationService;
 use Nelmio\ApiDocBundle\Attribute\Model;
 use OpenApi\Attributes as OA;
@@ -15,6 +16,7 @@ use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpKernel\Attribute\MapQueryParameter;
 use Symfony\Component\HttpKernel\Attribute\MapRequestPayload;
 use Symfony\Component\Routing\Attribute\Route;
+use Symfony\Component\Security\Http\Attribute\CurrentUser;
 use Symfony\Component\Security\Http\Attribute\IsGranted;
 
 #[Route('/api/meters/{meterId}/verifications', requirements: ['meterId' => '\\d+'])]
@@ -47,9 +49,13 @@ final class MeterVerificationController extends AbstractController
         Meter $meter,
         #[MapRequestPayload(acceptFormat: 'json')]
         MeterVerificationInput $input,
+        #[CurrentUser]
+        User $actor,
         MeterVerificationService $records
     ): JsonResponse
     {
-        return $this->json($records->present($records->add($meter, new \DateTimeImmutable($input->verificationDate), new \DateTimeImmutable($input->nextVerificationDate))), 201);
+        $record = $records->add($meter, new \DateTimeImmutable($input->verificationDate), new \DateTimeImmutable($input->nextVerificationDate), $actor);
+
+        return $this->json($records->present($record), 201);
     }
 }

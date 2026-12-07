@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ReportNotice from '../components/ui/ReportNotice.vue';
+import { showNotice } from '../use/notice';
 import EmailInput from '../components/ui/EmailInput.vue';
 import { computed, ref } from 'vue';
 import { RouterLink } from 'vue-router';
@@ -10,14 +12,12 @@ const { api, errorText } = useApi();
 const email = ref('');
 const busy = ref(false);
 const error = ref('');
-const message = ref('');
 
 const submitLabel = computed(() => (busy.value ? 'Отправляем…' : 'Отправить ссылку'));
 
 async function submit() {
   busy.value = true;
   error.value = '';
-  message.value = '';
 
   try {
     const result = await api<MessageResponse>(
@@ -26,7 +26,7 @@ async function submit() {
       false,
     );
 
-    message.value = result.message;
+    showNotice(result.message);
   } catch (e) {
     error.value = errorText(e);
   } finally {
@@ -40,20 +40,10 @@ async function submit() {
     title="Восстановление пароля"
     description="Отправим ссылку на почту вашей учётной записи."
   >
-    <div
+    <ReportNotice
       v-if="error"
-      class="alert alert-danger"
-      role="alert"
-    >
-      {{ error }}
-    </div>
-    <div
-      v-if="message"
-      class="alert alert-success"
-      role="status"
-    >
-      {{ message }}
-    </div>
+      :message="error"
+    />
     <form @submit.prevent="submit">
       <label
         class="form-label"
@@ -73,6 +63,7 @@ async function submit() {
       <button
         class="btn btn-primary w-100"
         :disabled="busy"
+        :title="submitLabel"
       >
         {{ submitLabel }}
       </button>

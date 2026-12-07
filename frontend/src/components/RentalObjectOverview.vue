@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ReportNotice from '../components/ui/ReportNotice.vue';
 import { onBeforeUnmount, onMounted, ref } from 'vue';
 import RentalObjectArea from './RentalObjectArea.vue';
 import RentalObjectFinances from './RentalObjectFinances.vue';
@@ -57,20 +58,13 @@ defineExpose({ reload });
       >
         Загрузка площади…
       </p>
-      <div
+      <ReportNotice
         v-if="error"
-        class="alert alert-danger"
-        role="alert"
-      >
-        {{ error }}
-        <button
-          type="button"
-          class="btn btn-sm ms-2"
-          @click="loadArea"
-        >
-          Повторить
-        </button>
-      </div>
+        :message="error"
+        action-label="Повторить"
+        action-title="Повторить загрузку данных о свободной площади"
+        @action="loadArea"
+      />
       <RentalObjectArea
         v-if="area"
         :area="area"

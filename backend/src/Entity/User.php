@@ -14,6 +14,7 @@ use Symfony\Component\Serializer\Attribute\Ignore;
 
 #[ORM\Entity(repositoryClass: UserRepository::class)]
 #[ORM\Table(name: 'users')]
+#[ORM\UniqueConstraint(name: 'uniq_users_avatar_file', columns: ['avatar_file_id'])]
 class User implements UserInterface, PasswordAuthenticatedUserInterface
 {
     public const EMAIL_MAX_LENGTH = 254;
@@ -49,8 +50,9 @@ class User implements UserInterface, PasswordAuthenticatedUserInterface
     #[ORM\Column(length: self::POSITION_MAX_LENGTH, nullable: true)]
     private ?string $position = null;
 
-    #[ORM\Column(length: 80, nullable: true)]
-    private ?string $avatar = null;
+    #[ORM\OneToOne]
+    #[ORM\JoinColumn(name: 'avatar_file_id', onDelete: 'SET NULL')]
+    private ?Fileable $avatar = null;
 
     #[ORM\Column]
     private bool $blocked = false;
@@ -173,12 +175,12 @@ class User implements UserInterface, PasswordAuthenticatedUserInterface
         $this->position = null === $position || '' === trim($position) ? null : trim($position);
     }
 
-    public function getAvatar(): ?string
+    public function getAvatar(): ?Fileable
     {
         return $this->avatar;
     }
 
-    public function setAvatar(?string $avatar): void
+    public function setAvatar(?Fileable $avatar): void
     {
         $this->avatar = $avatar;
     }

@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { DATA_SAVED_MESSAGE } from '../messages';
+import { showNotice } from '../use/notice';
+import ReportNotice from '../components/ui/ReportNotice.vue';
 import ModalFormActions from './ui/ModalFormActions.vue';
 import { computed, ref } from 'vue';
 import ReferenceSelect from './ui/ReferenceSelect.vue';
@@ -36,6 +39,7 @@ async function save() {
     );
 
     saving.value = false;
+    showNotice(DATA_SAVED_MESSAGE);
     emit('saved', record);
   } catch (e) {
     error.value = errorText(e);
@@ -58,13 +62,10 @@ defineExpose({ saving, dirty });
     @submit.prevent="save"
   >
     <div class="modal-body">
-      <div
+      <ReportNotice
         v-if="error"
-        class="alert alert-danger"
-        role="alert"
-      >
-        {{ error }}
-      </div>
+        :message="error"
+      />
       <ReferenceSelect
         v-if="!utilityId"
         id="object-provider-create-unity"

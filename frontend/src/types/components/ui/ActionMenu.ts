@@ -11,6 +11,8 @@ export interface ActionMenuItem<T extends string> {
 
 export interface ActionMenuProps<T extends string> {
   label: string;
+  title?: string;
+  variant: 'primary' | 'info' | 'outline-secondary';
   items: readonly ActionMenuItem<T>[];
   disabled?: boolean;
   floating?: boolean;

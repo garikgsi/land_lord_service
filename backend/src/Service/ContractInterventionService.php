@@ -11,6 +11,8 @@ use Doctrine\ORM\EntityManagerInterface;
 
 final readonly class ContractInterventionService
 {
+    private const UPCOMING_DAYS = 45;
+
     public function __construct(private EntityManagerInterface $em)
     {
     }
@@ -18,6 +20,100 @@ final readonly class ContractInterventionService
     public function list(ContractInterventionListQuery $input, ?\DateTimeImmutable $today = null, bool $paginate = true): array
     {
         $today ??= new \DateTimeImmutable('today', new \DateTimeZone('Europe/Moscow'));
+        [$source, $from, $params] = $this->interventionSelection($input);
+        if ($input->upcomingOnly) {
+            $from .= ' AND intervention_date BETWEEN :today AND :through';
+            $params['today'] = $today->format('Y-m-d');
+            $params['through'] = $today->modify('+'.self::UPCOMING_DAYS.' days')->format('Y-m-d');
+        }
+
+        $connection = $this->em->getConnection();
+        $total = $paginate ? (int) $connection->fetchOne($source.' SELECT COUNT(*)'.$from, $params) : null;
+        $order = ListSort::sql($input->sort, [
+            'interventionDate' => 'intervention_date', 'reason' => 'reason', 'contractNum' => 'LOWER(contract_num)',
+            'object' => 'LOWER(object_name)', 'space' => 'LOWER(space_name)',
+            'partyLabel' => 'LOWER(COALESCE(renter_name, provider_name))',
+        ], 'intervention_date ASC, contract_id DESC, contract_type ASC, reason ASC');
+        $sql = $source.' SELECT e.*, (SELECT color FROM entity_colors WHERE entity_type = :owner_type AND entity_id = e.land_lord_id) AS object_color'.$from.' ORDER BY '.$order;
+        $parameters = [...$params, 'owner_type' => LandLord::colorType()];
+        if ($paginate) {
+            $sql .= ' LIMIT 20 OFFSET :offset';
+            $parameters['offset'] = ($input->page - 1) * 20;
+        }
+        $records = $connection->fetchAllAssociative($sql, $parameters);
+        $items = array_map(static fn (array $record): array => [
+            'id' => $record['contract_type'].'-'.$record['contract_id'].'-'.$record['reason'], 'contractId' => (int) $record['contract_id'],
+            'contractType' => $record['contract_type'],
+            'isSigned' => null === $record['is_signed'] ? null : 1 === (int) $record['is_signed'],
+            'contractNum' => $record['contract_num'], 'interventionDate' => $record['intervention_date'],
+            'reason' => $record['reason'], 'overdue' => $record['intervention_date'] < $today->format('Y-m-d'),
+            'object' => ['id' => (int) $record['object_id'], 'name' => $record['object_name'], 'color' => $record['object_color']],
+            'space' => null === $record['space_id'] ? null : ['id' => (int) $record['space_id'], 'name' => $record['space_name']],
+            'renter' => null === $record['renter_id'] ? null : ['id' => (int) $record['renter_id'], 'name' => $record['renter_name']],
+            'unityProvider' => null === $record['provider_id'] ? null : ['id' => (int) $record['provider_id'], 'name' => $record['provider_name']],
+        ], $records);
+
+        return ['items' => $items, 'total' => $total ?? count($items), 'page' => $input->page, 'pageSize' => 20];
+    }
+
+    public function summary(ContractInterventionListQuery $input, ?\DateTimeImmutable $today = null): array
+    {
+        $today ??= new \DateTimeImmutable('today', new \DateTimeZone('Europe/Moscow'));
+        $through = $today->modify('+'.self::UPCOMING_DAYS.' days');
+        $todayDate = $today->format('Y-m-d');
+        $throughDate = $through->format('Y-m-d');
+        [$source, $from, $params] = $this->interventionSelection($input);
+        $rows = $this->em->getConnection()->fetchAllAssociative(
+            $source.<<<SQL
+                SELECT reason,
+                       CASE WHEN intervention_date >= :today
+                            THEN date_trunc('week', intervention_date)::date END AS week,
+                       MIN(intervention_date) AS next_date,
+                       COUNT(*) AS total
+                $from AND intervention_date <= :through
+                GROUP BY reason, week
+                ORDER BY week
+                SQL,
+            [...$params, 'today' => $todayDate, 'through' => $throughDate],
+        );
+
+        $weeks = [];
+        for ($week = $today->modify('monday this week'); $week <= $through; $week = $week->modify('+1 week')) {
+            $weeks[$week->format('Y-m-d')] = [
+                'start' => max($week, $today)->format('Y-m-d'),
+                'end' => min($week->modify('+6 days'), $through)->format('Y-m-d'),
+                'expiry' => 0,
+                'indexation' => 0,
+            ];
+        }
+
+        $upcoming = $overdue = ['expiry' => 0, 'indexation' => 0];
+        $next = ['expiry' => null, 'indexation' => null];
+        foreach ($rows as $row) {
+            $reason = $row['reason'];
+            $count = (int) $row['total'];
+            if (null === $row['week']) {
+                $overdue[$reason] = $count;
+                continue;
+            }
+
+            $weeks[$row['week']][$reason] = $count;
+            $upcoming[$reason] += $count;
+            $next[$reason] ??= $row['next_date'];
+        }
+
+        return [
+            'from' => $todayDate,
+            'through' => $throughDate,
+            'upcoming' => $upcoming,
+            'overdue' => $overdue,
+            'next' => $next,
+            'weeks' => array_values($weeks),
+        ];
+    }
+
+    private function interventionSelection(ContractInterventionListQuery $input): array
+    {
         $source = $this->source().<<<'SQL'
             , intervention_records AS (
                 SELECT 'rental' AS contract_type, CASE WHEN is_signed THEN 1 ELSE 0 END AS is_signed, contract_id, contract_num, intervention_date, reason,
@@ -49,39 +145,8 @@ final readonly class ContractInterventionService
             $from .= ' AND contract_type = :contract_type';
             $params['contract_type'] = $input->contractType;
         }
-        if ($input->upcomingOnly) {
-            $from .= ' AND intervention_date BETWEEN :today AND :through';
-            $params['today'] = $today->format('Y-m-d');
-            $params['through'] = $today->modify('+45 days')->format('Y-m-d');
-        }
 
-        $connection = $this->em->getConnection();
-        $total = $paginate ? (int) $connection->fetchOne($source.' SELECT COUNT(*)'.$from, $params) : null;
-        $order = ListSort::sql($input->sort, [
-            'interventionDate' => 'intervention_date', 'reason' => 'reason', 'contractNum' => 'LOWER(contract_num)',
-            'object' => 'LOWER(object_name)', 'space' => 'LOWER(space_name)',
-            'partyLabel' => 'LOWER(COALESCE(renter_name, provider_name))',
-        ], 'intervention_date ASC, contract_id DESC, contract_type ASC, reason ASC');
-        $sql = $source.' SELECT e.*, (SELECT color FROM entity_colors WHERE entity_type = :owner_type AND entity_id = e.land_lord_id) AS object_color'.$from.' ORDER BY '.$order;
-        $parameters = [...$params, 'owner_type' => LandLord::colorType()];
-        if ($paginate) {
-            $sql .= ' LIMIT 20 OFFSET :offset';
-            $parameters['offset'] = ($input->page - 1) * 20;
-        }
-        $records = $connection->fetchAllAssociative($sql, $parameters);
-        $items = array_map(static fn (array $record): array => [
-            'id' => $record['contract_type'].'-'.$record['contract_id'].'-'.$record['reason'], 'contractId' => (int) $record['contract_id'],
-            'contractType' => $record['contract_type'],
-            'isSigned' => null === $record['is_signed'] ? null : 1 === (int) $record['is_signed'],
-            'contractNum' => $record['contract_num'], 'interventionDate' => $record['intervention_date'],
-            'reason' => $record['reason'], 'overdue' => $record['intervention_date'] < $today->format('Y-m-d'),
-            'object' => ['id' => (int) $record['object_id'], 'name' => $record['object_name'], 'color' => $record['object_color']],
-            'space' => null === $record['space_id'] ? null : ['id' => (int) $record['space_id'], 'name' => $record['space_name']],
-            'renter' => null === $record['renter_id'] ? null : ['id' => (int) $record['renter_id'], 'name' => $record['renter_name']],
-            'unityProvider' => null === $record['provider_id'] ? null : ['id' => (int) $record['provider_id'], 'name' => $record['provider_name']],
-        ], $records);
-
-        return ['items' => $items, 'total' => $total ?? count($items), 'page' => $input->page, 'pageSize' => 20];
+        return [$source, $from, $params];
     }
 
     public function contractPageForObject(int $objectId, int $page, ?string $sort = null): array

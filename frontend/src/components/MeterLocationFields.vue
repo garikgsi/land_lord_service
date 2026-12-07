@@ -104,6 +104,7 @@ function spaceChanged(id: number | null) {
         type="button"
         class="btn btn-sm mt-2"
         @click="model.objectUnityProviderId = null"
+        title="Отвязать прибор от договора поставщика"
       >
         Убрать привязку
       </button>

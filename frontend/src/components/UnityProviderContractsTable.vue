@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ReportNotice from '../components/ui/ReportNotice.vue';
 import { useServerTableSort } from '../use/tableSort';
 import { providerContractExpiry } from '../use/providerContractExpiry';
 import useCreateNavigation from '../use/createNavigation';
@@ -18,8 +19,8 @@ import ContractDetailsModal from './ContractDetailsModal.vue';
 import type { SelectOption } from '../types/components/ui/SelectInput';
 import type { FormState } from '../types/components/FormState';
 import type { Meter } from '../types/models/Meter';
-import { IconPlus } from '@tabler/icons-vue';
 import DataTable from './ui/DataTable.vue';
+import DataTableFilters from './ui/DataTableFilters.vue';
 import useApi from '../use/api';
 import { useAuthStore } from '../store/auth';
 import { useServiceSettingsStore } from '../store/serviceSettings';
@@ -29,7 +30,7 @@ import type {
   UnityProviderContractRow,
   UnityProviderContractsTableProps,
 } from '../types/components/LegalDashboard';
-import type { TableColumn } from '../types/components/ui/DataTable';
+import type { TableColumn, TableCreateAction } from '../types/components/ui/DataTable';
 
 const { fromTable } = useCreateNavigation();
 const props = defineProps<UnityProviderContractsTableProps>();
@@ -203,23 +204,23 @@ async function load(value = page.value) {
 onMounted(() => load());
 onBeforeUnmount(() => controller?.abort());
 onBeforeRouteLeave(() => !auth.user || !readingModal.value?.saving);
+
+const createAction = computed<TableCreateAction | undefined>(() => auth.canManageRentalRegistry && !props.dashboard ? {
+  label: 'Добавить договор поставщика',
+  to: createRoute.value,
+} : undefined);
 </script>
 
 <template>
-  <div
+  <ReportNotice
     v-if="error"
-    class="alert alert-danger m-3"
-    role="alert"
-  >
-    {{ error }}
-    <button
-      class="btn ms-2"
-      @click="load()"
-    >
-      Повторить
-    </button>
-  </div>
+    :message="error"
+    action-label="Повторить"
+    action-title="Повторить загрузку коммунальных договоров"
+    @action="load()"
+  />
   <DataTable
+    :create-action="createAction"
     v-model:show-deleted="showDeleted"
     @visibility-changed="load(1)"
     @restored="load()"
@@ -228,6 +229,7 @@ onBeforeRouteLeave(() => !auth.user || !readingModal.value?.saving);
     :rows="rows"
     :columns="columns"
     caption="Договоры коммунальных поставщиков"
+    hide-heading
     :loading="loading"
     :error="!!error"
     :page="page"
@@ -238,98 +240,78 @@ onBeforeRouteLeave(() => !auth.user || !readingModal.value?.saving);
     @page-change="load"
     @sort-change="changeSort"
   >
-    <template #header>
-      <div class="w-100">
-        <h2
-          class="card-title"
-          :class="{ 'mb-3': dashboard }"
-        >
-          Договоры коммунальных поставщиков
-        </h2>
-        <div
-          v-if="dashboard"
-          class="row g-2"
-        >
-          <div class="col-12 col-md-6 col-xl-3">
-            <ReferenceSelect
-              id="dashboard-provider-filter"
-              v-model="providerId"
-              label="Поставщик"
-              endpoint="/api/unity-providers"
-              placeholder="Все поставщики"
-              :allow-create="false"
-              :required="false"
-              :validate-on-blur="false"
-              @update:model-value="load(1)"
-            />
-          </div>
-          <div class="col-12 col-md-6 col-xl-3">
-            <ReferenceSelect
-              id="dashboard-unity-filter"
-              v-model="unityId"
-              label="Коммуникация"
-              endpoint="/api/unities"
-              placeholder="Все коммуникации"
-              :allow-create="false"
-              :required="false"
-              :validate-on-blur="false"
-              @update:model-value="load(1)"
-            />
-          </div>
-          <div class="col-12 col-md-6 col-xl-3">
-            <label
-              for="dashboard-status-filter"
-              class="form-label"
-            >
-              Статус
-            </label>
-            <SelectInput
-              id="dashboard-status-filter"
-              v-model="status"
-              label="Статус договора"
-              :options="statusOptions"
-              @update:model-value="load(1)"
-            />
-          </div>
-          <div class="col-12 col-md-6 col-xl-3 supplier-contract-meter-filter">
-            <label class="form-check form-switch mb-0">
-              <input
-                v-model="withMeters"
-                type="checkbox"
-                role="switch"
-                class="form-check-input"
-                @change="load(1)"
-              />
-              <span class="form-check-label">
-                Со счетчиком
-              </span>
-            </label>
-          </div>
-        </div>
-        <button
-          v-if="dashboard && filtered"
-          type="button"
-          class="btn btn-sm mt-2"
-          @click="resetFilters"
-        >
-          Сбросить фильтры
-        </button>
-      </div>
+    <template
+      v-if="dashboard"
+      #header
+    >
+      <h2 class="card-title">
+        Договоры коммунальных поставщиков
+      </h2>
     </template>
     <template
-      v-if="auth.canManageRentalRegistry && !dashboard"
-      #actions
+      v-if="dashboard"
+      #filters
     >
-      <RouterLink
-        :to="createRoute"
-        class="btn btn-primary list-add-button"
-        aria-label="Добавить договор поставщика"
+      <DataTableFilters
+        :reset="filtered"
+        @reset="resetFilters"
       >
-        <IconPlus :size="18" />
-        <span class="list-add-label">
-          Добавить
-        </span>
-      </RouterLink>
+        <div class="col-12 col-lg-3">
+          <ReferenceSelect
+            id="dashboard-provider-filter"
+            v-model="providerId"
+            label="Поставщик"
+            endpoint="/api/unity-providers"
+            placeholder="Все поставщики"
+            :allow-create="false"
+            :required="false"
+            :validate-on-blur="false"
+            @update:model-value="load(1)"
+          />
+        </div>
+        <div class="col-12 col-lg-3">
+          <ReferenceSelect
+            id="dashboard-unity-filter"
+            v-model="unityId"
+            label="Коммуникация"
+            endpoint="/api/unities"
+            placeholder="Все коммуникации"
+            :allow-create="false"
+            :required="false"
+            :validate-on-blur="false"
+            @update:model-value="load(1)"
+          />
+        </div>
+        <div class="col-12 col-lg-3">
+          <label
+            for="dashboard-status-filter"
+            class="form-label"
+          >
+            Статус
+          </label>
+          <SelectInput
+            id="dashboard-status-filter"
+            v-model="status"
+            label="Статус договора"
+            :options="statusOptions"
+            @update:model-value="load(1)"
+          />
+        </div>
+        <div class="col-12 col-lg-3">
+          <label class="form-check form-switch">
+            <input
+              v-model="withMeters"
+              type="checkbox"
+              role="switch"
+              class="form-check-input"
+              @change="load(1)"
+            />
+            <span class="form-check-label">
+              Со счетчиком
+            </span>
+          </label>
+        </div>
+      </DataTableFilters>
     </template>
     <template #cell="{ row, column }">
       <Badge
@@ -394,7 +376,8 @@ onBeforeRouteLeave(() => !auth.user || !readingModal.value?.saving);
           <button
             v-if="dashboard && auth.canEditMeterReadings"
             type="button"
-            class="btn btn-sm"
+            class="btn btn-outline-secondary btn-sm"
+            title="Внести показания этого счётчика"
             @click.stop="readingMeter = meter"
           >
             Показания
@@ -446,17 +429,3 @@ onBeforeRouteLeave(() => !auth.user || !readingModal.value?.saving);
     @saved="readingCreated"
   />
 </template>
-
-<style scoped>
-.supplier-contract-meter-filter {
-  display: flex;
-  align-items: center;
-  min-height: 2.5rem;
-}
-
-@media (min-width: 768px) {
-  .supplier-contract-meter-filter {
-    padding-top: 1.75rem;
-  }
-}
-</style>

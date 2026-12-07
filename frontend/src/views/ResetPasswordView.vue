@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ReportNotice from '../components/ui/ReportNotice.vue';
 import { computed, ref } from 'vue';
 import { RouterLink, useRoute, useRouter } from 'vue-router';
 import AuthCard from '../components/AuthCard.vue';
@@ -56,20 +57,15 @@ async function submit() {
     title="Новый пароль"
     description="Задайте пароль длиной от 10 символов."
   >
-    <div
+    <ReportNotice
       v-if="!token"
-      class="alert alert-warning"
-      role="alert"
-    >
-      Ссылка восстановления недействительна. Запросите новую.
-    </div>
-    <div
+      tone="warning"
+      message="Ссылка восстановления недействительна. Запросите новую."
+    />
+    <ReportNotice
       v-if="error"
-      class="alert alert-danger"
-      role="alert"
-    >
-      {{ error }}
-    </div>
+      :message="error"
+    />
     <form
       v-if="token"
       @submit.prevent="submit"
@@ -111,6 +107,7 @@ async function submit() {
       <button
         class="btn btn-primary w-100"
         :disabled="busy"
+        :title="submitLabel"
       >
         {{ submitLabel }}
       </button>

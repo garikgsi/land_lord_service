@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ReportNotice from '../components/ui/ReportNotice.vue';
 import EmailInput from '../components/ui/EmailInput.vue';
 import { computed, ref } from 'vue';
 import { useRoute, useRouter, RouterLink } from 'vue-router';
@@ -59,34 +60,25 @@ async function submit() {
     title="Вход в систему"
     description="Введите рабочую почту и пароль."
   >
-    <div
+    <ReportNotice
       v-if="route.query.activated === '1'"
-      class="alert alert-success"
-      role="status"
-    >
-      Учётная запись активирована. Войдите с новым паролем.
-    </div>
-    <div
+      tone="success"
+      message="Учётная запись активирована. Войдите с новым паролем."
+    />
+    <ReportNotice
       v-if="route.query.reset === '1'"
-      class="alert alert-success"
-      role="status"
-    >
-      Пароль изменён. Войдите с новым паролем.
-    </div>
-    <div
+      tone="success"
+      message="Пароль изменён. Войдите с новым паролем."
+    />
+    <ReportNotice
       v-if="route.query.expired === '1'"
-      class="alert alert-info"
-      role="status"
-    >
-      Сеанс завершён. Войдите снова.
-    </div>
-    <div
+      tone="info"
+      message="Сеанс завершён. Войдите снова."
+    />
+    <ReportNotice
       v-if="error"
-      class="alert alert-danger"
-      role="alert"
-    >
-      {{ error }}
-    </div>
+      :message="error"
+    />
     <form @submit.prevent="submit">
       <label
         class="form-label"
@@ -124,6 +116,7 @@ async function submit() {
           type="button"
           class="btn"
           :aria-pressed="visible"
+          :title="visibilityLabel"
           @click="visible = !visible"
         >
           {{ visibilityLabel }}
@@ -138,6 +131,7 @@ async function submit() {
       <button
         class="btn btn-primary w-100"
         :disabled="busy"
+        :title="submitLabel"
       >
         {{ submitLabel }}
       </button>

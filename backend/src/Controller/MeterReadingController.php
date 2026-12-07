@@ -9,6 +9,7 @@ use App\Dto\MeterReadingPreviousQuery;
 use App\Dto\RegistryListQuery;
 use App\Entity\Meter;
 use App\Entity\MeterReading;
+use App\Entity\User;
 use App\Service\MeterReadingService;
 use Nelmio\ApiDocBundle\Attribute\Model;
 use OpenApi\Attributes as OA;
@@ -18,6 +19,7 @@ use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpKernel\Attribute\MapQueryString;
 use Symfony\Component\HttpKernel\Attribute\MapRequestPayload;
 use Symfony\Component\Routing\Attribute\Route;
+use Symfony\Component\Security\Http\Attribute\CurrentUser;
 use Symfony\Component\Security\Http\Attribute\IsGranted;
 
 #[Route('/api/meters/{meterId}/readings', requirements: ['meterId' => '\\d+'])]
@@ -64,10 +66,12 @@ final class MeterReadingController extends AbstractController
         Meter $meter,
         #[MapRequestPayload(acceptFormat: 'json')]
         MeterReadingInput $input,
+        #[CurrentUser]
+        User $actor,
         MeterReadingService $records
     ): JsonResponse
     {
-        return $this->json($records->present($records->save($meter, $input)), 201);
+        return $this->json($records->present($records->save($meter, $input, actor: $actor)), 201);
     }
 
     #[Route('/{id}', requirements: ['id' => '\\d+'], methods: ['GET'])]
@@ -101,9 +105,11 @@ final class MeterReadingController extends AbstractController
         MeterReading $record,
         #[MapRequestPayload(acceptFormat: 'json')]
         MeterReadingInput $input,
+        #[CurrentUser]
+        User $actor,
         MeterReadingService $records
     ): JsonResponse
     {
-        return $this->json($records->present($records->save($meter, $input, $record)));
+        return $this->json($records->present($records->save($meter, $input, $record, $actor)));
     }
 }

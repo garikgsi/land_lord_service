@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ReportNotice from '../components/ui/ReportNotice.vue';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import useApexChartView from '../use/apexChartView';
 import useApi from '../use/api';
@@ -103,34 +104,20 @@ defineExpose({ reload });
     >
       Загрузка начислений и оплат…
     </p>
-    <div
+    <ReportNotice
       v-if="error"
-      class="alert alert-danger"
-      role="alert"
-    >
-      {{ error }}
-      <button
-        type="button"
-        class="btn btn-sm ms-2"
-        @click="reload"
-      >
-        Повторить
-      </button>
-    </div>
-    <div
+      :message="error"
+      action-label="Повторить"
+      action-title="Повторить загрузку данных о финансах объекта"
+      @action="reload"
+    />
+    <ReportNotice
       v-if="chartError"
-      class="text-danger small"
-      role="alert"
-    >
-      {{ chartError }}
-      <button
-        type="button"
-        class="btn btn-sm ms-2"
-        @click="initialize"
-      >
-        Повторить
-      </button>
-    </div>
+      :message="chartError"
+      action-label="Повторить"
+      action-title="Повторить загрузку данных о финансах объекта"
+      @action="initialize"
+    />
     <div class="object-finance-chart-scroll">
       <div
         ref="element"

@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { DATA_SAVED_MESSAGE } from '../messages';
+import { showNotice } from '../use/notice';
+import ReportNotice from '../components/ui/ReportNotice.vue';
 import ModalFormActions from './ui/ModalFormActions.vue';
 import FormBackButton from './ui/FormBackButton.vue';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
@@ -137,6 +140,7 @@ async function save() {
     });
 
     saving.value = false;
+    showNotice(DATA_SAVED_MESSAGE);
     emit('saved', reading);
   } catch (e) {
     error.value = errorText(e);
@@ -158,40 +162,27 @@ defineExpose({ saving, dirty });
     @submit.prevent="save"
   >
     <div :class="bodyClass">
-      <div
-        v-if="monthWarning"
-        class="alert alert-warning"
-        role="alert"
-      >
-        {{ monthWarning }}
-      </div>
+      <ReportNotice
+        tone="warning"
+        :message="monthWarning"
+      />
       <Badge
         class="mb-3"
         wrap
       >
         {{ meter.name }}
       </Badge>
-      <div
+      <ReportNotice
         v-if="error"
-        class="alert alert-danger"
-        role="alert"
-      >
-        {{ error }}
-      </div>
-      <div
+        :message="error"
+      />
+      <ReportNotice
         v-if="previousError"
-        class="alert alert-danger"
-        role="alert"
-      >
-        {{ previousError }}
-        <button
-          type="button"
-          class="btn btn-sm ms-2"
-          @click="loadPrevious"
-        >
-          Повторить
-        </button>
-      </div>
+        :message="previousError"
+        action-label="Повторить"
+        action-title="Повторить загрузку предыдущего показания"
+        @action="loadPrevious"
+      />
       <div class="row g-3">
         <div class="col-12">
           <TextInput
@@ -253,6 +244,7 @@ defineExpose({ saving, dirty });
         type="submit"
         class="btn btn-primary"
         :disabled="!canSave"
+        :title="saveLabel"
       >
         {{ saveLabel }}
       </button>

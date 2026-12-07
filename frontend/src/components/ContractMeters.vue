@@ -1,9 +1,8 @@
 <script setup lang="ts">
+import ReportNotice from '../components/ui/ReportNotice.vue';
 import { useServerTableSort } from '../use/tableSort';
 import useCreateNavigation from '../use/createNavigation';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import { RouterLink } from 'vue-router';
-import { IconPlus } from '@tabler/icons-vue';
 import Badge from './ui/Badge.vue';
 import DataTable from './ui/DataTable.vue';
 import ActionMenu from './ui/ActionMenu.vue';
@@ -23,7 +22,7 @@ import type { FormState } from '../types/components/FormState';
 import type { Meter } from '../types/models/Meter';
 import type { RegistryList } from '../types/api/Registry';
 import type { ActionMenuItem } from '../types/components/ui/ActionMenu';
-import type { TableColumn } from '../types/components/ui/DataTable';
+import type { TableColumn, TableCreateAction } from '../types/components/ui/DataTable';
 
 const { fromTable } = useCreateNavigation();
 const props = defineProps<ContractMetersProps>();
@@ -143,27 +142,28 @@ async function readingCreated() {
 onMounted(load);
 onBeforeUnmount(() => controller?.abort());
 defineExpose({ saving });
+
+const createAction = computed<TableCreateAction | undefined>(() => auth.canInstallMeters ? {
+  label: 'Добавить счётчик к договору',
+  to: createRoute.value,
+  variant: 'secondary',
+} : undefined);
 </script>
 
 <template>
-  <div
+  <ReportNotice
     v-if="error"
-    class="alert alert-danger m-3"
-    role="alert"
-  >
-    {{ error }}
-    <button
-      type="button"
-      class="btn ms-2"
-      @click="load"
-    >
-      Повторить
-    </button>
-  </div>
+    :message="error"
+    action-label="Повторить"
+    action-title="Повторить загрузку счётчиков договора"
+    @action="load"
+  />
   <DataTable
+    :create-action="createAction"
     :rows="rows"
     :columns="columns"
     caption="Счетчики"
+    hide-heading
     empty-text="Установленных счетчиков нет."
     :loading="loading"
     :error="!!error"
@@ -173,27 +173,13 @@ defineExpose({ saving });
     @sort-change="changeSort"
   >
     <template
-      v-if="auth.canInstallMeters"
-      #actions
-    >
-      <RouterLink
-        :to="createRoute"
-        class="btn btn-primary list-add-button"
-        title="Добавить"
-        aria-label="Добавить счетчик"
-      >
-        <IconPlus :size="18" />
-        <span class="list-add-label">
-          Добавить
-        </span>
-      </RouterLink>
-    </template>
-    <template
       v-if="actions.length"
       #rowActions="{ row }"
     >
       <ActionMenu
         label="Действия"
+        title="Открыть действия с этим счётчиком"
+        variant="outline-secondary"
         :items="actions"
         floating
         :disabled="saving || loading"

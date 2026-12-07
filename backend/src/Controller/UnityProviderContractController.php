@@ -8,6 +8,7 @@ use App\Dto\UnityProviderContractInput;
 use App\Dto\UnityProviderContractListQuery;
 use App\Entity\RentalObject;
 use App\Entity\UnityProviderContract;
+use App\Entity\User;
 use App\Service\RegistryRestoration;
 use App\Service\UnityProviderContractService;
 use Nelmio\ApiDocBundle\Attribute\Model;
@@ -19,6 +20,7 @@ use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Attribute\MapQueryString;
 use Symfony\Component\HttpKernel\Attribute\MapRequestPayload;
 use Symfony\Component\Routing\Attribute\Route;
+use Symfony\Component\Security\Http\Attribute\CurrentUser;
 use Symfony\Component\Security\Http\Attribute\IsGranted;
 
 #[OA\Tag(name: 'Договоры коммунальных поставщиков')]
@@ -98,6 +100,8 @@ final class UnityProviderContractController extends AbstractController
         UnityProviderContract $contract,
         #[MapRequestPayload(acceptFormat: 'json')]
         UnityProviderContractInput $input,
+        #[CurrentUser]
+        User $actor,
         UnityProviderContractService $contracts
     ): JsonResponse
     {
@@ -105,7 +109,7 @@ final class UnityProviderContractController extends AbstractController
             $this->denyAccessUnlessGranted('METER_INSTALL');
         }
 
-        return $this->json($contracts->present($contracts->save($input, $contract)));
+        return $this->json($contracts->present($contracts->save($input, $contract, $actor)));
     }
 
     #[Route('/api/unity-provider-contracts/{id}', requirements: ['id' => '\\d+'], methods: ['DELETE'])]
@@ -118,11 +122,11 @@ final class UnityProviderContractController extends AbstractController
         #[MapEntity(id: 'id')]
         UnityProviderContract $record,
         UnityProviderContractService $records
-    ): \Symfony\Component\HttpFoundation\Response
+    ): Response
     {
         $records->remove($record);
 
-        return new \Symfony\Component\HttpFoundation\Response(status: 204);
+        return new Response(status: 204);
     }
 
     #[Route('/api/unity-provider-contracts/{id}/restore', requirements: ['id' => '\d+'], methods: ['POST'])]

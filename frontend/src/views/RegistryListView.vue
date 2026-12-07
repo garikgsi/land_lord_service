@@ -1,12 +1,12 @@
 <script setup lang="ts">
+import ReportNotice from '../components/ui/ReportNotice.vue';
 import { useServerTableSort } from '../use/tableSort';
 import useCreateNavigation from '../use/createNavigation';
 import Badge from '../components/ui/Badge.vue';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import { RouterLink } from 'vue-router';
-import { IconPlus } from '@tabler/icons-vue';
 import DataTable from '../components/ui/DataTable.vue';
-import type { TableColumn } from '../types/components/ui/DataTable';
+import DataTableFilters from '../components/ui/DataTableFilters.vue';
+import type { TableCreateAction, TableColumn } from '../types/components/ui/DataTable';
 import useApi from '../use/api';
 import { colorPalette, entityColor } from '../store/colors';
 import { useAuthStore } from '../store/auth';
@@ -142,6 +142,11 @@ onBeforeUnmount(() => {
   controller?.abort();
   clearTimeout(timer);
 });
+
+const createAction = computed<TableCreateAction | undefined>(() => auth.canManageRentalRegistry ? {
+  label: addLabel.value,
+  to: fromTable(basePath.value + '/new'),
+} : undefined);
 </script>
 
 <template>
@@ -155,21 +160,16 @@ onBeforeUnmount(() => {
       </p>
     </div>
   </div>
-  <div
+  <ReportNotice
     v-if="error"
-    class="alert alert-danger"
-    role="alert"
-  >
-    {{ error }}
-    <button
-      class="btn btn-sm ms-2"
-      @click="load"
-    >
-      Повторить
-    </button>
-  </div>
+    :message="error"
+    action-label="Повторить"
+    action-title="Повторить загрузку записей реестра"
+    @action="load"
+  />
   <section class="card">
     <DataTable
+      :create-action="createAction"
       v-model:show-deleted="showDeleted"
       @visibility-changed="changePage(1)"
       @restored="load()"
@@ -188,38 +188,27 @@ onBeforeUnmount(() => {
       @page-change="changePage"
       @sort-change="changeSort"
     >
-      <template #header>
-        <label
-          class="visually-hidden"
-          for="registry-search"
-        >
-          Поиск
-        </label>
-        <input
-          id="registry-search"
-          v-model="query"
-          type="search"
-          class="form-control"
-          :placeholder="searchLabel"
-          maxlength="120"
-          @input="searchChanged"
-        />
-      </template>
-      <template
-        v-if="auth.canManageRentalRegistry"
-        #actions
-      >
-        <RouterLink
-          class="btn btn-primary list-add-button"
-          :aria-label="addLabel"
-          :title="addLabel"
-          :to="fromTable(basePath + '/new')"
-        >
-          <IconPlus :size="18" />
-          <span class="list-add-label">
-            Добавить
-          </span>
-        </RouterLink>
+      <template #filters>
+        <DataTableFilters>
+          <div class="col-12 col-lg-3">
+            <label
+              class="form-label"
+              for="registry-search"
+            >
+              Поиск
+            </label>
+            <input
+              id="registry-search"
+              v-model="query"
+              type="search"
+              title="Поиск"
+              class="form-control"
+              :placeholder="searchLabel"
+              maxlength="120"
+              @input="searchChanged"
+            />
+          </div>
+        </DataTableFilters>
       </template>
       <template #cell="{ row, column }">
         <template v-if="column.key === 'name'">

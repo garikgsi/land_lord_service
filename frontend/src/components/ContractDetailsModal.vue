@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ReportNotice from '../components/ui/ReportNotice.vue';
 import useCreateNavigation from '../use/createNavigation';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { RouterLink } from 'vue-router';
@@ -71,20 +72,13 @@ onBeforeUnmount(() => controller?.abort());
       >
         Загрузка…
       </p>
-      <div
+      <ReportNotice
         v-if="error"
-        class="alert alert-danger"
-        role="alert"
-      >
-        {{ error }}
-        <button
-          type="button"
-          class="btn ms-2"
-          @click="load"
-        >
-          Повторить
-        </button>
-      </div>
+        :message="error"
+        action-label="Повторить"
+        action-title="Повторить загрузку данных договора"
+        @action="load"
+      />
       <ContractDetails
         v-if="rental"
         :contract="rental"

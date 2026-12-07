@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ReportNotice from '../components/ui/ReportNotice.vue';
+import { showNotice } from '../use/notice';
 import ObjectEgrnFiles from '../components/ObjectEgrnFiles.vue';
 import FormBackButton from '../components/ui/FormBackButton.vue';
 import useCreateNavigation from '../use/createNavigation';
@@ -21,6 +23,7 @@ import type { RentalObjectDraft } from '../types/forms/RentalObject';
 import type { RentalObject } from '../types/models/RentalObject';
 import type { LandLord } from '../types/models/LandLord';
 import type { RegistryProps, RentalObjectTab } from '../types/components/Registry';
+import { DATA_SAVED_MESSAGE } from '../messages';
 
 const { returnAfterCreate, returnAfterSave } = useCreateNavigation();
 const props = defineProps<RegistryProps>();
@@ -77,7 +80,6 @@ const record = ref<RentalObject | LandLord | null>(null);
 const loading = ref(true);
 const loadError = ref('');
 const error = ref('');
-const notice = ref('');
 const saving = ref(false);
 const original = ref('');
 const serverErrors = ref<ApiErrors>({});
@@ -150,7 +152,6 @@ async function tabKeydown(event: KeyboardEvent) {
 
 function clearServerErrors() {
   serverErrors.value = {};
-  notice.value = '';
 }
 
 async function load() {
@@ -205,6 +206,7 @@ async function save() {
       },
     );
 
+    showNotice(DATA_SAVED_MESSAGE);
     original.value = JSON.stringify(payload.value);
 
     if (creating.value) {
@@ -215,7 +217,6 @@ async function save() {
     }
 
     record.value = result;
-    notice.value = 'Изменения сохранены.';
     void objectOverview.value?.reload();
     saving.value = false;
     await returnAfterSave();
@@ -263,6 +264,9 @@ onBeforeUnmount(() => controller?.abort());
       <h1>
         {{ title }}
       </h1>
+      <p>
+        Реквизиты записи и связанные данные.
+      </p>
     </div>
     <RouterLink
       :to="basePath"
@@ -271,20 +275,13 @@ onBeforeUnmount(() => controller?.abort());
       К списку
     </RouterLink>
   </div>
-  <div
+  <ReportNotice
     v-if="loadError"
-    class="alert alert-danger"
-    role="alert"
-  >
-    {{ loadError }}
-    <button
-      type="button"
-      class="btn btn-sm ms-2"
-      @click="load"
-    >
-      Повторить
-    </button>
-  </div>
+    :message="loadError"
+    action-label="Повторить"
+    action-title="Повторить загрузку данных карточки"
+    @action="load"
+  />
   <div
     v-else-if="loading"
     class="card card-body text-secondary"
@@ -380,26 +377,15 @@ onBeforeUnmount(() => controller?.abort());
         :class="{ active: mainTabActive }"
       >
         <div class="card-body">
-          <div
+          <ReportNotice
             v-if="error"
-            class="alert alert-danger"
-            role="alert"
-          >
-            {{ error }}
-          </div>
-          <div
-            v-if="notice"
-            class="alert alert-success"
-            role="status"
-          >
-            {{ notice }}
-          </div>
-          <div
+            :message="error"
+          />
+          <ReportNotice
             v-if="!auth.canManageRentalRegistry"
-            class="alert alert-info"
-          >
-            Просмотр. Изменять данные могут администратор и юрист.
-          </div>
+            tone="info"
+            message="Просмотр. Изменять данные могут администратор и юрист."
+          />
           <div class="object-main-layout">
             <RentalObjectOverview
               v-if="rentalObjectRecord"
@@ -467,6 +453,7 @@ onBeforeUnmount(() => controller?.abort());
                   type="submit"
                   class="btn btn-primary"
                   :disabled="!canSave"
+                  :title="saveLabel"
                 >
                   {{ saveLabel }}
                 </button>

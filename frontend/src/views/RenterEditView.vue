@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ReportNotice from '../components/ui/ReportNotice.vue';
 import useCreateNavigation from '../use/createNavigation';
 import { computed, nextTick, onMounted, ref } from 'vue';
 import { RouterLink, onBeforeRouteLeave, useRoute, useRouter } from 'vue-router';
@@ -92,6 +93,9 @@ onMounted(load);
       <h1>
         {{ title }}
       </h1>
+      <p>
+        Реквизиты арендатора и контакты его представителей.
+      </p>
     </div>
     <RouterLink
       to="/renters"
@@ -106,19 +110,13 @@ onMounted(load);
   >
     Загрузка…
   </p>
-  <div
+  <ReportNotice
     v-else-if="error"
-    class="alert alert-danger"
-    role="alert"
-  >
-    {{ error }}
-    <button
-      class="btn ms-2"
-      @click="load"
-    >
-      Повторить
-    </button>
-  </div>
+    :message="error"
+    action-label="Повторить"
+    action-title="Повторить загрузку данных арендатора"
+    @action="load"
+  />
   <section
     v-else
     class="card"

@@ -1,12 +1,12 @@
 <script setup lang="ts">
+import ReportNotice from '../components/ui/ReportNotice.vue';
 import { useServerTableSort } from '../use/tableSort';
 import useCreateNavigation from '../use/createNavigation';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import { RouterLink } from 'vue-router';
-import { IconPlus } from '@tabler/icons-vue';
 import Badge from './ui/Badge.vue';
 import MeterDetachButton from './MeterDetachButton.vue';
 import DataTable from './ui/DataTable.vue';
+import DataTableFilters from './ui/DataTableFilters.vue';
 import ReferenceSelect from './ui/ReferenceSelect.vue';
 import SelectInput from './ui/SelectInput.vue';
 import type { SelectOption } from '../types/components/ui/SelectInput';
@@ -17,7 +17,7 @@ import { meterSubmissionBadge } from '../use/meterReading';
 import type { MeterTableRow } from '../types/components/MeterTable';
 import type { Meter } from '../types/models/Meter';
 import type { RegistryList } from '../types/api/Registry';
-import type { TableColumn } from '../types/components/ui/DataTable';
+import type { TableColumn, TableCreateAction } from '../types/components/ui/DataTable';
 import type { MeterTableProps } from '../types/forms/Meter';
 
 const { fromTable } = useCreateNavigation();
@@ -63,12 +63,16 @@ const spaceEndpoint = computed(() => '/api/objects/' + (effectiveObjectId.value 
 const spacePlaceholder = computed(() =>
   effectiveObjectId.value ? 'Все места установки' : 'Сначала выберите объект',
 );
-const filtered = computed(
-  () =>
-    !!(objectId.value || spaceId.value || utilityId.value || query.value || state.value !== 'all'),
+const filtered = computed(() =>
+  objectId.value !== null ||
+  spaceId.value !== null ||
+  utilityId.value !== null ||
+  query.value.trim() !== '' ||
+  state.value !== 'all',
 );
 const loading = ref(false);
 const error = ref('');
+const createButtonVariant = computed(() => props.objectId || props.spaceId ? 'secondary' : 'primary');
 const createRoute = computed(() =>
   fromTable({
     path: '/meters/new',
@@ -180,23 +184,24 @@ onBeforeUnmount(() => {
   clearTimeout(timer);
 });
 defineExpose({ reload: load });
+
+const createAction = computed<TableCreateAction | undefined>(() => auth.canInstallMeters ? {
+  label: 'Добавить прибор учёта',
+  to: createRoute.value,
+  variant: createButtonVariant.value,
+} : undefined);
 </script>
 
 <template>
-  <div
+  <ReportNotice
     v-if="error"
-    class="alert alert-danger"
-    role="alert"
-  >
-    {{ error }}
-    <button
-      class="btn ms-2"
-      @click="load"
-    >
-      Повторить
-    </button>
-  </div>
+    :message="error"
+    action-label="Повторить"
+    action-title="Повторить загрузку списка приборов учёта"
+    @action="load"
+  />
   <DataTable
+    :create-action="createAction"
     v-model:show-deleted="showDeleted"
     @visibility-changed="changePage(1)"
     @restored="load()"
@@ -213,106 +218,89 @@ defineExpose({ reload: load });
     @page-change="changePage"
     @sort-change="changeSort"
   >
-    <template #header>
-      <div class="w-100">
-        <div class="row g-2">
-          <div
-            v-if="showObjectFilter"
-            class="col-12 col-md-6 col-xl-4"
-          >
-            <ReferenceSelect
-              id="meters-object-filter"
-              v-model="objectId"
-              label="Объект"
-              endpoint="/api/objects"
-              placeholder="Все объекты"
-              :extra-options="extraObjectOptions"
-              :required="false"
-              :allow-create="false"
-              :validate-on-blur="false"
-              @update:model-value="objectChanged"
-            />
-          </div>
-          <div
-            v-if="!props.spaceId"
-            class="col-12 col-md-6 col-xl-4"
-          >
-            <ReferenceSelect
-              :key="spaceEndpoint"
-              id="meters-space-filter"
-              v-model="spaceId"
-              label="Помещение"
-              :endpoint="spaceEndpoint"
-              :extra-options="extraSpaceOptions"
-              :placeholder="spacePlaceholder"
-              :disabled="!effectiveObjectId"
-              :required="false"
-              :allow-create="false"
-              :validate-on-blur="false"
-              @update:model-value="filterChanged"
-            />
-          </div>
-          <div class="col-12 col-md-6 col-xl-4">
-            <ReferenceSelect
-              id="meters-utility-filter"
-              v-model="utilityId"
-              label="Коммуникация"
-              endpoint="/api/unities"
-              placeholder="Все коммуникации"
-              :required="false"
-              :allow-create="false"
-              :validate-on-blur="false"
-              @update:model-value="filterChanged"
-            />
-          </div>
-        </div>
-        <div class="row g-2 mt-1">
-          <div class="col-12 col-md-8">
-            <input
-              v-model="query"
-              type="search"
-              class="form-control"
-              placeholder="Коммуникация, номер, место установки"
-              aria-label="Поиск приборов"
-              @input="search"
-            />
-          </div>
-          <div class="col-12 col-md-4">
-            <SelectInput
-              id="meters-installation-filter"
-              v-model="state"
-              label="Установка прибора"
-              :options="installationOptions"
-              :disabled="uninstalledOnly"
-              @update:model-value="filterChanged"
-            />
-          </div>
-        </div>
-        <button
-          v-if="filtered"
-          type="button"
-          class="btn btn-sm mt-2"
-          @click="resetFilters"
-        >
-          Сбросить фильтры
-        </button>
-      </div>
-    </template>
-    <template
-      v-if="auth.canInstallMeters"
-      #actions
-    >
-      <RouterLink
-        :to="createRoute"
-        class="btn btn-primary list-add-button"
-        title="Добавить прибор"
-        aria-label="Добавить прибор"
+    <template #filters>
+      <DataTableFilters
+        :reset="filtered"
+        @reset="resetFilters"
       >
-        <IconPlus :size="18" />
-        <span class="list-add-label">
-          Добавить
-        </span>
-      </RouterLink>
+        <div
+          v-if="showObjectFilter"
+          class="col-12 col-lg-3"
+        >
+          <ReferenceSelect
+            id="meters-object-filter"
+            v-model="objectId"
+            label="Объект"
+            endpoint="/api/objects"
+            placeholder="Все объекты"
+            :extra-options="extraObjectOptions"
+            :required="false"
+            :allow-create="false"
+            :validate-on-blur="false"
+            @update:model-value="objectChanged"
+          />
+        </div>
+        <div
+          v-if="!props.spaceId"
+          class="col-12 col-lg-3"
+        >
+          <ReferenceSelect
+            :key="spaceEndpoint"
+            id="meters-space-filter"
+            v-model="spaceId"
+            label="Помещение"
+            :endpoint="spaceEndpoint"
+            :extra-options="extraSpaceOptions"
+            :placeholder="spacePlaceholder"
+            :disabled="!effectiveObjectId"
+            :required="false"
+            :allow-create="false"
+            :validate-on-blur="false"
+            @update:model-value="filterChanged"
+          />
+        </div>
+        <div class="col-12 col-lg-3">
+          <ReferenceSelect
+            id="meters-utility-filter"
+            v-model="utilityId"
+            label="Коммуникация"
+            endpoint="/api/unities"
+            placeholder="Все коммуникации"
+            :required="false"
+            :allow-create="false"
+            :validate-on-blur="false"
+            @update:model-value="filterChanged"
+          />
+        </div>
+        <div class="col-12 col-lg-3">
+          <label
+            for="meters-search"
+            class="form-label"
+          >
+            Поиск
+          </label>
+          <input
+            id="meters-search"
+            v-model="query"
+            type="search"
+            title="Поиск"
+            class="form-control"
+            placeholder="Коммуникация, номер, место установки"
+            aria-label="Поиск приборов"
+            @input="search"
+          />
+        </div>
+        <div class="col-12 col-lg-3">
+          <SelectInput
+            id="meters-installation-filter"
+            v-model="state"
+            label="Установка прибора"
+            :options="installationOptions"
+            :disabled="uninstalledOnly"
+            @update:model-value="filterChanged"
+          />
+        </div>
+      </DataTableFilters>
     </template>
     <template
       v-if="auth.canInstallMeters"

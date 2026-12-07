@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { DATA_SAVED_MESSAGE } from '../messages';
+import { showNotice } from '../use/notice';
+import ReportNotice from '../components/ui/ReportNotice.vue';
 import ModalFormActions from './ui/ModalFormActions.vue';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import MeterFields from './MeterFields.vue';
@@ -84,6 +87,7 @@ async function save() {
     });
 
     saving.value = false;
+    showNotice(DATA_SAVED_MESSAGE);
     emit('saved', record);
   } catch (e) {
     error.value = errorText(e);
@@ -119,13 +123,10 @@ defineExpose({ saving, dirty, title });
     @change="clearErrors"
   >
     <div :class="bodyClass">
-      <div
+      <ReportNotice
         v-if="error"
-        class="alert alert-danger"
-        role="alert"
-      >
-        {{ error }}
-      </div>
+        :message="error"
+      />
       <MeterFields
         v-model="draft"
         id-prefix="meter-create"
@@ -153,6 +154,7 @@ defineExpose({ saving, dirty, title });
         type="submit"
         class="btn btn-primary"
         :disabled="!canSave"
+        :title="saveLabel"
       >
         {{ saveLabel }}
       </button>

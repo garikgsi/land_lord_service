@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ReportNotice from '../components/ui/ReportNotice.vue';
+import { showNotice } from '../use/notice';
 import FormBackButton from '../components/ui/FormBackButton.vue';
 import Badge from '../components/ui/Badge.vue';
 import useCreateNavigation from '../use/createNavigation';
@@ -26,6 +28,7 @@ import type { User } from '../types/models/User';
 import type { Role } from '../types/models/Role';
 import type { UserSaveResponse } from '../types/api/User';
 import type { UserFormDraft } from '../types/forms/User';
+import { DATA_SAVED_MESSAGE } from '../messages';
 
 const { returnAfterCreate, returnAfterSave } = useCreateNavigation();
 const auth = useAuthStore();
@@ -39,13 +42,9 @@ const loading = ref(false);
 const loadError = ref('');
 const formError = ref('');
 const saving = ref(false);
-const notice = ref('');
-const noticeWarning = ref(false);
-const noticeClass = computed(() => (noticeWarning.value ? 'alert-warning' : 'alert-success'));
 const avatarBusy = ref(false);
 const avatarDeleteOpen = ref(false);
 const avatarError = ref('');
-const avatarNotice = ref('');
 const avatarPreview = ref<string | null>(null);
 const fileInput = ref<HTMLInputElement | null>(null);
 const form = reactive<UserFormDraft>({
@@ -143,15 +142,15 @@ async function load(id = route.params.id, query = route.query) {
   loadError.value = '';
   formError.value = '';
   avatarError.value = '';
-  avatarNotice.value = '';
-  notice.value = '';
   fill(null);
 
   if (query.created === '1') {
-    noticeWarning.value = query.invitation === 'failed';
-    notice.value = noticeWarning.value
-      ? 'Пользователь создан. Письмо не отправлено: отправьте приглашение повторно из списка пользователей после настройки почты.'
-      : 'Пользователь создан. Приглашение отправлено.';
+    if (query.invitation === 'failed')
+      showNotice(
+        'Пользователь создан. Письмо не отправлено: отправьте приглашение повторно из списка пользователей после настройки почты.',
+        'warning',
+      );
+    else showNotice('Пользователь создан. Приглашение отправлено.');
   }
 
   try {
@@ -186,7 +185,6 @@ async function chooseAvatar(event: Event) {
   if (!chosen || !selected.value || avatarBusy.value) return;
 
   avatarError.value = '';
-  avatarNotice.value = '';
 
   if (!['image/jpeg', 'image/png', 'image/webp'].includes(chosen.type) || chosen.size > 2000000) {
     avatarError.value = 'Выберите JPEG, PNG или WebP размером не более 2 МБ.';
@@ -210,7 +208,7 @@ async function chooseAvatar(event: Event) {
 
     if (auth.user?.id === updated.id) auth.user = { ...auth.user, avatarUrl: updated.avatarUrl };
 
-    avatarNotice.value = 'Фото сохранено.';
+    showNotice(DATA_SAVED_MESSAGE);
   } catch (e) {
     avatarError.value = errorText(e);
   } finally {
@@ -231,7 +229,6 @@ async function deleteAvatar() {
 
   avatarBusy.value = true;
   avatarError.value = '';
-  avatarNotice.value = '';
 
   try {
     await api('/api/admin/users/' + selected.value.id + '/avatar', { method: 'DELETE' });
@@ -239,7 +236,7 @@ async function deleteAvatar() {
 
     if (auth.user?.id === selected.value.id) auth.user = { ...auth.user, avatarUrl: null };
 
-    avatarNotice.value = 'Фото удалено.';
+    showNotice('Фото удалено.');
     avatarDeleteOpen.value = false;
   } catch (e) {
     avatarError.value = errorText(e);
@@ -270,6 +267,7 @@ async function save() {
     );
 
     if (ownCredentialsChanged) {
+      showNotice(DATA_SAVED_MESSAGE);
       events.emit('session-expired');
 
       return;
@@ -286,10 +284,13 @@ async function save() {
         invitation: saved.invitationSent === false ? 'failed' : 'sent',
       });
     } else {
-      noticeWarning.value = pendingLinkChanged;
-      notice.value = pendingLinkChanged
-        ? 'Данные сохранены. Для активации отправьте приглашение повторно из списка пользователей.'
-        : 'Изменения сохранены.';
+      if (pendingLinkChanged)
+        showNotice(
+          `${DATA_SAVED_MESSAGE}. Для активации отправьте приглашение повторно из списка пользователей.`,
+          'warning',
+        );
+      else showNotice(DATA_SAVED_MESSAGE);
+
       saving.value = false;
       await returnAfterSave();
     }
@@ -336,34 +337,19 @@ onBeforeUnmount(() => {
   >
     Загрузка пользователя…
   </div>
-  <div
+  <ReportNotice
     v-else-if="loadError"
-    class="alert alert-danger"
-    role="alert"
-  >
-    {{ loadError }}
-    <button
-      class="btn btn-sm ms-2"
-      @click="load()"
-    >
-      Повторить
-    </button>
-  </div>
-  <div
+    :message="loadError"
+    action-label="Повторить"
+    action-title="Повторить загрузку данных пользователя"
+    @action="load()"
+  />
+  <ReportNotice
     v-else-if="!canEdit"
-    class="alert alert-warning"
-  >
-    Изменять другого администратора может только суперадминистратор.
-  </div>
+    tone="warning"
+    message="Изменять другого администратора может только суперадминистратор."
+  />
   <template v-else>
-    <div
-      v-if="notice"
-      class="alert"
-      :class="noticeClass"
-      role="status"
-    >
-      {{ notice }}
-    </div>
     <section class="card">
       <form
         class="card-body p-3 p-md-4"
@@ -371,13 +357,10 @@ onBeforeUnmount(() => {
         @input="clearServerErrors"
         @submit.prevent="save"
       >
-        <div
+        <ReportNotice
           v-if="formError"
-          class="alert alert-danger"
-          role="alert"
-        >
-          {{ formError }}
-        </div>
+          :message="formError"
+        />
         <fieldset
           :disabled="saving || avatarBusy"
           class="border-0 p-0 m-0"
@@ -407,6 +390,7 @@ onBeforeUnmount(() => {
               aria-label="Выбрать фото пользователя"
               :disabled="!selected || avatarBusy || saving"
               @click="fileInput?.click()"
+              title="Загрузить фото пользователя"
             >
               <UserAvatar
                 :url="selected?.avatarUrl ?? null"
@@ -431,28 +415,19 @@ onBeforeUnmount(() => {
               <button
                 v-if="selected?.avatarUrl"
                 type="button"
-                class="btn btn-sm btn-outline-danger mt-2"
+                class="btn btn-info btn-sm mt-2"
                 @click="requestAvatarDelete"
+                title="Удалить фото пользователя"
               >
                 <IconTrash :size="16" />
                 Удалить фото
               </button>
             </div>
           </div>
-          <p
+          <ReportNotice
             v-if="avatarError"
-            class="text-danger small"
-            role="alert"
-          >
-            {{ avatarError }}
-          </p>
-          <p
-            v-if="avatarNotice"
-            class="text-success small"
-            role="status"
-          >
-            {{ avatarNotice }}
-          </p>
+            :message="avatarError"
+          />
           <div class="row g-3 mb-3">
             <div class="col-sm-6">
               <label
@@ -612,6 +587,7 @@ onBeforeUnmount(() => {
             <button
               class="btn btn-primary"
               :disabled="!canSave"
+              :title="saveLabel"
             >
               {{ saveLabel }}
             </button>

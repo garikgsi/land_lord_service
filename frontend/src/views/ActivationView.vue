@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ReportNotice from '../components/ui/ReportNotice.vue';
+import { showNotice } from '../use/notice';
 import PhoneInput from '../components/ui/PhoneInput.vue';
 import EmailInput from '../components/ui/EmailInput.vue';
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
@@ -11,6 +13,7 @@ import useApi from '../use/api';
 import useValidation from '../use/validation';
 import { useAuthStore } from '../store/auth';
 import type { InvitationProfile } from '../types/api/Auth';
+import { DATA_SAVED_MESSAGE } from '../messages';
 
 const auth = useAuthStore();
 
@@ -35,7 +38,6 @@ const visible = ref(false);
 const avatarBusy = ref(false);
 const avatarDeleteOpen = ref(false);
 const avatarImage = ref<string | null>(null);
-const avatarMessage = ref('');
 const avatarInput = ref<HTMLInputElement | null>(null);
 const nameError = computed(() => useValidation().firstName(form.firstName));
 const profileValid = computed(
@@ -144,7 +146,6 @@ async function chooseAvatar(event: Event) {
   if (!file || avatarBusy.value) return;
 
   error.value = '';
-  avatarMessage.value = '';
 
   if (
     !['image/jpeg', 'image/png', 'image/webp'].includes(file.type) ||
@@ -175,7 +176,7 @@ async function chooseAvatar(event: Event) {
 
     if (profile.value) profile.value.hasAvatar = true;
 
-    avatarMessage.value = 'Фото сохранено.';
+    showNotice(DATA_SAVED_MESSAGE);
   } catch (e) {
     error.value = errorText(e);
     await readAvatar();
@@ -194,7 +195,6 @@ async function deleteAvatar() {
 
   avatarBusy.value = true;
   error.value = '';
-  avatarMessage.value = '';
 
   try {
     await api(
@@ -206,7 +206,7 @@ async function deleteAvatar() {
     if (profile.value) profile.value.hasAvatar = false;
 
     setImage(null);
-    avatarMessage.value = 'Фото удалено.';
+    showNotice('Фото удалено.');
     avatarDeleteOpen.value = false;
   } catch (e) {
     error.value = errorText(e);
@@ -279,20 +279,15 @@ onBeforeUnmount(() => {
     >
       Проверяем приглашение…
     </p>
-    <div
+    <ReportNotice
       v-if="invalid"
-      class="alert alert-warning"
-      role="alert"
-    >
-      {{ invalid }}
-    </div>
-    <div
+      tone="warning"
+      :message="invalid"
+    />
+    <ReportNotice
       v-if="error"
-      class="alert alert-danger"
-      role="alert"
-    >
-      {{ error }}
-    </div>
+      :message="error"
+    />
     <form
       v-if="profile && !loading"
       @submit.prevent="submit"
@@ -315,6 +310,7 @@ onBeforeUnmount(() => {
             class="avatar-picker"
             aria-label="Выбрать фото профиля"
             @click="avatarInput?.click()"
+            title="Загрузить фото профиля"
           >
             <UserAvatar
               :url="null"
@@ -331,21 +327,15 @@ onBeforeUnmount(() => {
             <button
               v-if="profile.hasAvatar"
               type="button"
-              class="btn btn-sm btn-outline-danger mt-2"
+              class="btn btn-info btn-sm mt-2"
               @click="requestAvatarDelete"
+              title="Удалить фото профиля"
             >
               <IconTrash :size="16" />
               Удалить фото
             </button>
           </div>
         </div>
-        <p
-          v-if="avatarMessage"
-          class="small text-success"
-          role="status"
-        >
-          {{ avatarMessage }}
-        </p>
         <label
           class="form-label"
           for="activation-email"
@@ -441,6 +431,7 @@ onBeforeUnmount(() => {
             type="button"
             class="btn"
             :aria-pressed="visible"
+            :title="visibilityLabel"
             @click="visible = !visible"
           >
             {{ visibilityLabel }}
@@ -449,6 +440,7 @@ onBeforeUnmount(() => {
         <button
           type="button"
           class="btn btn-sm mb-3"
+          title="Сгенерировать новый пароль"
           @click="generatePassword"
         >
           Сгенерировать пароль
@@ -472,6 +464,7 @@ onBeforeUnmount(() => {
         <button
           class="btn btn-primary w-100"
           :disabled="!profileValid"
+          :title="submitLabel"
         >
           {{ submitLabel }}
         </button>

@@ -11,6 +11,7 @@ export interface ApexRadialOptions {
     background: string;
     foreColor: string;
     parentHeightOffset: number;
+    sparkline?: { enabled: boolean };
     animations: { enabled: boolean };
     toolbar: { show: boolean };
   };
@@ -27,6 +28,7 @@ export interface ApexRadialOptions {
       hollow: { size: string };
       track: { background: string; strokeWidth: string; margin: number };
       dataLabels: {
+        show?: boolean;
         name: { fontSize: string; color: string; offsetY: number; formatter: () => string };
         value: {
           fontSize: string;
@@ -133,7 +135,38 @@ export interface ApexGroupedBarOptions {
   };
 }
 
-export type ApexChartOptions = ApexRadialOptions | ApexDonutOptions | ApexGroupedBarOptions;
+export interface ApexSparklineOptions {
+  chart: Omit<ApexRadialOptions['chart'], 'type'> & { type: 'line' | 'bar' };
+  series: { name: string; data: number[] }[];
+  colors: string[];
+  theme: ApexRadialOptions['theme'];
+  stroke: { width: number; curve: 'straight' };
+  dataLabels: { enabled: boolean };
+  xaxis: { categories: string[] };
+  yaxis: { min: number };
+  plotOptions?: { bar: { columnWidth: string; borderRadius: number } };
+  tooltip: { y: { formatter: (value: number) => string } };
+}
+
+export interface ApexPieOptions {
+  chart: Omit<ApexRadialOptions['chart'], 'type'> & { type: 'pie' };
+  series: number[];
+  labels: string[];
+  colors: string[];
+  theme: ApexRadialOptions['theme'];
+  stroke: { width: number; colors: string[] };
+  dataLabels: { enabled: boolean };
+  plotOptions: { pie: { expandOnClick: boolean } };
+  legend: { show: boolean };
+  tooltip: {
+    shared: boolean;
+    intersect: boolean;
+    fillSeriesColor: boolean;
+    custom: (context: ApexSeriesContext) => HTMLElement | '';
+  };
+}
+
+export type ApexChartOptions = ApexRadialOptions | ApexDonutOptions | ApexGroupedBarOptions | ApexSparklineOptions | ApexPieOptions;
 
 export interface ApexChartInstance {
   render(): Promise<void>;

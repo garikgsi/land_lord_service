@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { DATA_SAVED_MESSAGE } from '../messages';
+import { showNotice } from '../use/notice';
+import ReportNotice from '../components/ui/ReportNotice.vue';
 import FormBackButton from '../components/ui/FormBackButton.vue';
 import useCreateNavigation from '../use/createNavigation';
 import { computed, onMounted, ref, watch } from 'vue';
@@ -115,6 +118,7 @@ async function save() {
       body: JSON.stringify(payload.value),
     });
 
+    showNotice(DATA_SAVED_MESSAGE);
     saving.value = false;
 
     if (editing.value) {
@@ -148,9 +152,14 @@ onMounted(load);
 
 <template>
   <div class="page-heading">
-    <h1>
-      {{ title }}
-    </h1>
+    <div>
+      <h1>
+        {{ title }}
+      </h1>
+      <p>
+        Дата записи и данные прибора учёта.
+      </p>
+    </div>
     <RouterLink
       :to="meterPath"
       class="btn"
@@ -158,13 +167,10 @@ onMounted(load);
       К прибору
     </RouterLink>
   </div>
-  <div
+  <ReportNotice
     v-if="error"
-    class="alert alert-danger"
-    role="alert"
-  >
-    {{ error }}
-  </div>
+    :message="error"
+  />
   <p
     v-if="loading"
     role="status"
@@ -242,6 +248,7 @@ onMounted(load);
           type="submit"
           class="btn btn-primary"
           :disabled="!canSave"
+          :title="saveLabel"
         >
           {{ saveLabel }}
         </button>

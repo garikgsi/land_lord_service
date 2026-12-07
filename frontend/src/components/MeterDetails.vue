@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ReportNotice from './ui/ReportNotice.vue';
 import Badge from './ui/Badge.vue';
 import MeterConsumption from './MeterConsumption.vue';
 import { computed } from 'vue';
@@ -150,14 +151,11 @@ function reading(value: number) {
           {{ verificationLabel }}
         </Badge>
       </div>
-      <div
+      <ReportNotice
         v-if="meter.verificationExpired"
-        class="alert alert-warning"
-        role="alert"
-      >
-        Требуется поверка: срок истёк {{ verificationDate }}. Прибор можно использовать с
-        предупреждением до проведения поверки.
-      </div>
+        tone="warning"
+        :message="`Требуется поверка: срок истёк ${verificationDate}. Прибор можно использовать с предупреждением до проведения поверки.`"
+      />
       <section
         v-for="(group, index) in groups"
         :key="group.id"

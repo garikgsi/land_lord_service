@@ -9,8 +9,9 @@ use Doctrine\ORM\Mapping as ORM;
 
 #[ORM\Entity]
 #[ORM\Table(name: 'contract_accruals')]
-#[ORM\UniqueConstraint(name: 'uq_contract_accruals_month', columns: ['contract_id', 'period_month', 'is_security_deposit'], options: ['where' => 'utility_status IS NULL'])]
-#[ORM\UniqueConstraint(name: 'uq_contract_utility_accruals_month', columns: ['contract_id', 'period_month'], options: ['where' => 'utility_status IS NOT NULL'])]
+#[ORM\Index(name: 'idx_contract_accruals_period', columns: ['period_month'])]
+#[ORM\UniqueConstraint(name: 'uq_contract_accruals_month', columns: ['contract_id', 'period_month', 'is_security_deposit'], options: ['where' => '(utility_status IS NULL)'])]
+#[ORM\UniqueConstraint(name: 'uq_contract_utility_accruals_month', columns: ['contract_id', 'period_month'], options: ['where' => '(utility_status IS NOT NULL)'])]
 #[ORM\UniqueConstraint(name: 'uq_contract_accruals_security_deposit', columns: ['contract_id'], options: ['where' => 'is_security_deposit'])]
 class ContractAccrual
 {

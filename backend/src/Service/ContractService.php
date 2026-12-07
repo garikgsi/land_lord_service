@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Service;
 
+use App\Calendar\CalendarScope;
 use App\Dto\ContractAmendmentInput;
 use App\Dto\ContractIndexationInput;
 use App\Dto\ContractInput;
@@ -34,6 +35,7 @@ final readonly class ContractService
         private RentIndexationCalculator $numbers,
         private ContractAccrualService $accruals,
         private ContractInterventionService $interventions,
+        private RoleCalendarService $calendar,
         private EventDispatcherInterface $events,
         #[Autowire('%kernel.secret%')]
         private string $signingSecret,
@@ -65,6 +67,14 @@ final readonly class ContractService
         return !(bool) $this->em->getConnection()->fetchOne(
             'SELECT EXISTS (SELECT 1 FROM contracts WHERE NOT is_deleted AND space_id = ? AND id <> ? AND contract_date >= ? AND LEAST(expiry_date, annulment_date) >= contract_date)',
             [$record->getSpace()->getId(), $record->getId(), $record->getContractDate()->format('Y-m-d')],
+        );
+    }
+
+    public function hasSuccessorAfterEnd(Contract $record): bool
+    {
+        return (bool) $this->em->getConnection()->fetchOne(
+            'SELECT EXISTS (SELECT 1 FROM contracts WHERE NOT is_deleted AND space_id = ? AND contract_date > ? AND LEAST(expiry_date, annulment_date) >= contract_date)',
+            [$record->getSpace()->getId(), $this->effectiveEnd($record)->format('Y-m-d')],
         );
     }
 
@@ -285,6 +295,7 @@ final readonly class ContractService
             }
             $space = $record?->getSpace() ?? $previous?->getSpace();
             $wasSigned = $record?->isSigned() ?? false;
+            $oldEnd = $record?->getEffectiveEnd();
             $holidayUntil = $this->holidayUntil($input, $record);
             $sameSignedPeriod = $wasSigned && $start == $record->getContractDate() && $end == $record->getExpiryDate();
             $rentChanged = $wasSigned && (!$sameSignedPeriod || !$this->numbers->same($record->getMonthlyPayment(), $input->monthlyPayment));
@@ -379,9 +390,36 @@ final readonly class ContractService
             } elseif ($rentChanged) {
                 $this->accruals->recalculateRent($saved, $actor);
             }
+            if (null !== $actor && !$wasSigned && $saved->isSigned()) {
+                if (null !== $record) {
+                    $this->calendar->completeForChange(CalendarScope::Lawyer, 'contract.unsigned', 'contract', $saved->getId(), $actor);
+                }
+                $this->completePreviousRenewal($saved, $previous, $actor, wasDraft: null !== $record);
+            }
+            if ($wasSigned && $saved->getEffectiveEnd() > $oldEnd) {
+                $this->calendar->completeForChange(CalendarScope::Lawyer, 'contract.expiry', 'contract', $saved->getId(), $actor, $oldEnd);
+            }
 
             return $saved;
         });
+    }
+
+    private function completePreviousRenewal(Contract $signed, ?Contract $previous, User $actor, bool $wasDraft): void
+    {
+        $priorEnd = $signed->getContractDate()->modify('-1 day');
+        $previousId = $previous?->getId();
+        if (null === $previousId && $wasDraft) {
+            // The existing draft used the same Space, but does not store previousContractId.
+            $ids = $this->em->getConnection()->fetchFirstColumn(
+                'SELECT id FROM contracts WHERE space_id = ? AND id <> ? AND NOT is_deleted
+                   AND contract_date <= ? AND LEAST(expiry_date, annulment_date) = ? LIMIT 2',
+                [$signed->getSpace()->getId(), $signed->getId(), $priorEnd->format('Y-m-d'), $priorEnd->format('Y-m-d')],
+            );
+            $previousId = 1 === count($ids) ? (int) $ids[0] : null;
+        }
+        if (null !== $previousId) {
+            $this->calendar->completeForChange(CalendarScope::Lawyer, 'contract.expiry', 'contract', $previousId, $actor, $priorEnd);
+        }
     }
 
     public function remove(Contract $record): void
@@ -426,6 +464,7 @@ final readonly class ContractService
 
         return $this->withLockedContract($record, function () use ($record, $input, $renter, $actor): Contract {
             $version = $record->getValidFrom();
+            $oldEnd = $record->getEffectiveEnd();
             $end = new \DateTimeImmutable($input->expiryDate);
             if ($end < $record->getContractDate()) {
                 throw new InputException('expiryDate', 'Окончание не может быть раньше начала аренды.');
@@ -449,6 +488,9 @@ final readonly class ContractService
             $this->recordVersion($record, $version, $actor);
             if ($rentChanged) {
                 $this->accruals->recalculateRent($record, $actor);
+            }
+            if ($record->isSigned() && $record->getEffectiveEnd() > $oldEnd) {
+                $this->calendar->completeForChange(CalendarScope::Lawyer, 'contract.expiry', 'contract', $record->getId(), $actor, $oldEnd);
             }
 
             return $record;
@@ -482,6 +524,7 @@ final readonly class ContractService
             if (!$this->numbers->same($current, $amount)) {
                 $this->accruals->recalculateRent($record, $actor);
             }
+            $this->calendar->completeForChange(CalendarScope::Lawyer, 'contract.indexation', 'contract', $record->getId(), $actor, $date);
 
             return $record;
         });
@@ -498,6 +541,9 @@ final readonly class ContractService
             $this->recordVersion($record, $version, $actor);
             if ($oldEnd != $record->getEffectiveEnd()) {
                 $this->accruals->recalculateRent($record, $actor);
+            }
+            if ($record->getEffectiveEnd() == $date) {
+                $this->calendar->completeForChange(CalendarScope::Lawyer, 'contract.termination', 'contract', $record->getId(), $actor, $date);
             }
 
             return $record;
@@ -520,6 +566,8 @@ final readonly class ContractService
     public function calendar(\DateTimeImmutable $start, \DateTimeImmutable $end): array
     {
         $records = $this->em->getRepository(Contract::class)->createQueryBuilder('c')
+            ->addSelect('s', 'o', 'r')
+            ->join('c.space', 's')->join('s.object', 'o')->join('c.renter', 'r')
             ->andWhere('c.contractDate < :end AND c.expiryDate >= :start')
             ->setParameter('start', $start)->setParameter('end', $end)->getQuery()->getResult();
         $events = [];
@@ -529,17 +577,60 @@ final readonly class ContractService
                 continue;
             }
             $url = '/contracts/'.$record->getId();
+            $number = 'Договор № '.$record->getContractNum();
+            $links = $this->calendarLinks($record);
             if ($effectiveEnd >= $start && $effectiveEnd < $end) {
-                $events[] = ['id' => 'end-'.$record->getId(), 'title' => 'Окончание договора № '.$record->getContractNum(), 'start' => $effectiveEnd->format('Y-m-d'), 'allDay' => true, 'url' => $url, 'color' => '#d63939'];
+                $terminated = null !== $record->getAnnulmentDate() && $record->getAnnulmentDate() == $effectiveEnd;
+                $category = $terminated ? 'contract-termination' : 'contract-renewal';
+                $events[] = [
+                    'id' => 'end-'.$record->getId(), 'title' => 'Окончание договора № '.$record->getContractNum(), 'summary' => $number,
+                    'start' => $effectiveEnd->format('Y-m-d'), 'allDay' => true, 'url' => $url, 'color' => '#d63939',
+                    'category' => $category,
+                    'calendarLabel' => $this->calendarActionLabel($record, $category),
+                    'description' => $terminated ? 'Дата расторжения договора аренды.' : 'Истекает срок действия договора аренды.',
+                    'links' => $links,
+                ];
             }
             $reminder = $this->reminderDate($record, $start);
             while (null !== $reminder && $reminder < $end) {
-                $events[] = ['id' => 'reminder-'.$record->getId().'-'.$reminder->format('Ymd'), 'title' => 'Напоминание об индексации № '.$record->getContractNum(), 'start' => $reminder->format('Y-m-d'), 'allDay' => true, 'url' => $url, 'color' => '#f76707'];
+                $events[] = [
+                    'id' => 'reminder-'.$record->getId().'-'.$reminder->format('Ymd'),
+                    'title' => 'Напоминание об индексации № '.$record->getContractNum(), 'summary' => $number,
+                    'start' => $reminder->format('Y-m-d'), 'allDay' => true, 'url' => $url, 'color' => '#f76707',
+                    'category' => 'contract-indexation', 'description' => 'Наступает срок плановой индексации аренды.',
+                    'calendarLabel' => $this->calendarActionLabel($record, 'contract-indexation'),
+                    'links' => $links,
+                ];
                 $reminder = $this->reminderDate($record, $reminder->modify('+1 day'));
             }
         }
 
         return $events;
+    }
+
+    public function calendarActionLabel(Contract $record, string $category): array
+    {
+        $action = match ($category) {
+            'contract-renewal' => 'Продлить договор ',
+            'contract-termination' => 'Расторжение договора ',
+            'contract-indexation' => 'Индексация договора ',
+        };
+
+        return ['text' => $action.$record->getRenter()->getName()];
+    }
+
+    public function calendarLinks(Contract $record): array
+    {
+        $space = $record->getSpace();
+        $object = $space->getObject();
+        $renter = $record->getRenter();
+
+        return [
+            ['path' => '/contracts/'.$record->getId(), 'label' => 'Договор № '.$record->getContractNum()],
+            ['path' => '/renters/'.$renter->getId(), 'label' => $renter->getName()],
+            ['path' => '/objects/'.$object->getId(), 'label' => $object->getName()],
+            ['path' => '/spaces/'.$space->getId(), 'label' => $space->getName()],
+        ];
     }
 
     public function reminderDate(Contract $record, \DateTimeImmutable $from): ?\DateTimeImmutable

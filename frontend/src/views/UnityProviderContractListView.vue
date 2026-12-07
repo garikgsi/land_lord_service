@@ -13,9 +13,14 @@ const objectId = computed(() => Number(route.query.objectId) || undefined);
 
 <template>
   <div class="page-heading">
-    <h1>
-      Договоры коммунальных поставщиков
-    </h1>
+    <div>
+      <h1>
+        Договоры коммунальных поставщиков
+      </h1>
+      <p>
+        Поставщики, коммуникации и сроки действия.
+      </p>
+    </div>
     <RouterLink
       :to="objectRoute"
       class="btn"

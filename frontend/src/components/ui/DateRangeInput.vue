@@ -113,6 +113,7 @@ onBeforeUnmount(() => {
       class="btn"
       aria-label="Очистить период"
       @click="clear"
+      title="Очистить выбранный период"
     >
       ×
     </button>
@@ -126,6 +127,7 @@ onBeforeUnmount(() => {
     <button
       type="button"
       class="btn btn-sm ms-2"
+      title="Повторить загрузку календаря выбора периода"
       @click="initialize"
     >
       Повторить

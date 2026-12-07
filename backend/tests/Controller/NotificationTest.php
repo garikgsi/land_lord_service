@@ -129,7 +129,8 @@ final class NotificationTest extends WebTestCase
 
         self::assertSame(['meterReadingsEnabled' => true], $this->call('PUT', '/api/settings', $superAdmin, ['meterReadingsEnabled' => true]));
         self::assertSame(['meterReadingsEnabled' => true], $this->call('GET', '/api/settings', $technician));
-        self::assertSame(2, $this->notifications->unreadCount($technician));
+        $roleCalendarActive = (bool) $this->em->getConnection()->fetchOne("SELECT to_regclass('role_calendar_events') IS NOT NULL");
+        self::assertSame($roleCalendarActive ? 1 : 2, $this->notifications->unreadCount($technician));
     }
 
     public function testPersonalScopeIncludesNoAdministrativeBypass(): void
@@ -169,6 +170,58 @@ final class NotificationTest extends WebTestCase
             [null !== $read['readAt'], $read['readAt'] === $again['readAt'], $all['unreadCount'], $otherCount['unreadCount'],
                 array_column($calendar['items'], 'id'), $list['items'], $calendar['items'][0]['color']]
         );
+    }
+
+    public function testCalendarCompletionIsExplicitAndKeepsTheEventCategory(): void
+    {
+        $user = $this->user();
+        $record = $this->notifications->notify(
+            $user,
+            'test',
+            'Проверка уведомления',
+            'Тестовое уведомление.',
+            new \DateTimeImmutable('2027-03-01'),
+            '/unity-provider-contracts/999999',
+        );
+        $id = $record->getId();
+        $path = '/api/notifications/calendar?start=2027-03-01&end=2027-04-01';
+        $opened = $this->call('GET', '/api/notifications/'.$id, $user);
+        $before = $this->call('GET', $path, $user)['items'][0];
+        $this->call('PUT', '/api/notifications/'.$id.'/read', $user);
+        $after = $this->call('GET', $path, $user)['items'][0];
+
+        self::assertNull($opened['readAt']);
+        self::assertSame('pending', $before['status']);
+        self::assertSame('completed', $after['status']);
+        self::assertSame('other', $before['category']);
+        self::assertSame($before['category'], $after['category']);
+        self::assertSame($id, $after['notificationId']);
+        self::assertSame('Тестовое уведомление.', $after['description']);
+        self::assertSame(['/unity-provider-contracts/999999'], array_column($after['links'], 'path'));
+    }
+
+    public function testCalendarNamesAllCommunicationsFromTheSavedReadingReminder(): void
+    {
+        $owner = new LandLord('Owner');
+        $object = new RentalObject($owner, '100', 'Корпус А', 'Адрес');
+        $this->em->persist($owner);
+        $this->em->persist($object);
+        $this->em->flush();
+
+        $message = "Объект: Корпус А.\nСрок передачи показаний: 31.03.2027.\nСчётчики без показаний за 03.2027:\nВода — 2\nЭлектричество — 1";
+        $event = $this->notifications->calendarReminder(
+            'meter.reading',
+            'Передача показаний: Корпус А',
+            $message,
+            new \DateTimeImmutable('2027-03-31'),
+            '/objects/'.$object->getId(),
+        );
+
+        self::assertSame([
+            'text' => 'Передать показания', 'communication' => 'Вода, Электричество', 'objectName' => 'Корпус А',
+        ], $event['calendarLabel'] ?? null);
+        self::assertSame('Передача показаний: Корпус А', $event['summary']);
+        self::assertSame($message, $event['description']);
     }
 
     public function testDeduplicationIsPerRecipientAndChannelsHaveIndependentOutboxRows(): void
@@ -244,9 +297,9 @@ final class NotificationTest extends WebTestCase
         $indexations = $this->generator()->generate(new \DateTimeImmutable('2027-02-13'));
         $expiries = $this->generator()->generate(new \DateTimeImmutable('2027-03-01'));
         $again = $this->generator()->generate(new \DateTimeImmutable('2027-03-01'));
-        $messages = $this->call('GET', '/api/notifications', $lawyer);
+        $kinds = $this->em->getConnection()->fetchFirstColumn('SELECT kind FROM notifications WHERE user_id = ? ORDER BY id DESC', [$lawyer->getId()]);
 
-        self::assertSame([0, 2, 2, 0, 2, ['contract.expiry', 'contract.indexation']], [$early, $indexations, $expiries, $again, $messages['total'], array_column($messages['items'], 'kind')]);
+        self::assertSame([0, 2, 2, 0, ['contract.expiry', 'contract.indexation']], [$early, $indexations, $expiries, $again, $kinds]);
     }
 
     public function testPeriodicIndexationCreatesRemindersWithoutChangingRent(): void

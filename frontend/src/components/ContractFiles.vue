@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ReportNotice from '../components/ui/ReportNotice.vue';
 import { useServerTableSort } from '../use/tableSort';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import DataTable from './ui/DataTable.vue';
@@ -6,7 +7,7 @@ import { useAuthStore } from '../store/auth';
 import useApi from '../use/api';
 import type { ContractFile, ContractFileList } from '../types/models/ContractFile';
 import type { ContractFilesProps, ContractFileRow } from '../types/components/ContractFiles';
-import type { TableColumn } from '../types/components/ui/DataTable';
+import type { TableColumn, TableCreateAction } from '../types/components/ui/DataTable';
 
 const props = defineProps<ContractFilesProps>();
 const auth = useAuthStore();
@@ -109,23 +110,36 @@ async function download(file: ContractFile) {
 onMounted(load);
 onBeforeUnmount(() => controller?.abort());
 defineExpose({ saving });
+
+const createAction = computed<TableCreateAction | undefined>(() => canManage.value ? {
+  label: 'Добавить файлы договора',
+  text: 'Добавить файлы',
+  variant: 'secondary',
+  run: chooseFiles,
+  disabled: saving.value,
+} : undefined);
 </script>
 
 <template>
-  <div
+  <ReportNotice
     v-if="error"
-    class="alert alert-danger m-3"
-    role="alert"
-  >
-    {{ error }}
-    <button
-      class="btn ms-2"
-      @click="load"
-    >
-      Повторить
-    </button>
-  </div>
+    :message="error"
+    action-label="Повторить"
+    action-title="Повторить загрузку файлов договора"
+    @action="load"
+  />
+  <input
+    v-if="canManage"
+    ref="input"
+    type="file"
+    multiple
+    class="d-none"
+    aria-label="Выберите файлы договора"
+    :disabled="saving"
+    @change="upload"
+  />
   <DataTable
+    :create-action="createAction"
     server-sorting
     @sort-change="changeSort"
     v-model:show-deleted="showDeleted"
@@ -140,28 +154,6 @@ defineExpose({ saving });
     :error="!!error"
     empty-text="Файлы пока не прикреплены."
   >
-    <template
-      v-if="canManage"
-      #actions
-    >
-      <input
-        ref="input"
-        type="file"
-        multiple
-        class="d-none"
-        aria-label="Выберите файлы договора"
-        :disabled="saving"
-        @change="upload"
-      />
-      <button
-        type="button"
-        class="btn"
-        :disabled="saving"
-        @click="chooseFiles"
-      >
-        Добавить файлы
-      </button>
-    </template>
     <template #cell="{ row, column }">
       <a
         v-if="column.key === 'name'"

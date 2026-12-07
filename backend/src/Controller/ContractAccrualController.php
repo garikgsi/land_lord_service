@@ -6,9 +6,9 @@ namespace App\Controller;
 
 use App\Dto\ContractAccrualCorrectionInput;
 use App\Dto\ContractAccrualCreateInput;
+use App\Dto\ContractAccrualListQuery;
 use App\Dto\ContractPaymentCancellationInput;
 use App\Dto\ContractPaymentInput;
-use App\Dto\RegistryListQuery;
 use App\Entity\Contract;
 use App\Entity\User;
 use App\Entity\UtilityAccrualStatus;
@@ -29,9 +29,11 @@ final class ContractAccrualController extends AbstractController
 {
     #[Route('', methods: ['GET'])]
     #[OA\Get(
-        description: 'Месячные начисления по умолчанию идут от новых к старым. Ответ содержит непогашенный остаток и активные платежи. Для черновика доступны начисления по договорным каникулам. Итог начисления учитывает последнюю корректировку. Доступные операции возвращаются для текущего пользователя.',
+        description: 'По умолчанию показаны начисления за все месяцы от новых к старым. Фильтры применяются до пагинации. Ответ содержит непогашенный остаток и активные платежи. Для черновика доступны начисления по договорным каникулам. Итог начисления учитывает последнюю корректировку. Доступные операции возвращаются для текущего пользователя.',
         summary: 'Начисления по договору аренды',
     )]
+    #[OA\Parameter(name: 'periodMonth', description: 'Первое число выбранного месяца начисления. Без параметра доступны все периоды.', in: 'query', schema: new OA\Schema(type: 'string', format: 'date'))]
+    #[OA\Parameter(name: 'accrualType', description: 'Показать начисления выбранного типа', in: 'query', schema: new OA\Schema(ref: '#/components/schemas/ContractAccrualType'))]
     #[OA\Parameter(name: 'sort', description: 'Столбец сортировки с необязательным префиксом «-» для убывания. Для сортировки по типу используйте accrualType, по долгу — remainingAmount. Коммунальные начисления при сортировке по долгу идут после денежных.', in: 'query', schema: new OA\Schema(type: 'string'))]
     #[OA\Response(response: 200, description: 'Начисления', content: new OA\JsonContent(ref: '#/components/schemas/ContractAccrualList'))]
     #[OA\Response(ref: '#/components/responses/Unauthorized', response: 401)]
@@ -40,13 +42,13 @@ final class ContractAccrualController extends AbstractController
         #[MapEntity(id: 'id')]
         Contract $contract,
         #[MapQueryString]
-        RegistryListQuery $input,
+        ContractAccrualListQuery $input,
         #[CurrentUser]
         User $actor,
         ContractAccrualService $accruals
     ): JsonResponse
     {
-        return $this->json($accruals->list($contract, $input->page, $actor, sort: $input->sort));
+        return $this->json($accruals->list($contract, $input->page, $actor, $input));
     }
 
     #[Route('', methods: ['POST'])]

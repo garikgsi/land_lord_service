@@ -1,17 +1,20 @@
 <script setup lang="ts">
+import ReportNotice from '../components/ui/ReportNotice.vue';
+import { showNotice } from '../use/notice';
 import { useServerTableSort } from '../use/tableSort';
 import { IconAlertTriangle, IconPlus } from '@tabler/icons-vue';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import ActionMenu from './ui/ActionMenu.vue';
 import Badge from './ui/Badge.vue';
+import { contractAccrualTypeLabels } from '../store/contracts';
 import ContractAccrualActionModal from './ContractAccrualActionModal.vue';
 import ContractAccrualPaymentsModal from './ContractAccrualPaymentsModal.vue';
 import ConfirmModal from './ui/ConfirmModal.vue';
 import DataTable from './ui/DataTable.vue';
-import ExcelExportButton from './ui/ExcelExportButton.vue';
 import FormModal from './ui/FormModal.vue';
-import ReferenceSelect from './ui/ReferenceSelect.vue';
+import ContractAccrualFilters from './ContractAccrualFilters.vue';
 import useApi, { ApiError } from '../use/api';
+import useEvent from '../use/event';
 import { contractAccrualMenuItems } from '../use/contractAccrualActions';
 import { compareDecimal } from '../use/decimal';
 import type {
@@ -19,21 +22,38 @@ import type {
   ContractAccrualModalState,
   ContractAccrualRequest,
 } from '../types/components/ContractAccrualAction';
-import type { TableColumn } from '../types/components/ui/DataTable';
-import type { ContractAccrual, ContractAccrualList, ContractAccrualType, MonetaryContractAccrual, UtilityAccrualStatus, UtilityContractAccrual } from '../types/models/ContractAccrual';
+import type { TableAction, TableColumn, TableCreateAction } from '../types/components/ui/DataTable';
+import type { ActionMenuItem } from '../types/components/ui/ActionMenu';
+import type { ContractAccrual, ContractAccrualList, ContractAccrualReport, ContractAccrualReportRow, ContractAccrualType, MonetaryContractAccrual, UtilityAccrualStatus, UtilityContractAccrual } from '../types/models/ContractAccrual';
 import type { SecurityDepositBalance } from '../types/models/Contract';
+import { DATA_SAVED_MESSAGE } from '../messages';
 
-const props = defineProps<{ contractId?: number; monthlyPayment?: string; draft?: boolean }>();
-const emit = defineEmits<{ balanceChange: [balance: SecurityDepositBalance | null] }>();
+const props = defineProps<{
+  contractId?: number;
+  monthlyPayment?: string;
+  draft?: boolean;
+  caption?: string;
+  accrualReport?: boolean;
+  emitSummaryFilters?: boolean;
+  initialHiddenColumns?: readonly TableColumn<ContractAccrual>['key'][];
+}>();
+const emit = defineEmits<{
+  balanceChange: [balance: SecurityDepositBalance | null];
+  summaryFiltersChange: [query: string];
+}>();
 const { api, errorText } = useApi();
+const events = useEvent();
+const eventSource = Symbol();
 const rows = ref<ContractAccrual[]>([]);
+const reportRows = ref<ContractAccrualReportRow[]>([]);
+const accruedPeriods = ref<string[]>([]);
+const reportTotals = ref<ContractAccrualReport['totals']>();
 const page = ref(1);
 const { sortQuery, changeSort } = useServerTableSort(() => void load(1));
 const total = ref(0);
 const loading = ref(true);
 const error = ref('');
 const actionError = ref('');
-const notice = ref('');
 const action = ref<ContractAccrualModalState | null>(null);
 const utilityCancellation = ref<UtilityContractAccrual | null>(null);
 const paymentsAccrualId = ref<number | null>(null);
@@ -46,18 +66,37 @@ const canAddAccrual = ref(false);
 const nextAccrualPeriod = ref<string | null>(null);
 const availableAccrualPeriods = ref<string[]>([]);
 const selectedAccrualPeriod = ref<string | null>(null);
+const reportAddRow = ref<ContractAccrualReportRow | null>(null);
 const addAccrualError = ref('');
+const addablePeriods = computed(() => {
+  const reportRow = reportAddRow.value;
+
+  if (!reportRow) return availableAccrualPeriods.value;
+
+  return reportRows.value.some((row) =>
+    row.id === reportRow.id && row.periodMonth === reportRow.periodMonth && row.canAddAccrual,
+  )
+    ? [reportRow.periodMonth]
+    : [];
+});
 const canSubmitAccrual = computed(() =>
   selectedAccrualPeriod.value !== null &&
-  availableAccrualPeriods.value.includes(selectedAccrualPeriod.value),
+  addablePeriods.value.includes(selectedAccrualPeriod.value),
 );
 const canCorrect = ref(false);
 const now = ref(Date.now());
-const registry = computed(() => props.contractId === undefined);
-const path = computed(() =>
-  registry.value ? '/api/accruals' : '/api/contracts/' + props.contractId + '/accruals',
-);
-const caption = computed(() => (registry.value ? 'Начисления' : 'Начисления и оплата'));
+const contract = computed(() => !props.accrualReport && props.contractId !== undefined);
+const registry = computed(() => !props.accrualReport && !contract.value);
+const path = computed(() => {
+  if (props.accrualReport) return '/api/accruals/report';
+
+  return registry.value ? '/api/accruals' : '/api/contracts/' + props.contractId + '/accruals';
+});
+const caption = computed(() => {
+  if (props.accrualReport) return 'Отчет по начислениям';
+
+  return props.caption ?? (registry.value ? 'Начисления' : 'Начисления и оплата');
+});
 const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Moscow' }).format(new Date());
 const currentPeriod = today.slice(0, 7) + '-01';
 const [year = 0, currentMonth = 1] = currentPeriod.split('-').map(Number);
@@ -66,36 +105,71 @@ const periods = Array.from({ length: 25 }, (_, index) =>
 );
 const activeOnly = ref(true);
 const unpaidOnly = ref(true);
-const periodMonth = ref(currentPeriod);
+const noAccruals = ref(false);
+const discountOnly = ref(false);
+const defaultPeriod = computed(() => contract.value ? '' : currentPeriod);
+const periodMonth = ref(defaultPeriod.value);
 const accrualType = ref<ContractAccrualType | ''>('');
 const renterId = ref<number | null>(null);
 const objectId = ref<number | null>(null);
 const filtersChanged = computed(() =>
   !activeOnly.value ||
   !unpaidOnly.value ||
-  periodMonth.value !== currentPeriod ||
+  noAccruals.value ||
+  discountOnly.value ||
+  periodMonth.value !== defaultPeriod.value ||
   accrualType.value !== '' ||
   renterId.value !== null ||
   objectId.value !== null,
 );
 
+const emptyText = computed(() => contract.value && filtersChanged.value
+  ? 'По выбранным фильтрам начислений нет.'
+  : 'Начислений пока нет.',
+);
+
 function resetFilters() {
   activeOnly.value = true;
   unpaidOnly.value = true;
-  periodMonth.value = currentPeriod;
+  noAccruals.value = false;
+  discountOnly.value = false;
+  periodMonth.value = defaultPeriod.value;
   accrualType.value = '';
   renterId.value = null;
   objectId.value = null;
 }
 
-const filterParams = computed(() => new URLSearchParams(registry.value ? {
-  activeOnly: activeOnly.value ? '1' : '0',
-  unpaidOnly: unpaidOnly.value ? '1' : '0',
-  ...(periodMonth.value ? { periodMonth: periodMonth.value } : { allPeriods: '1' }),
-  ...(accrualType.value ? { accrualType: accrualType.value } : {}),
-  ...(renterId.value ? { renterId: String(renterId.value) } : {}),
-  ...(objectId.value ? { objectId: String(objectId.value) } : {}),
-} : {}));
+const filterParams = computed(() => {
+  const params = new URLSearchParams();
+
+  if (periodMonth.value) params.set('periodMonth', periodMonth.value);
+
+  if (accrualType.value) params.set('accrualType', accrualType.value);
+
+  if (contract.value) return params;
+
+  if (renterId.value !== null) params.set('renterId', String(renterId.value));
+
+  if (objectId.value !== null) params.set('objectId', String(objectId.value));
+
+  if (props.accrualReport) {
+    if (noAccruals.value) params.set('noAccruals', '1');
+
+    if (discountOnly.value) params.set('discountOnly', '1');
+  } else {
+    params.set('activeOnly', activeOnly.value ? '1' : '0');
+    params.set('unpaidOnly', unpaidOnly.value ? '1' : '0');
+
+    if (!periodMonth.value) params.set('allPeriods', '1');
+  }
+
+  return params;
+});
+
+if (props.emitSummaryFilters) {
+  watch(filterParams, (params) => emit('summaryFiltersChange', params.toString()), { immediate: true });
+}
+
 const exportableColumns = new Set(['objectName', 'renterName', 'accrualType', 'periodMonth', 'amount', 'payment', 'remainingAmount']);
 const visibleExportColumns = ref<string[] | null>(null);
 const exportEndpoint = computed(() => {
@@ -129,16 +203,21 @@ const discountRubles = new Intl.NumberFormat('ru-RU', {
   minimumFractionDigits: 2,
   maximumFractionDigits: 2,
 });
-const accrualTypeLabels = {
-  rent: 'Аренда',
-  utility: 'Коммуналка',
-  securityDeposit: 'Обеспечительный платёж',
-} satisfies Record<ContractAccrualType, string>;
 const utilityDebt = {
   unpaid: { label: 'Да', color: 'red' },
   partial: { label: 'Да', color: 'orange' },
   paid: { label: 'Нет', color: 'green' },
 } as const;
+const typeColumn: TableColumn<ContractAccrual> = {
+  key: 'accrualType',
+  label: 'Тип начисления',
+  value: (row) => contractAccrualTypeLabels[row.accrualType],
+};
+const periodColumn: TableColumn<ContractAccrual> = {
+  key: 'periodMonth',
+  label: 'Период',
+  value: (row) => row.accrualType === 'securityDeposit' ? '—' : period(row.periodMonth),
+};
 const columns = computed<TableColumn<ContractAccrual>[]>(() => [
   ...(registry.value
     ? [
@@ -155,18 +234,54 @@ const columns = computed<TableColumn<ContractAccrual>[]>(() => [
         },
       ]
     : []),
-  { key: 'accrualType', label: 'Тип начисления', value: (row) => accrualTypeLabels[row.accrualType] },
-  {
-    key: 'periodMonth',
-    label: 'Назначение',
-    value: (row) => row.accrualType === 'securityDeposit'
-      ? accrualTypeLabels[row.accrualType]
-      : accrualTypeLabels[row.accrualType] + ' за ' + period(row.periodMonth),
-  },
+  ...(contract.value ? [periodColumn, typeColumn] : [typeColumn, periodColumn]),
   { key: 'amount', label: 'Начислено' },
   { key: 'payment', label: 'Оплачено' },
   { key: 'remainingAmount', label: 'Долг' },
 ]);
+const reportColumns: TableColumn<ContractAccrualReportRow>[] = [
+  { key: 'contractNum', label: 'Договор', value: (row) => row.contractNum },
+  { key: 'renterName', label: 'Арендатор', value: (row) => row.renterName },
+  { key: 'objectName', label: 'Объект', value: (row) => row.objectName },
+  { key: 'periodMonth', label: 'Период', value: (row) => period(row.periodMonth), sortable: false },
+  { key: 'contractAmount', label: 'Сумма по договору', value: (row) => rubles.format(row.contractAmount) },
+  { key: 'rent', label: 'Начислено', value: (row) => row.rent ? rubles.format(row.rent.amount) : 'Не начислено' },
+  { key: 'utility', label: 'Коммуналка' },
+];
+
+type ReportAction = ContractAccrualAction | 'add';
+const utilityAccrualBadges = {
+  accrued: { text: 'Да', color: 'green' },
+  missing: { text: 'нет', color: 'red' },
+  notRequired: { text: 'не требуется', color: 'secondary' },
+  cancelled: { text: 'не начислять', color: 'blue' },
+} as const;
+const reportTableRows = computed(() => reportRows.value.map((row) => ({
+  ...row,
+  actions: reportMenuItems(row),
+  utilityBadge: reportUtilityBadge(row),
+})));
+const reportSummary = computed(() => {
+  const totals = reportTotals.value;
+
+  if (!totals || !reportRows.value.length) return undefined;
+
+  const differenceSign = compareDecimal(totals.difference, '0');
+  const prefix = differenceSign > 0 ? '+' : '';
+
+  return {
+    label: 'Итого',
+    values: {
+      contractAmount: rubles.format(totals.contractAmount),
+      rent: rubles.format(totals.rent),
+    },
+    action: {
+      label: 'Разница',
+      value: prefix + rubles.format(differenceSign === 0 ? 0 : totals.difference),
+      valueClass: differenceSign < 0 ? 'accrual-report-negative' : 'text-green',
+    },
+  };
+});
 const hasActions = computed(() => canRecordPayment.value || canCorrect.value);
 let controller: AbortController | undefined;
 let expiryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -209,13 +324,58 @@ function menuItems(row: ContractAccrual) {
   );
 }
 
+function reportUtilityBadge(row: ContractAccrualReportRow) {
+  if (!row.utility) {
+    return row.utilityRequired ? utilityAccrualBadges.missing : utilityAccrualBadges.notRequired;
+  }
+
+  return row.utility.utility.status === 'cancelled'
+    ? utilityAccrualBadges.cancelled
+    : utilityAccrualBadges.accrued;
+}
+
+function reportContractRoute(row: ContractAccrualReportRow) {
+  return { path: '/contracts/' + row.id, query: { tab: 'accruals' } };
+}
+
+function reportMenuItems(row: ContractAccrualReportRow): ActionMenuItem<ReportAction>[] {
+  const items: ActionMenuItem<ReportAction>[] = [];
+
+  if (row.canAddAccrual) {
+    items.push({ value: 'add', label: 'Добавить начисление', icon: IconPlus, iconColor: 'primary' });
+  }
+
+  if (row.rent) {
+    items.push(...menuItems(row.rent).filter(({ value }) => value === 'discount' || value === 'restore'));
+  }
+
+  if (row.utility) {
+    const cancel = menuItems(row.utility).find(({ value }) => value === 'utilityCancel');
+
+    if (cancel) items.push({ ...cancel, label: 'Отменить начисление коммуналки' });
+  }
+
+  return items;
+}
+
+function selectReportAction(row: ContractAccrualReportRow, kind: ReportAction) {
+  if (kind === 'add') {
+    if (row.canAddAccrual) openAddAccrual(row);
+
+    return;
+  }
+
+  const accrual = kind === 'utilityCancel' ? row.utility : row.rent;
+
+  if (accrual) selectAction(accrual, kind);
+}
+
 function selectAction(row: ContractAccrual, kind: ContractAccrualAction) {
   const item = menuItems(row).find((candidate) => candidate.value === kind);
 
   if (loading.value || saving.value || !item || item.disabled) return;
 
   actionError.value = '';
-  notice.value = '';
 
   if (kind === 'utilityFull' || kind === 'utilityPartial') {
     if (row.utility) void submitUtility(row, kind === 'utilityFull' ? 'paid' : 'partial');
@@ -279,16 +439,16 @@ async function submit(row: MonetaryContractAccrual, request: ContractAccrualRequ
     if (request.kind === 'credit') {
       const result = await api<{ amount: `${number}` }>(url + '/deposit-credit', { method: 'POST' });
 
-      notice.value = 'Зачтено из обеспечительного платежа ' + rubles.format(result.amount) + '.';
+      showNotice('Зачтено из обеспечительного платежа ' + rubles.format(result.amount) + '.');
     } else if (request.kind === 'delete') {
       await api(url + '/payments/' + request.paymentId, { method: 'DELETE' });
-      notice.value = 'Оплата удалена.';
+      showNotice('Оплата удалена.');
     } else if (request.kind === 'deleteAll') {
       await api(url + '/payments/cancel', {
         method: 'POST',
         body: JSON.stringify({ paymentIds: request.paymentIds }),
       });
-      notice.value = request.paymentIds.length > 1 ? 'Платежи удалены.' : 'Оплата удалена.';
+      showNotice(request.paymentIds.length > 1 ? 'Платежи удалены.' : 'Оплата удалена.');
     } else if (request.kind === 'full' || request.kind === 'payment') {
       const body =
         request.kind === 'full'
@@ -299,7 +459,7 @@ async function submit(row: MonetaryContractAccrual, request: ContractAccrualRequ
         body: JSON.stringify(body),
       });
 
-      notice.value = 'Оплата на сумму ' + rubles.format(result.amount) + ' внесена.';
+      showNotice('Оплата на сумму ' + rubles.format(result.amount) + ' внесена.');
     } else {
       await api(url + '/corrections', {
         method: 'POST',
@@ -311,13 +471,13 @@ async function submit(row: MonetaryContractAccrual, request: ContractAccrualRequ
             request.kind === 'restore' ? request.expectedCorrectionId : undefined,
         }),
       });
-      notice.value = {
+      showNotice({
         discount: 'Скидка применена.',
         restore: 'Полное начисление восстановлено.',
-      }[request.kind];
+      }[request.kind]);
     }
 
-    await load();
+    await refreshAfterMutation();
 
     if (error.value) paymentsAccrualId.value = null;
 
@@ -346,12 +506,12 @@ async function submitUtility(row: UtilityContractAccrual, status: Exclude<Utilit
     await api('/api/contracts/' + row.contract.id + '/accruals/' + row.id + '/utility/' + status, {
       method: 'PUT',
     });
-    notice.value = {
+    showNotice({
       paid: 'Отмечена полная оплата коммуналки.',
       partial: 'Отмечена частичная оплата коммуналки.',
       cancelled: 'Начисление коммуналки отменено.',
-    }[status];
-    await load();
+    }[status]);
+    await refreshAfterMutation();
   } catch (e) {
     actionError.value = errorText(e);
 
@@ -362,13 +522,25 @@ async function submitUtility(row: UtilityContractAccrual, status: Exclude<Utilit
   }
 }
 
-function openAddAccrual() {
-  if (loading.value || saving.value || !nextAccrualPeriod.value) return;
+function openAddAccrual(reportRow: ContractAccrualReportRow | null = null) {
+  const period = reportRow?.periodMonth ?? nextAccrualPeriod.value;
 
-  notice.value = '';
+  if (loading.value || saving.value || !period) return;
+
   actionError.value = '';
   addAccrualError.value = '';
-  selectedAccrualPeriod.value = nextAccrualPeriod.value;
+  reportAddRow.value = reportRow;
+  selectedAccrualPeriod.value = period;
+}
+
+function closeAddAccrual() {
+  selectedAccrualPeriod.value = null;
+  reportAddRow.value = null;
+}
+
+async function refreshAfterMutation(nextPage = page.value) {
+  events.emit('contract-accruals-changed', eventSource);
+  await load(nextPage);
 }
 
 async function addAccrual() {
@@ -376,22 +548,27 @@ async function addAccrual() {
 
   saving.value = true;
   addAccrualError.value = '';
+  const reportRow = reportAddRow.value;
+  const endpoint = reportRow ? '/api/contracts/' + reportRow.id + '/accruals' : path.value;
+  const nextPage = reportRow ? page.value : 1;
 
   try {
-    await api(path.value, {
+    await api(endpoint, {
       method: 'POST',
       body: JSON.stringify({ periodMonth: selectedAccrualPeriod.value }),
     });
-    selectedAccrualPeriod.value = null;
-    notice.value = 'Начисление добавлено.';
-    await load(1);
+    closeAddAccrual();
+    showNotice(DATA_SAVED_MESSAGE);
+    await refreshAfterMutation(nextPage);
   } catch (e) {
     addAccrualError.value = e instanceof ApiError ? Object.values(e.errors)[0] || errorText(e) : errorText(e);
 
     if (e instanceof ApiError && [403, 404, 409].includes(e.status)) {
-      await load(1);
+      await load(nextPage);
 
-      if (!canSubmitAccrual.value && nextAccrualPeriod.value) selectedAccrualPeriod.value = nextAccrualPeriod.value;
+      if (!reportRow && !canSubmitAccrual.value && nextAccrualPeriod.value) {
+        selectedAccrualPeriod.value = nextAccrualPeriod.value;
+      }
     }
   } finally {
     saving.value = false;
@@ -413,7 +590,7 @@ async function load(nextPage = page.value) {
 
     if (sortQuery.value.sort) params.set('sort', sortQuery.value.sort);
 
-    const result = await api<ContractAccrualList>(path.value + '?' + params, {
+    const result = await api<ContractAccrualList | ContractAccrualReport>(path.value + '?' + params, {
       signal: current.signal,
     });
 
@@ -427,7 +604,18 @@ async function load(nextPage = page.value) {
       return;
     }
 
+    page.value = result.page;
+    total.value = result.total;
+
+    if (!('canAddAccrual' in result)) {
+      reportRows.value = result.items;
+      reportTotals.value = result.totals;
+
+      return;
+    }
+
     rows.value = result.items;
+    accruedPeriods.value = result.accruedPeriods ?? [];
     refreshPaymentPermissions();
     canRecordPayment.value = result.canRecordPayment;
     canAddAccrual.value = result.canAddAccrual;
@@ -437,8 +625,6 @@ async function load(nextPage = page.value) {
     if (!registry.value) emit('balanceChange', result.securityBalance ?? null);
 
     canCorrect.value = result.canCorrect;
-    page.value = result.page;
-    total.value = result.total;
   } catch (e) {
     if (!current.signal.aborted) error.value = errorText(e);
   } finally {
@@ -448,208 +634,218 @@ async function load(nextPage = page.value) {
 
 defineExpose({ reload: load });
 
-watch([activeOnly, unpaidOnly, periodMonth, accrualType, renterId, objectId], () => void load(1));
-onMounted(() => load());
+// Filters can change together, so load once per update and start at the first page.
+watch(filterParams, () => void load(1));
+
+function reloadAfterAccrualChange(source: symbol) {
+  if (source !== eventSource) void load();
+}
+
+onMounted(() => {
+  events.on('contract-accruals-changed', reloadAfterAccrualChange);
+  void load();
+});
 onBeforeUnmount(() => {
+  events.off('contract-accruals-changed', reloadAfterAccrualChange);
   controller?.abort();
   clearTimeout(expiryTimer);
 });
+
+const createAction = computed<TableCreateAction | undefined>(() => !registry.value && canAddAccrual.value ? {
+  label: 'Добавить начисление',
+  text: 'Добавить начисление',
+  variant: 'secondary',
+  run: openAddAccrual,
+  disabled: loading.value || saving.value || !!error.value || !nextAccrualPeriod.value,
+} : undefined);
+const tableActions = computed<TableAction[]>(() => registry.value ? [
+  {
+    id: 'excel',
+    type: 'export',
+    endpoint: exportEndpoint.value,
+    filename: 'accruals.xlsx',
+    disabled: loading.value || visibleExportColumns.value?.length === 0,
+  },
+] : []);
 </script>
 
 <template>
-  <div
+  <ReportNotice
     v-if="error"
-    class="alert alert-danger m-3"
-    role="alert"
-  >
-    {{ error }}
-    <button
-      type="button"
-      class="btn ms-2"
-      @click="load()"
-    >
-      Повторить
-    </button>
-  </div>
-  <div
-    v-if="notice"
-    class="alert alert-success m-3"
-    role="status"
-  >
-    {{ notice }}
-  </div>
-  <div
+    :message="error"
+    action-label="Повторить"
+    action-title="Повторить загрузку начислений"
+    @action="load()"
+  />
+  <ReportNotice
     v-if="actionError && !action"
-    class="alert alert-danger m-3"
-    role="alert"
-  >
-    {{ actionError }}
-  </div>
+    :message="actionError"
+  />
   <DataTable
-    :rows="rows"
-    :columns="columns"
+    v-if="accrualReport"
+    :rows="reportTableRows"
+    :columns="reportColumns"
+    :summary="reportSummary"
     :page="page"
     :total="total"
     :loading="loading"
     :error="!!error"
     :caption="caption"
-    empty-text="Начислений пока нет."
+    empty-text=""
+    server-sorting
+    @page-change="load"
+    @sort-change="changeSort"
+  >
+    <template #filters>
+      <ContractAccrualFilters
+        v-model:period-month="periodMonth"
+        v-model:accrual-type="accrualType"
+        v-model:renter-id="renterId"
+        v-model:object-id="objectId"
+        :periods="periods"
+        :period-label="period"
+        :changed="filtersChanged"
+        report
+        @reset="resetFilters"
+      >
+        <div class="col-12 col-lg-3">
+          <label class="form-check form-switch">
+            <input
+              v-model="noAccruals"
+              type="checkbox"
+              role="switch"
+              class="form-check-input"
+            />
+            <span class="form-check-label">
+              Нет начислений
+            </span>
+          </label>
+        </div>
+        <div class="col-12 col-lg-3">
+          <label class="form-check form-switch">
+            <input
+              v-model="discountOnly"
+              type="checkbox"
+              role="switch"
+              class="form-check-input"
+            />
+            <span class="form-check-label">
+              Только со скидкой
+            </span>
+          </label>
+        </div>
+      </ContractAccrualFilters>
+    </template>
+    <template #cell="{ row, column }">
+      <Badge
+        v-if="column.key === 'contractNum'"
+        :to="reportContractRoute(row)"
+        wrap
+      >
+        {{ row.contractNum }}
+      </Badge>
+      <Badge
+        v-else-if="column.key === 'utility'"
+        :color="row.utilityBadge.color"
+      >
+        {{ row.utilityBadge.text }}
+      </Badge>
+      <span
+        v-else-if="column.key === 'rent' && row.rentBelowMonthlyPayment"
+        class="text-orange fw-semibold"
+      >
+        {{ column.value?.(row) }}
+      </span>
+      <template v-else>
+        {{ column.value?.(row) }}
+      </template>
+    </template>
+    <template #rowActions="{ row }">
+      <ActionMenu
+        label="Действие"
+        title="Открыть действия по начислениям для этого договора"
+        variant="outline-secondary"
+        :items="row.actions"
+        :disabled="loading || saving || !row.actions.some((item) => !item.disabled)"
+        floating
+        @select="selectReportAction(row, $event)"
+      />
+    </template>
+  </DataTable>
+  <DataTable
+    v-else
+    :create-action="createAction"
+    :rows="rows"
+    :columns="columns"
+    :initial-hidden-columns="initialHiddenColumns"
+    :actions="tableActions"
+    :page="page"
+    :total="total"
+    :loading="loading"
+    :error="!!error"
+    :caption="caption"
+    :empty-text="emptyText"
     @page-change="load"
     @sort-change="changeSort"
     @columns-change="updateExportColumns"
   >
-    <template #header>
-      <div
-        v-if="registry"
-        class="w-100"
-      >
-        <div class="row g-3 align-items-end">
-          <div class="col-12 col-sm-6 col-xl-2">
-            <label
-              for="accrual-period-filter"
-              class="form-label"
-            >
-              Период
-            </label>
-            <select
-              id="accrual-period-filter"
-              v-model="periodMonth"
-              class="form-select"
-            >
-              <option value="">
-                Все периоды
-              </option>
-              <option
-                v-for="option in periods"
-                :key="option"
-                :value="option"
-              >
-                {{ period(option) }}
-              </option>
-            </select>
-          </div>
-          <div class="col-12 col-sm-6 col-xl">
-            <label
-              for="accrual-type-filter"
-              class="form-label"
-            >
-              Тип начисления
-            </label>
-            <select
-              id="accrual-type-filter"
-              v-model="accrualType"
-              class="form-select"
-            >
-              <option value="">
-                Все типы
-              </option>
-              <option
-                v-for="(label, value) in accrualTypeLabels"
-                :key="value"
-                :value="value"
-              >
-                {{ label }}
-              </option>
-            </select>
-          </div>
-          <div class="col-12 col-sm-6 col-xl">
-            <ReferenceSelect
-              id="accrual-renter-filter"
-              v-model="renterId"
-              label="Арендатор"
-              endpoint="/api/renters"
-              :required="false"
-              :allow-create="false"
-              :validate-on-blur="false"
-            />
-          </div>
-          <div class="col-12 col-sm-6 col-xl">
-            <ReferenceSelect
-              id="accrual-object-filter"
-              v-model="objectId"
-              label="Объект"
-              endpoint="/api/objects"
-              :required="false"
-              :allow-create="false"
-              :validate-on-blur="false"
-            />
-          </div>
-          <div class="col-12 col-xl-auto">
-            <div
-              class="d-grid gap-2 border-start ps-3"
-              role="group"
-              aria-label="Статусы"
-            >
-              <label class="form-check form-switch mb-0">
-                <input
-                  v-model="activeOnly"
-                  type="checkbox"
-                  role="switch"
-                  class="form-check-input"
-                />
-                <span class="form-check-label">
-                  Только действующие
-                </span>
-              </label>
-              <label class="form-check form-switch mb-0">
-                <input
-                  v-model="unpaidOnly"
-                  type="checkbox"
-                  role="switch"
-                  class="form-check-input"
-                />
-                <span class="form-check-label">
-                  Не оплачено
-                </span>
-              </label>
-            </div>
-          </div>
-          <div
-            v-if="filtersChanged"
-            class="col-12"
-          >
-            <button
-              type="button"
-              class="btn btn-sm"
-              @click="resetFilters"
-            >
-              Очистить фильтры
-            </button>
-          </div>
-        </div>
-      </div>
-      <div
-        v-else
-        class="d-flex flex-wrap align-items-center gap-2"
-      >
-        <h2 class="card-title m-0">
-          Начисления и оплата
-        </h2>
-        <Badge wrap>
-          {{ monthlyPaymentLabel }}
-        </Badge>
-      </div>
-    </template>
     <template
-      v-if="registry || canAddAccrual"
-      #actions
+      v-if="!registry"
+      #header
     >
-      <ExcelExportButton
+      <Badge wrap>
+        {{ monthlyPaymentLabel }}
+      </Badge>
+    </template>
+    <template #filters>
+      <ContractAccrualFilters
         v-if="registry"
-        :endpoint="exportEndpoint"
-        filename="accruals.xlsx"
-        :disabled="loading || visibleExportColumns?.length === 0"
-      />
-      <button
-        v-else
-        type="button"
-        class="btn btn-primary"
-        :disabled="loading || saving || !!error || !nextAccrualPeriod"
-        @click="openAddAccrual"
+        v-model:period-month="periodMonth"
+        v-model:accrual-type="accrualType"
+        v-model:renter-id="renterId"
+        v-model:object-id="objectId"
+        :periods="periods"
+        :period-label="period"
+        :changed="filtersChanged"
+        @reset="resetFilters"
       >
-        <IconPlus aria-hidden="true" />
-        Добавить начисление
-      </button>
+        <div class="col-12 col-lg-3">
+          <label class="form-check form-switch">
+            <input
+              v-model="activeOnly"
+              type="checkbox"
+              role="switch"
+              class="form-check-input"
+            />
+            <span class="form-check-label">
+              Только действующие
+            </span>
+          </label>
+        </div>
+        <div class="col-12 col-lg-3">
+          <label class="form-check form-switch">
+            <input
+              v-model="unpaidOnly"
+              type="checkbox"
+              role="switch"
+              class="form-check-input"
+            />
+            <span class="form-check-label">
+              Не оплачено
+            </span>
+          </label>
+        </div>
+      </ContractAccrualFilters>
+      <ContractAccrualFilters
+        v-else
+        v-model:period-month="periodMonth"
+        v-model:accrual-type="accrualType"
+        :periods="accruedPeriods"
+        :period-label="period"
+        :changed="filtersChanged"
+        contract
+        @reset="resetFilters"
+      />
     </template>
     <template #cell="{ row, column }">
       <template v-if="column.key === 'amount'">
@@ -771,6 +967,8 @@ onBeforeUnmount(() => {
       <ActionMenu
         v-if="menuItems(row).length"
         label="Действия"
+        title="Открыть действия с начислением и его оплатой"
+        variant="outline-secondary"
         :items="menuItems(row)"
         :disabled="loading || saving"
         floating
@@ -783,17 +981,14 @@ onBeforeUnmount(() => {
     title="Добавить начисление"
     compact
     :busy="saving"
-    @close="selectedAccrualPeriod = null"
+    @close="closeAddAccrual"
   >
     <form @submit.prevent="addAccrual">
       <div class="modal-body">
-        <div
+        <ReportNotice
           v-if="addAccrualError"
-          class="alert alert-danger"
-          role="alert"
-        >
-          {{ addAccrualError }}
-        </div>
+          :message="addAccrualError"
+        />
         <label
           for="add-accrual-period"
           class="form-label"
@@ -807,7 +1002,7 @@ onBeforeUnmount(() => {
           :disabled="saving"
         >
           <option
-            v-for="option in availableAccrualPeriods"
+            v-for="option in addablePeriods"
             :key="option"
             :value="option"
           >
@@ -818,8 +1013,9 @@ onBeforeUnmount(() => {
       <div class="modal-footer justify-content-between">
         <button
           type="submit"
-          class="btn btn-primary"
+          class="btn btn-info"
           :disabled="saving || !canSubmitAccrual"
+          title="Создать начисление за выбранный период"
         >
           ОК
         </button>
@@ -827,7 +1023,7 @@ onBeforeUnmount(() => {
           type="button"
           class="btn ms-auto"
           :disabled="saving"
-          @click="selectedAccrualPeriod = null"
+          @click="closeAddAccrual"
         >
           Закрыть
         </button>
@@ -837,6 +1033,7 @@ onBeforeUnmount(() => {
   <ConfirmModal
     v-if="utilityCancellation"
     title="Отменить начисление"
+    variant="info"
     :message="'Отменить начисление коммуналки за ' + period(utilityCancellation.periodMonth) + '?'"
     :busy="saving"
     @confirm="submitUtility(utilityCancellation, 'cancelled')"

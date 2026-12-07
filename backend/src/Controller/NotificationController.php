@@ -35,7 +35,7 @@ final class NotificationController extends AbstractController
     }
 
     #[Route('/unread-count', methods: ['GET'])]
-    #[OA\Get(summary: 'Количество моих непрочитанных сообщений')]
+    #[OA\Get(summary: 'Количество моих невыполненных напоминаний')]
     #[OA\Response(response: 200, description: 'Количество', content: new OA\JsonContent(ref: '#/components/schemas/NotificationCount'))]
     public function count(
         #[CurrentUser]
@@ -47,7 +47,7 @@ final class NotificationController extends AbstractController
     }
 
     #[Route('/calendar', methods: ['GET'])]
-    #[OA\Get(description: 'Только мои уведомления с dueDate. start включительно, end исключительно, YYYY-MM-DD, не более 370 дней. Прочитанные сообщения остаются в календаре: синие — новые, зелёные — прочитанные/исполненные.', summary: 'Мои уведомления в календаре')]
+    #[OA\Get(description: 'Только мои уведомления с dueDate. start включительно, end исключительно, YYYY-MM-DD, не более 370 дней. Выполненные напоминания остаются в календаре со статусом completed.', summary: 'Мои уведомления в календаре')]
     #[OA\Response(response: 200, description: 'События', content: new OA\JsonContent(ref: '#/components/schemas/ContractCalendar'))]
     public function calendar(
         #[CurrentUser]
@@ -61,7 +61,7 @@ final class NotificationController extends AbstractController
     }
 
     #[Route('/read-all', methods: ['PUT'])]
-    #[OA\Put(description: 'Идемпотентно отмечает все мои сообщения прочитанными. Не меняет чужие сообщения и не удаляет календарные события.', summary: 'Прочитать все мои уведомления')]
+    #[OA\Put(description: 'Идемпотентно отмечает все мои напоминания выполненными. Сохраняет календарные события.', summary: 'Отметить все мои напоминания выполненными')]
     #[OA\Response(response: 200, description: 'Количество', content: new OA\JsonContent(ref: '#/components/schemas/NotificationCount'))]
     public function readAll(
         #[CurrentUser]
@@ -75,7 +75,7 @@ final class NotificationController extends AbstractController
     }
 
     #[Route('/{id}', requirements: ['id' => '\d+'], methods: ['GET'])]
-    #[OA\Get(description: 'Чтение записи само по себе не меняет readAt; интерфейс вызывает PUT /read после открытия.', summary: 'Моё уведомление')]
+    #[OA\Get(description: 'Получение записи не меняет readAt. Отметка ставится отдельным запросом PUT /read.', summary: 'Моё уведомление')]
     #[OA\Response(response: 200, description: 'Сообщение', content: new OA\JsonContent(ref: '#/components/schemas/Notification'))]
     #[OA\Response(response: 404, description: 'Уведомления нет или оно принадлежит другому пользователю')]
     public function show(
@@ -89,7 +89,7 @@ final class NotificationController extends AbstractController
     }
 
     #[Route('/{id}/read', requirements: ['id' => '\d+'], methods: ['PUT'])]
-    #[OA\Put(description: 'Идемпотентно; исходное время прочтения сохраняется при повторе. Для чужого ID — 404.', summary: 'Отметить моё уведомление прочитанным')]
+    #[OA\Put(description: 'Идемпотентно сохраняет время выполнения в readAt. Для чужого ID — 404.', summary: 'Отметить моё напоминание выполненным')]
     #[OA\Response(response: 200, description: 'Сообщение', content: new OA\JsonContent(ref: '#/components/schemas/Notification'))]
     #[OA\Response(response: 404, description: 'Уведомление не найдено')]
     public function read(

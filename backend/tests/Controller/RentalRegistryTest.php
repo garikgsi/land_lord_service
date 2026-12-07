@@ -87,7 +87,7 @@ final class RentalRegistryTest extends WebTestCase
                     self::assertResponseStatusCodeSame(201);
                     $id = json_decode($this->client->getResponse()->getContent(), true, flags: JSON_THROW_ON_ERROR)['id'];
                     $ids[] = $id;
-                    $paths[] = static::getContainer()->get(\App\Service\ObjectEgrnFileService::class)->path($this->em->find(\App\Entity\ObjectEgrnFile::class, $id));
+                    $paths[] = static::getContainer()->get(\App\Service\FileableService::class)->path($this->em->find(\App\Entity\Fileable::class, $id));
                 } finally {
                     if (is_file($temporary)) {
                         unlink($temporary);
@@ -152,9 +152,11 @@ final class RentalRegistryTest extends WebTestCase
     {
         $input = ['name' => 'Офис', 'address' => 'Адрес', 'square' => '100', 'landLordId' => $this->landLord()['id']];
         $input[$field] = $value;
+        $repository = $this->em->getRepository(RentalObject::class);
+        $countBefore = $repository->count([]);
         $body = $this->call('POST', '/api/objects', $input);
 
-        self::assertSame([422, true, 0], [$this->client->getResponse()->getStatusCode(), isset($body['errors'][$field]), $this->em->getRepository(RentalObject::class)->count([])]);
+        self::assertSame([422, true, $countBefore], [$this->client->getResponse()->getStatusCode(), isset($body['errors'][$field]), $repository->count([])]);
     }
 
     public static function invalidInputs(): iterable
@@ -205,9 +207,11 @@ final class RentalRegistryTest extends WebTestCase
     #[DataProvider('invalidColors')]
     public function testInvalidLandLordColorIsRejected(mixed $color): void
     {
+        $repository = $this->em->getRepository(LandLord::class);
+        $countBefore = $repository->count([]);
         $body = $this->call('POST', '/api/land-lords', ['name' => 'Color test', 'color' => $color]);
 
-        self::assertSame([422, true, 0], [$this->client->getResponse()->getStatusCode(), isset($body['errors']['color']), $this->em->getRepository(LandLord::class)->count([])]);
+        self::assertSame([422, true, $countBefore], [$this->client->getResponse()->getStatusCode(), isset($body['errors']['color']), $repository->count([])]);
     }
 
     public static function invalidColors(): iterable

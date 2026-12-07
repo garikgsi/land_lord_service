@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ReportNotice from '../components/ui/ReportNotice.vue';
 import { useServerTableSort } from '../use/tableSort';
 import Badge from '../components/ui/Badge.vue';
 import { computed, onMounted, ref } from 'vue';
@@ -57,23 +58,22 @@ onMounted(load);
 
 <template>
   <div class="page-heading">
-    <h1>
-      Настройки уведомлений
-    </h1>
+    <div>
+      <h1>
+        Настройки уведомлений
+      </h1>
+      <p>
+        События, сроки отправки и получатели уведомлений.
+      </p>
+    </div>
   </div>
-  <div
+  <ReportNotice
     v-if="error"
-    class="alert alert-danger"
-    role="alert"
-  >
-    {{ error }}
-    <button
-      class="btn ms-2"
-      @click="load"
-    >
-      Повторить
-    </button>
-  </div>
+    :message="error"
+    action-label="Повторить"
+    action-title="Повторить загрузку типов уведомлений"
+    @action="load"
+  />
   <section class="card">
     <DataTable
       server-sorting

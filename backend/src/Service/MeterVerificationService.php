@@ -4,15 +4,17 @@ declare(strict_types=1);
 
 namespace App\Service;
 
+use App\Calendar\CalendarScope;
 use App\Entity\Meter;
 use App\Entity\MeterVerification;
+use App\Entity\User;
 use App\Exception\InputException;
 use Doctrine\DBAL\LockMode;
 use Doctrine\ORM\EntityManagerInterface;
 
 final readonly class MeterVerificationService
 {
-    public function __construct(private EntityManagerInterface $em)
+    public function __construct(private EntityManagerInterface $em, private RoleCalendarService $calendar)
     {
     }
 
@@ -37,9 +39,9 @@ final readonly class MeterVerificationService
         return ['id' => $record->getId(), 'meterId' => $record->getMeter()->getId(), 'verificationDate' => $record->getVerificationDate()->format('Y-m-d'), 'nextVerificationDate' => $record->getNextVerificationDate()?->format('Y-m-d')];
     }
 
-    public function add(Meter $meter, \DateTimeImmutable $date, \DateTimeImmutable $next): MeterVerification
+    public function add(Meter $meter, \DateTimeImmutable $date, \DateTimeImmutable $next, ?User $actor = null): MeterVerification
     {
-        return $this->em->wrapInTransaction(function () use ($meter, $date, $next): MeterVerification {
+        return $this->em->wrapInTransaction(function () use ($meter, $date, $next, $actor): MeterVerification {
             $this->em->refresh($meter, LockMode::PESSIMISTIC_WRITE);
             if ($next <= $date) {
                 throw new InputException('nextVerificationDate', 'Следующая поверка должна быть позже текущей.');
@@ -54,12 +56,17 @@ final readonly class MeterVerificationService
             $record = $this->em->getRepository(MeterVerification::class)->findOneBy(['meter' => $meter, 'verificationDate' => $date])
                 ?? new MeterVerification($meter, $date, $next);
             $record->setNextVerificationDate($next);
-            if (null === $meter->getVerificationDate() || $date >= $meter->getVerificationDate()) {
+            $oldDue = $meter->getNextVerificationDate();
+            $previous = $meter->getVerificationDate();
+            if (null === $previous || $date >= $previous) {
                 $meter->setVerificationDate($date);
                 $meter->setNextVerificationDate($next);
             }
             $this->em->persist($record);
             $this->em->flush();
+            if ((null === $previous || $date > $previous) && $next != $oldDue) {
+                $this->calendar->completeForChange(CalendarScope::Technician, 'meter.verification', 'meter', $meter->getId(), $actor, $oldDue);
+            }
 
             return $record;
         });

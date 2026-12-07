@@ -2,6 +2,7 @@ import { IconFileX, IconPencil, IconTrendingUp } from '@tabler/icons-vue';
 import type { ContractAction } from '../types/components/ContractActions';
 import type { ActionMenuItem } from '../types/components/ui/ActionMenu';
 import type { ContractStatus } from '../types/models/Contract';
+import type { ContractAccrualType } from '../types/models/ContractAccrual';
 
 export const contractStatusLabels: Record<ContractStatus, string> = {
   active: 'Действует',
@@ -28,3 +29,9 @@ export const contractUtilityPaymentLabels = {
   variable: 'Переменная часть',
   independent: 'Самостоятельно',
 };
+
+export const contractAccrualTypeLabels = {
+  rent: 'Аренда',
+  utility: 'Коммуналка',
+  securityDeposit: 'Обеспечительный платёж',
+} satisfies Record<ContractAccrualType, string>;

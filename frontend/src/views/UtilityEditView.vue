@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ReportNotice from '../components/ui/ReportNotice.vue';
 import useCreateNavigation from '../use/createNavigation';
 import { computed, onMounted, ref } from 'vue';
 import { RouterLink, useRoute, onBeforeRouteLeave } from 'vue-router';
@@ -19,7 +20,6 @@ const record = ref<Unity | UnityProvider>();
 const form = ref<FormState | null>(null);
 const loading = ref(true);
 const error = ref('');
-const notice = ref('');
 const editing = computed(() => !!route.params.id);
 const base = computed(() => '/catalogues/' + props.kind);
 const isUnity = computed(() => props.kind === 'unities');
@@ -50,7 +50,6 @@ async function load() {
 
 async function saved(value: Unity | UnityProvider) {
   record.value = value;
-  notice.value = 'Запись сохранена.';
 
   if (!editing.value) await returnAfterCreate(base.value);
   else await returnAfterSave();
@@ -62,9 +61,14 @@ onMounted(load);
 
 <template>
   <div class="page-heading">
-    <h1>
-      {{ title }}
-    </h1>
+    <div>
+      <h1>
+        {{ title }}
+      </h1>
+      <p>
+        Параметры записи, доступной в коммунальных договорах и формах.
+      </p>
+    </div>
     <RouterLink
       :to="base"
       class="btn"
@@ -72,20 +76,10 @@ onMounted(load);
       К списку
     </RouterLink>
   </div>
-  <div
+  <ReportNotice
     v-if="error"
-    class="alert alert-danger"
-    role="alert"
-  >
-    {{ error }}
-  </div>
-  <div
-    v-if="notice"
-    class="alert alert-success"
-    role="status"
-  >
-    {{ notice }}
-  </div>
+    :message="error"
+  />
   <p
     v-if="loading"
     role="status"

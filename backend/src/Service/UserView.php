@@ -29,7 +29,7 @@ final readonly class UserView
             'roles' => $user->getAssignedRoles(),
             'phone' => $user->getPhone(),
             'position' => $user->getPosition(),
-            'avatarUrl' => null === $user->getAvatar() ? null : $this->urls->generate('user_avatar', ['id' => $id, 'v' => $user->getAvatar()]),
+            'avatarUrl' => null === $user->getAvatar() ? null : $this->urls->generate('user_avatar', ['id' => $id, 'v' => $user->getAvatar()->storageName]),
             'blocked' => $user->isBlocked(),
             'active' => $user->isActive(),
             'createdAt' => $user->getCreatedAt()->format(DATE_ATOM),

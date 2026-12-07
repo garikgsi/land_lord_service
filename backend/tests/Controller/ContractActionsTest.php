@@ -17,6 +17,8 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 
 final class ContractActionsTest extends WebTestCase
 {
+    use CreatesSignedContract;
+
     private KernelBrowser $client;
     private EntityManagerInterface $em;
     private string $token;
@@ -59,6 +61,14 @@ final class ContractActionsTest extends WebTestCase
         return json_decode($this->client->getResponse()->getContent(), true, flags: JSON_THROW_ON_ERROR);
     }
 
+    private function versions(int $id): array
+    {
+        $history = $this->call('GET', '/api/contracts/'.$id.'/history');
+        self::assertResponseIsSuccessful();
+
+        return array_values(array_filter($history['items'], static fn (array $entry): bool => isset($entry['nextData']['monthlyPayment'])));
+    }
+
     private function input(array $changes = []): array
     {
         $landLord = new LandLord('Owner');
@@ -78,26 +88,26 @@ final class ContractActionsTest extends WebTestCase
 
     public function testCreationAndAmendmentHaveContiguousFullSnapshots(): void
     {
-        $created = $this->call('POST', '/api/contracts', $this->input(['monthlyPayment' => '100']));
-        $initial = $this->call('GET', '/api/contracts/'.$created['id'].'/history');
+        $created = $this->createSignedContract($this->input(['monthlyPayment' => '100']));
+        $initial = $this->versions($created['id']);
         $emptyArchive = (int) $this->em->getConnection()->fetchOne('SELECT COUNT(*) FROM contracts_history');
         $amended = $this->call('PUT', '/api/contracts/'.$created['id'].'/amendment', [
             'renterId' => $created['renter']['id'], 'expiryDate' => $created['expiryDate'], 'monthlyPayment' => '200',
         ]);
-        $history = $this->call('GET', '/api/contracts/'.$created['id'].'/history');
+        $history = $this->versions($created['id']);
         $old = $this->em->getConnection()->fetchAssociative('SELECT * FROM contracts_history WHERE id = ?', [$created['id']]);
 
         self::assertSame(
             [1, 'created', 0, '200', 2, 'amendment', true, false, '100', $amended['validFrom'], $created['contractNum'], $created['space']['id']],
-            [$initial['total'], $initial['items'][0]['type'], $emptyArchive, $amended['monthlyPayment'], $history['total'],
-                $history['items'][0]['type'], $history['items'][0]['current'], $history['items'][1]['current'],
-                $old['monthly_payment'], $history['items'][1]['validTo'], $amended['contractNum'], $amended['space']['id']]
+            [count($initial), $initial[0]['type'], $emptyArchive, $amended['monthlyPayment'], count($history),
+                $history[0]['type'], $history[0]['current'], $history[1]['current'],
+                $old['monthly_payment'], $history[1]['validTo'], $amended['contractNum'], $amended['space']['id']]
         );
     }
 
     public function testNoOpDoesNotArchiveOrChangeValidity(): void
     {
-        $created = $this->call('POST', '/api/contracts', $this->input(['monthlyPayment' => '100']));
+        $created = $this->createSignedContract($this->input(['monthlyPayment' => '100']));
         $updated = $this->call('PUT', '/api/contracts/'.$created['id'].'/amendment', [
             'renterId' => $created['renter']['id'], 'expiryDate' => $created['expiryDate'], 'monthlyPayment' => '100.00',
         ]);
@@ -110,7 +120,7 @@ final class ContractActionsTest extends WebTestCase
 
     public function testFutureIndexationChangesImmediatelyAndVersionsUseSaveTime(): void
     {
-        $created = $this->call('POST', '/api/contracts', $this->input([
+        $created = $this->createSignedContract($this->input([
             'contractDate' => '2026-01-01', 'expiryDate' => '2028-12-31', 'monthlyPayment' => '100.005',
         ]));
         $before = new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
@@ -122,20 +132,20 @@ final class ContractActionsTest extends WebTestCase
         $savedAt = new \DateTimeImmutable($updated['validFrom']);
         $stateBefore = static::getContainer()->get(\App\Service\EntityHistoryService::class)->stateAt(Contract::class, $created['id'], $before);
         $stateAfter = static::getContainer()->get(\App\Service\EntityHistoryService::class)->stateAt(Contract::class, $created['id'], $savedAt);
-        $history = $this->call('GET', '/api/contracts/'.$created['id'].'/history');
+        $history = $this->versions($created['id']);
 
         self::assertSame(
             ['110.01', '2028-01-31', 1, true, true, '100.005', '110.01', 'indexation', $created['id'], $created['space']['id'], '2028-01-31', null],
             [$updated['monthlyPayment'], $updated['increaseDate'], $updated['increaseIntervalMonths'],
                 $savedAt >= $before, $savedAt < new \DateTimeImmutable('2028-01-31'), $stateBefore['monthly_payment'],
-                $stateAfter['monthly_payment'], $history['items'][0]['type'], $updated['id'], $updated['space']['id'],
-                $history['items'][0]['nextData']['lastIndexationDate'], $history['items'][1]['nextData']['lastIndexationDate']]
+                $stateAfter['monthly_payment'], $history[0]['type'], $updated['id'], $updated['space']['id'],
+                $history[0]['nextData']['lastIndexationDate'], $history[1]['nextData']['lastIndexationDate']]
         );
     }
 
     public function testAmountIsAuthoritativeAndPeriodicityDefaultsOff(): void
     {
-        $created = $this->call('POST', '/api/contracts', $this->input(['monthlyPayment' => '300']));
+        $created = $this->createSignedContract($this->input(['monthlyPayment' => '300']));
         $updated = $this->call('POST', '/api/contracts/'.$created['id'].'/indexation', [
             'increaseDate' => $created['contractDate'], 'increasePercent' => '0',
             'currentMonthlyPayment' => '300', 'newMonthlyPayment' => '350', 'calculationMode' => 'amount',
@@ -146,7 +156,7 @@ final class ContractActionsTest extends WebTestCase
 
     public function testStaleBaseRejectsIndexationWithoutArchiving(): void
     {
-        $created = $this->call('POST', '/api/contracts', $this->input(['monthlyPayment' => '100']));
+        $created = $this->createSignedContract($this->input(['monthlyPayment' => '100']));
         $this->call('POST', '/api/contracts/'.$created['id'].'/indexation', [
             'increaseDate' => $created['contractDate'], 'increasePercent' => '10',
             'currentMonthlyPayment' => '90', 'newMonthlyPayment' => '99',
@@ -157,19 +167,19 @@ final class ContractActionsTest extends WebTestCase
 
     public function testTerminationArchivesOnlyPreviousPhysicalState(): void
     {
-        $created = $this->call('POST', '/api/contracts', $this->input());
+        $created = $this->createSignedContract($this->input());
         $updated = $this->call('PUT', '/api/contracts/'.$created['id'].'/annulment', ['annulmentDate' => $created['contractDate']]);
-        $history = $this->call('GET', '/api/contracts/'.$created['id'].'/history');
+        $history = $this->versions($created['id']);
 
         self::assertSame(
             [$created['contractDate'], 'termination', null, $updated['validFrom']],
-            [$updated['annulmentDate'], $history['items'][0]['type'], $history['items'][1]['nextData']['annulmentDate'], $history['items'][1]['validTo']]
+            [$updated['annulmentDate'], $history[0]['type'], $history[1]['nextData']['annulmentDate'], $history[1]['validTo']]
         );
     }
 
     public function testReminderUsesOriginalDayWithoutMonthEndDriftAndNeverChangesRent(): void
     {
-        $created = $this->call('POST', '/api/contracts', $this->input([
+        $created = $this->createSignedContract($this->input([
             'contractDate' => '2028-01-01', 'expiryDate' => '2028-12-31', 'monthlyPayment' => '100',
         ]));
         $this->call('POST', '/api/contracts/'.$created['id'].'/indexation', [
@@ -181,11 +191,36 @@ final class ContractActionsTest extends WebTestCase
         $dates = array_column(array_filter($calendar['items'], static fn (array $item): bool => str_starts_with($item['id'], 'reminder-'.$created['id'].'-')), 'start');
 
         self::assertSame([['2028-02-29', '2028-03-31'], '110.00'], [array_values($dates), $current['monthlyPayment']]);
+        $event = current(array_filter($calendar['items'], static fn (array $item): bool => str_starts_with($item['id'], 'reminder-'.$created['id'].'-')));
+        self::assertSame('contract-indexation', $event['category']);
+        self::assertSame(['text' => 'Индексация договора ИП Арендатор'], $event['calendarLabel'] ?? null);
+        self::assertContains('/contracts/'.$created['id'], array_column($event['links'], 'path'));
+    }
+
+    public function testCalendarDistinguishesTerminationFromExpiry(): void
+    {
+        $created = $this->createSignedContract($this->input([
+            'contractDate' => '2028-01-01', 'expiryDate' => '2028-12-31',
+        ]));
+        $path = '/api/calendar/contracts?start=2028-11-01&end=2029-01-01';
+        $before = $this->call('GET', $path);
+        $this->call('PUT', '/api/contracts/'.$created['id'].'/annulment', ['annulmentDate' => '2028-11-30']);
+        $after = $this->call('GET', $path);
+        $select = static fn (array $result): array => current(array_filter(
+            $result['items'],
+            static fn (array $item): bool => 'end-'.$created['id'] === $item['id'],
+        ));
+
+        self::assertSame('contract-renewal', $select($before)['category']);
+        self::assertSame('contract-termination', $select($after)['category']);
+        self::assertSame(['text' => 'Продлить договор ИП Арендатор'], $select($before)['calendarLabel'] ?? null);
+        self::assertSame(['text' => 'Расторжение договора ИП Арендатор'], $select($after)['calendarLabel'] ?? null);
+        self::assertSame('2028-11-30', $select($after)['start']);
     }
 
     public function testDirectorCannotUseWriteActions(): void
     {
-        $created = $this->call('POST', '/api/contracts', $this->input());
+        $created = $this->createSignedContract($this->input());
         $director = $this->token(['ROLE_DIRECTOR']);
         $statuses = [];
         foreach (['amendment', 'annulment', 'indexation'] as $action) {
@@ -217,7 +252,7 @@ final class ContractActionsTest extends WebTestCase
 
     public function testInvalidActionsAreRejectedOnServer(): void
     {
-        $created = $this->call('POST', '/api/contracts', $this->input(['monthlyPayment' => '100']));
+        $created = $this->createSignedContract($this->input(['monthlyPayment' => '100']));
         $statuses = [];
         foreach ([
             ['amendment', ['renterId' => $created['renter']['id'], 'expiryDate' => '2020-01-01', 'monthlyPayment' => '-1']],

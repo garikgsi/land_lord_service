@@ -160,6 +160,7 @@ onBeforeUnmount(() => {
     v-if="loadingError"
     type="button"
     class="btn btn-sm mt-2"
+    title="Повторить загрузку вариантов списка"
     @click="retry"
   >
     Повторить загрузку

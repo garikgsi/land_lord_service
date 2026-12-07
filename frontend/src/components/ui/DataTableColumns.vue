@@ -86,9 +86,9 @@ function escape() {
   >
     <summary
       ref="trigger"
-      class="btn btn-icon btn-sm"
+      class="btn btn-outline-secondary btn-icon btn-sm"
       aria-label="Выбрать столбцы"
-      title="Выбрать столбцы"
+      title="Выбрать видимые столбцы таблицы"
     >
       <IconColumns
         :size="18"
@@ -118,8 +118,9 @@ function escape() {
       <button
         v-if="columns.some((column) => !column.visible)"
         type="button"
-        class="btn btn-sm"
+        class="btn btn-outline-secondary btn-sm"
         :disabled="busy"
+        title="Показать все скрытые столбцы"
         @click="emit('reset')"
       >
         Показать все

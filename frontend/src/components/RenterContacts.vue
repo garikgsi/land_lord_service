@@ -1,16 +1,16 @@
 <script setup lang="ts">
+import ReportNotice from '../components/ui/ReportNotice.vue';
 import { useServerTableSort } from '../use/tableSort';
 import useCreateNavigation from '../use/createNavigation';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import { RouterLink } from 'vue-router';
-import { IconPlus } from '@tabler/icons-vue';
 import DataTable from './ui/DataTable.vue';
+import DataTableFilters from './ui/DataTableFilters.vue';
 import useApi from '../use/api';
 import { useAuthStore } from '../store/auth';
 import type { RenterContact } from '../types/models/RenterContact';
 import type { RenterContactsProps, RenterContactRow } from '../types/components/RenterContacts';
 import type { RegistryList } from '../types/api/Registry';
-import type { TableColumn } from '../types/components/ui/DataTable';
+import type { TableColumn, TableCreateAction } from '../types/components/ui/DataTable';
 
 const { fromTable } = useCreateNavigation();
 const props = defineProps<RenterContactsProps>();
@@ -82,23 +82,24 @@ onBeforeUnmount(() => {
   clearTimeout(timer);
 });
 defineExpose({ reload: () => reload() });
+
+const createAction = computed<TableCreateAction | undefined>(() => auth.user ? {
+  label: 'Добавить контакт арендатора',
+  to: fromTable(basePath.value + '/new'),
+  variant: 'secondary',
+} : undefined);
 </script>
 
 <template>
-  <div
+  <ReportNotice
     v-if="error"
-    class="alert alert-danger m-3"
-    role="alert"
-  >
-    {{ error }}
-    <button
-      class="btn ms-2"
-      @click="reload()"
-    >
-      Повторить
-    </button>
-  </div>
+    :message="error"
+    action-label="Повторить"
+    action-title="Повторить загрузку контактов арендатора"
+    @action="reload()"
+  />
   <DataTable
+    :create-action="createAction"
     :rows="rows"
     :columns="columns"
     caption="Контакты"
@@ -111,37 +112,27 @@ defineExpose({ reload: () => reload() });
     @page-change="reload"
     @sort-change="changeSort"
   >
-    <template #header>
-      <label
-        for="contact-search"
-        class="visually-hidden"
-      >
-        Поиск контактов
-      </label>
-      <input
-        id="contact-search"
-        v-model="query"
-        type="search"
-        class="form-control"
-        placeholder="Имя, фамилия, телефон или email"
-        @input="search"
-      />
-    </template>
-    <template
-      v-if="auth.user"
-      #actions
-    >
-      <RouterLink
-        :to="fromTable(basePath + '/new')"
-        class="btn btn-primary list-add-button"
-        aria-label="Добавить контакт"
-        title="Добавить контакт"
-      >
-        <IconPlus :size="18" />
-        <span class="list-add-label">
-          Добавить
-        </span>
-      </RouterLink>
+    <template #filters>
+      <DataTableFilters>
+        <div class="col-12 col-lg-3">
+          <label
+            for="contact-search"
+            class="form-label"
+          >
+            Поиск
+          </label>
+          <input
+            id="contact-search"
+            v-model="query"
+            type="search"
+            title="Поиск"
+            aria-label="Поиск контактов"
+            class="form-control"
+            placeholder="Имя, фамилия, телефон или email"
+            @input="search"
+          />
+        </div>
+      </DataTableFilters>
     </template>
   </DataTable>
 </template>

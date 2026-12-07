@@ -14,7 +14,7 @@ docker compose exec -T php php bin/console lint:yaml config
 docker compose exec -T php php bin/console lint:twig templates
 docker compose exec -T php php bin/console doctrine:database:create --env=test --if-not-exists
 docker compose exec -T php php bin/console doctrine:migrations:migrate --env=test --no-interaction
-docker compose exec -T php php bin/console doctrine:schema:validate --env=test
+docker compose exec -T php php bin/validate-orm-schema.php
 docker compose exec -T php php bin/phpunit
 docker compose exec -T nginx nginx -t
 docker compose exec -T nginx wget -q -O - http://127.0.0.1/api/healthz

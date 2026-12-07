@@ -19,9 +19,10 @@ defineExpose({ saving });
   <button
     v-if="auth.canEditMeterReadings"
     type="button"
-    class="btn btn-primary"
+    class="btn btn-info"
     :disabled="disabled"
     @click="emit('createReading')"
+    title="Внести показания прибора учёта"
   >
     Передать показания
   </button>

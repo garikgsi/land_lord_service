@@ -29,11 +29,11 @@ test('unread count is shared and the compact badge keeps the complete accessible
       notifications.countLabel,
       notifications.accessibleLabel,
     ],
-    [true, 150, '99+', 'Уведомления: 150 непрочитанных'],
+    [true, 150, '99+', 'Уведомления: 150 невыполненных'],
   );
 });
 
-test('reading a notification refreshes the shared counter', async () => {
+test('completing a notification refreshes the shared counter', async () => {
   const calls = [];
 
   mock.method(globalThis, 'fetch', async (url, init) => {
@@ -43,7 +43,7 @@ test('reading a notification refreshes the shared counter', async () => {
       url.endsWith('/read') ? { id: 1, readAt: '2026-11-21T00:00:00Z' } : { unreadCount: 2 },
     );
   });
-  const record = await notifications.markRead(1);
+  const record = await notifications.markCompleted(1);
 
   assert.deepEqual(
     [record.id, notifications.unreadCount, calls],
@@ -80,7 +80,7 @@ test('reset ignores a late result from the previous account', async () => {
 
 test('read all uses the server count and does not expose other account state', async () => {
   mock.method(globalThis, 'fetch', async () => Response.json({ unreadCount: 0 }));
-  await notifications.markAllRead();
+  await notifications.markAllCompleted();
 
   assert.deepEqual([notifications.unreadCount, notifications.countLabel], [0, '0']);
 });

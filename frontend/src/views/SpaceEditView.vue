@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ReportNotice from '../components/ui/ReportNotice.vue';
+import { showNotice } from '../use/notice';
 import { useServerTableSort } from '../use/tableSort';
 import FormBackButton from '../components/ui/FormBackButton.vue';
 import useCreateNavigation from '../use/createNavigation';
@@ -13,6 +15,7 @@ import type { Space } from '../types/models/Space';
 import type { Contract } from '../types/models/Contract';
 import type { SpaceTab } from '../types/components/SpaceTabs';
 import type { RegistryList } from '../types/api/Registry';
+import { DATA_SAVED_MESSAGE } from '../messages';
 
 const { returnAfterSave } = useCreateNavigation();
 const route = useRoute();
@@ -45,7 +48,6 @@ const saving = ref(false);
 const loadError = ref('');
 const error = ref('');
 const nameError = ref('');
-const notice = ref('');
 const contracts = ref<Contract[]>([]);
 const contractsLoading = ref(false);
 const contractsError = ref('');
@@ -94,7 +96,6 @@ async function tabKeydown(event: KeyboardEvent) {
 
 function clearError() {
   nameError.value = '';
-  notice.value = '';
 }
 
 async function loadContracts() {
@@ -181,7 +182,7 @@ async function save() {
       body: JSON.stringify({ name: name.value.trim() }),
     });
     original.value = record.value.name;
-    notice.value = 'Название сохранено.';
+    showNotice(DATA_SAVED_MESSAGE);
     saving.value = false;
     await returnAfterSave();
   } catch (e) {
@@ -204,6 +205,9 @@ onBeforeUnmount(() => controller?.abort());
       <h1>
         {{ title }}
       </h1>
+      <p>
+        Площадь, договоры и приборы учёта помещения.
+      </p>
     </div>
     <RouterLink
       :to="objectRoute"
@@ -218,34 +222,18 @@ onBeforeUnmount(() => controller?.abort());
   >
     Загрузка…
   </p>
-  <div
+  <ReportNotice
     v-else-if="loadError"
-    class="alert alert-danger"
-    role="alert"
-  >
-    {{ loadError }}
-    <button
-      class="btn ms-2"
-      @click="load"
-    >
-      Повторить
-    </button>
-  </div>
+    :message="loadError"
+    action-label="Повторить"
+    action-title="Повторить загрузку данных помещения"
+    @action="load"
+  />
   <template v-else-if="record">
-    <div
+    <ReportNotice
       v-if="error"
-      class="alert alert-danger"
-      role="alert"
-    >
-      {{ error }}
-    </div>
-    <div
-      v-if="notice"
-      class="alert alert-success"
-      role="status"
-    >
-      {{ notice }}
-    </div>
+      :message="error"
+    />
     <section class="card">
       <div class="card-header">
         <div
@@ -335,19 +323,13 @@ onBeforeUnmount(() => controller?.abort());
           role="tabpanel"
           aria-labelledby="space-contracts-tab"
         >
-          <div
+          <ReportNotice
             v-if="contractsError"
-            class="alert alert-danger mt-3"
-            role="alert"
-          >
-            {{ contractsError }}
-            <button
-              class="btn ms-2"
-              @click="loadContracts"
-            >
-              Повторить
-            </button>
-          </div>
+            :message="contractsError"
+            action-label="Повторить"
+            action-title="Повторить загрузку договоров помещения"
+            @action="loadContracts"
+          />
           <ContractTable
             v-model:show-deleted="showDeleted"
             @visibility-changed="changePage(1)"
@@ -360,13 +342,7 @@ onBeforeUnmount(() => controller?.abort());
             @page-change="changePage"
             @sort-change="changeSort"
             @deleted="contractDeleted"
-          >
-            <template #header>
-              <h2 class="card-title">
-                История договоров помещения
-              </h2>
-            </template>
-          </ContractTable>
+          />
         </div>
       </div>
     </section>

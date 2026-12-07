@@ -47,6 +47,7 @@ function rowLabel(row: ContractTableRow) {
 
 <template>
   <DataTable
+    :create-action="createAction"
     v-model:show-deleted="showDeleted"
     @visibility-changed="emit('visibilityChanged')"
     @restored="emit('restored')"
@@ -56,6 +57,7 @@ function rowLabel(row: ContractTableRow) {
     :rows="rows"
     :columns="columns"
     caption="Договоры"
+    hide-heading
     :total="total"
     :page="page"
     :loading="loading"
@@ -67,17 +69,10 @@ function rowLabel(row: ContractTableRow) {
     @sort-change="emit('sortChange', $event)"
   >
     <template
-      v-if="$slots.header"
-      #header
+      v-if="$slots.filters"
+      #filters
     >
-      <slot name="header">
-      </slot>
-    </template>
-    <template
-      v-if="$slots.actions"
-      #actions
-    >
-      <slot name="actions">
+      <slot name="filters">
       </slot>
     </template>
     <template #cell="{ row, column }">

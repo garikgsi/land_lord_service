@@ -26,8 +26,8 @@ services:
 
 when@test:
   services:
-    App\Service\ContractFileService:
+    App\Service\FileableService:
       autowire: true
       autoconfigure: true
       arguments:
-        $directory: '%kernel.cache_dir%/contract-files'
+        $directory: '%kernel.cache_dir%/fileable-storage'

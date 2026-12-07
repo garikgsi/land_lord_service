@@ -1,9 +1,12 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import Badge from '../components/ui/Badge.vue';
 import { useServiceSettingsStore } from '../store/serviceSettings';
 import { useAuthStore } from '../store/auth';
+import ContractAccruals from '../components/ContractAccruals.vue';
 import ContractInterventionsTable from '../components/ContractInterventionsTable.vue';
+import DashboardWidget from '../components/DashboardWidget.vue';
+import DashboardReportSummary from '../components/DashboardReportSummary.vue';
 import {
   IconBuildingEstate,
   IconCalendarMonth,
@@ -14,6 +17,16 @@ import {
 
 const auth = useAuthStore();
 const settings = useServiceSettingsStore();
+const canViewAccrualDashboard = computed(
+  () =>
+    auth.isSuperAdmin ||
+    (auth.user?.roles.some((role) => role === 'ROLE_ACCOUNTANT' || role === 'ROLE_DIRECTOR') ?? false),
+);
+const debtFilters = ref('');
+const accrualFilters = ref('');
+const contractFilters = ref('');
+const accrualReportTitle = 'Отчет по долгам';
+const accrualHiddenColumns = ['contract', 'objectName'] as const;
 const description = computed(() =>
   settings.meterReadingsEnabled
     ? 'Договоры, показания и платежи по вашим объектам.'
@@ -59,20 +72,54 @@ const summaries = computed(() =>
   <div class="page-heading">
     <div>
       <h1>
-        Обзор
+        Dashboard
       </h1>
       <p>
         {{ description }}
       </p>
     </div>
-    <RouterLink
-      to="/calendar"
-      class="btn"
-    >
-      <IconCalendarMonth :size="19" />
-      Календарь
-    </RouterLink>
   </div>
+
+  <DashboardWidget
+    v-if="canViewAccrualDashboard"
+    name="debt-report"
+    :title="accrualReportTitle"
+    description="Сведения об оплате по созданным начислениям с возможностью внести оплату и выгрузить отчет в Excel."
+    class="mb-3"
+  >
+    <template #summary>
+      <DashboardReportSummary
+        name="debt-report"
+        :filters="debtFilters"
+      />
+    </template>
+    <ContractAccruals
+      emit-summary-filters
+      :caption="accrualReportTitle"
+      :initial-hidden-columns="accrualHiddenColumns"
+      @summary-filters-change="debtFilters = $event"
+    />
+  </DashboardWidget>
+
+  <DashboardWidget
+    v-if="canViewAccrualDashboard"
+    name="accrual-report"
+    title="Отчет по начислениям"
+    description="Сведения о действующих услугах и созданных начислениях с возможностью начислить аренду и коммуналку."
+    class="mb-3"
+  >
+    <template #summary>
+      <DashboardReportSummary
+        name="accrual-report"
+        :filters="accrualFilters"
+      />
+    </template>
+    <ContractAccruals
+      accrual-report
+      emit-summary-filters
+      @summary-filters-change="accrualFilters = $event"
+    />
+  </DashboardWidget>
 
   <div
     v-if="!auth.canViewLegalDashboard"
@@ -233,7 +280,18 @@ const summaries = computed(() =>
     </section>
   </div>
 
-  <section class="card contract-interventions">
-    <ContractInterventionsTable />
-  </section>
+  <DashboardWidget
+    name="contracts"
+    title="Договоры"
+    description="Сведения о договорах, которые нужно продлить или изменить. Доступны быстрая индексация, расторжение, изменение договора и выгрузка отчета в Excel."
+    class="contract-interventions"
+  >
+    <template #summary>
+      <DashboardReportSummary
+        name="contracts"
+        :filters="contractFilters"
+      />
+    </template>
+    <ContractInterventionsTable @summary-filters-change="contractFilters = $event" />
+  </DashboardWidget>
 </template>

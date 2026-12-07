@@ -5,7 +5,10 @@ declare(strict_types=1);
 namespace App\Service;
 
 use App\Dto\NotificationListQuery;
+use App\Entity\Contract;
 use App\Entity\Notification;
+use App\Entity\RentalObject;
+use App\Entity\UnityProviderContract;
 use App\Entity\User;
 use App\Notification\NotificationChannel;
 use App\Notification\NotificationKind;
@@ -20,6 +23,8 @@ final readonly class NotificationService
         private EntityManagerInterface $em,
         private NotificationDeliveryService $deliveries,
         private ServiceSettingsService $settings,
+        private ContractService $contracts,
+        private RoleCalendarService $roleCalendar,
     ) {
     }
 
@@ -127,6 +132,11 @@ final readonly class NotificationService
             $sql .= ' AND kind <> ?';
             $parameters[] = NotificationKind::MeterReading->code();
         }
+        if ($this->roleCalendar->isAvailable()) {
+            $kinds = NotificationKind::codes();
+            $sql .= ' AND kind NOT IN ('.implode(', ', array_fill(0, count($kinds), '?')).')';
+            $parameters = [...$parameters, ...$kinds];
+        }
         $this->em->getConnection()->executeStatement($sql, $parameters);
     }
 
@@ -136,18 +146,99 @@ final readonly class NotificationService
             ->setParameter('start', $start)->setParameter('end', $end)
             ->orderBy('n.dueDate', 'ASC')->addOrderBy('n.id', 'ASC')->getQuery()->setHint(Query::HINT_REFRESH, true)->getResult();
 
-        return array_map(static fn (Notification $record): array => [
-            'id' => 'notification-'.$record->getId(), 'title' => 'Уведомление: '.$record->getTitle(),
-            'start' => $record->getDueDate()->format('Y-m-d'), 'allDay' => true,
+        return array_map($this->calendarEvent(...), $records);
+    }
+
+    private function calendarEvent(Notification $record): array
+    {
+        return [
+            'id' => 'notification-'.$record->getId(),
             'url' => '/notifications/'.$record->getId(),
             'color' => null === $record->getReadAt() ? '#206bc4' : '#2fb344',
-        ], $records);
+            'notificationId' => $record->getId(), 'status' => null === $record->getReadAt() ? 'pending' : 'completed',
+            ...$this->calendarReminder($record->getKind(), $record->getTitle(), $record->getMessage(), $record->getDueDate(), $record->getSourcePath()),
+        ];
+    }
+
+    public function calendarReminder(string $kind, string $title, string $message, \DateTimeImmutable $dueDate, ?string $source): array
+    {
+        $category = match ($kind) {
+            NotificationKind::ContractExpiry->code(), NotificationKind::SupplierContractExpiry->code() => 'contract-renewal',
+            NotificationKind::ContractIndexation->code() => 'contract-indexation',
+            NotificationKind::UnsignedContract->code() => 'contract-signing',
+            NotificationKind::MeterReading->code() => 'meter-reading',
+            default => 'other',
+        };
+        $calendarLabel = ['text' => $title];
+        $links = null === $source ? [] : [['path' => $source, 'label' => 'Связанная запись']];
+        if (null !== $source && preg_match('~^/contracts/([1-9][0-9]*)$~D', $source, $matches)) {
+            $contract = $this->em->find(Contract::class, (int) $matches[1]);
+            if (null !== $contract) {
+                $links = $this->contracts->calendarLinks($contract);
+                $action = match ($kind) {
+                    NotificationKind::ContractExpiry->code() => 'Заканчивается договор',
+                    NotificationKind::ContractIndexation->code() => 'Индексация договора № '.$contract->getContractNum(),
+                    NotificationKind::UnsignedContract->code() => 'Не подписан договор аренды',
+                    default => null,
+                };
+                if (null !== $action) {
+                    $calendarLabel = [
+                        'text' => $action.' '.$contract->getRenter()->getName(),
+                        'objectName' => $contract->getSpace()->getObject()->getName(),
+                    ];
+                }
+                if (NotificationKind::ContractExpiry->code() === $kind && $contract->getAnnulmentDate() == $dueDate && $contract->getEffectiveEnd() == $dueDate) {
+                    $category = 'contract-termination';
+                }
+            }
+        } elseif (null !== $source && preg_match('~^/unity-provider-contracts/([1-9][0-9]*)$~D', $source, $matches)) {
+            $contract = $this->em->find(UnityProviderContract::class, (int) $matches[1]);
+            if (null !== $contract) {
+                $object = $contract->getObject();
+                if (NotificationKind::SupplierContractExpiry->code() === $kind) {
+                    $calendarLabel = [
+                        'text' => 'Продление договора: '.$contract->getUnityProvider()->getName(),
+                        'objectName' => $object->getName(),
+                    ];
+                }
+                $links = [
+                    ['path' => $source, 'label' => 'Договор поставщика'.(null === $contract->getContractNum() ? '' : ' № '.$contract->getContractNum())],
+                    ['path' => '/objects/'.$object->getId(), 'label' => $object->getName()],
+                ];
+            }
+        } elseif (null !== $source && preg_match('~^/objects/([1-9][0-9]*)$~D', $source, $matches)) {
+            $object = $this->em->find(RentalObject::class, (int) $matches[1]);
+            if (null !== $object) {
+                $links = [['path' => $source, 'label' => $object->getName()]];
+                if (NotificationKind::MeterReading->code() === $kind) {
+                    $calendarLabel = ['text' => 'Передать показания', 'objectName' => $object->getName()];
+                    // Use the communications recorded when the reminder was sent.
+                    if (preg_match('/^Счётчики без показаний за [0-9]{2}\.[0-9]{4}:\R(.+)$/msu', $message, $details)
+                        && preg_match_all('/^([^\r\n]+) — [1-9][0-9]*\r?$/mu', $details[1], $communications)) {
+                        $calendarLabel = [
+                            'text' => 'Передать показания', 'communication' => implode(', ', $communications[1]),
+                            'objectName' => $object->getName(),
+                        ];
+                    }
+                }
+            }
+        }
+
+        return [
+            'title' => 'Уведомление: '.$title, 'summary' => $title,
+            'start' => $dueDate->format('Y-m-d'), 'allDay' => true,
+            'category' => $category, 'calendarLabel' => $calendarLabel,
+            'description' => $message, 'links' => $links,
+        ];
     }
 
     private function visibleFor(User $user): QueryBuilder
     {
         $query = $this->em->getRepository(Notification::class)->createQueryBuilder('n')
             ->andWhere('n.user = :user')->setParameter('user', $user);
+        if ($this->roleCalendar->isAvailable()) {
+            $query->andWhere('n.kind NOT IN (:roleKinds)')->setParameter('roleKinds', NotificationKind::codes());
+        }
         if (!$this->settings->meterReadingsEnabled()) {
             $query->andWhere('n.kind <> :readingKind')->setParameter('readingKind', NotificationKind::MeterReading->code());
         }

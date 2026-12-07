@@ -19,6 +19,44 @@ final readonly class MeterScheduleService
         return $month->setTime(0, 0)->setDate((int) $month->format('Y'), (int) $month->format('n'), min($day, (int) $month->format('t')));
     }
 
+    public function missingMonthlyReadings(\DateTimeImmutable $month, ?int $objectId = null): array
+    {
+        $start = $month->modify('first day of this month');
+        $query = <<<'SQL'
+            SELECT m.id, m.create_date, COALESCE(m.reading_day, o.reading_day) AS reading_day,
+                   o.id AS object_id, o.name AS object_name, u.id AS utility_id, u.name AS utility_name
+            FROM meters m
+            JOIN unities u ON u.id = m.utility_id
+            LEFT JOIN object_meters om ON om.meter_id = m.id
+            LEFT JOIN space_meters sm ON sm.meter_id = m.id
+            LEFT JOIN spaces s ON s.id = sm.space_id
+            JOIN objects o ON o.id = COALESCE(om.object_id, s.object_id)
+            WHERE NOT m.is_deleted AND NOT o.is_deleted AND (s.id IS NULL OR NOT s.is_deleted)
+              AND NOT EXISTS (
+                SELECT 1 FROM meter_readings r
+                WHERE r.meter_id = m.id AND r.meter_reading_date >= ? AND r.meter_reading_date < ?
+              )
+            SQL;
+        $params = [$start->format('Y-m-d'), $start->modify('+1 month')->format('Y-m-d')];
+        if (null !== $objectId) {
+            $query .= ' AND o.id = ?';
+            $params[] = $objectId;
+        }
+
+        return $this->em->getConnection()->fetchAllAssociative($query.' ORDER BY o.id, u.name, u.id, m.id', $params);
+    }
+
+    public function groupIsComplete(int $objectId, \DateTimeImmutable $due): bool
+    {
+        foreach ($this->missingMonthlyReadings($due, $objectId) as $record) {
+            if ($this->deadline($due, (int) $record['reading_day']) == $due && $record['create_date'] <= $due->format('Y-m-d')) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     public function submission(Meter $meter, \DateTimeImmutable $month, int $day): array
     {
         $start = $month->modify('first day of this month')->setTime(0, 0);

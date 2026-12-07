@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ReportNotice from '../components/ui/ReportNotice.vue';
+import { showNotice } from '../use/notice';
 import ModalFormActions from './ui/ModalFormActions.vue';
 import FormBackButton from './ui/FormBackButton.vue';
 import { computed, ref } from 'vue';
@@ -10,6 +12,7 @@ import { useAuthStore } from '../store/auth';
 import type { Renter } from '../types/models/Renter';
 import type { RenterFormProps } from '../types/components/RenterForm';
 import type { ApiErrors } from '../types/use/Api';
+import { DATA_SAVED_MESSAGE } from '../messages';
 
 const props = defineProps<RenterFormProps>();
 const emit = defineEmits<{ saved: [record: Renter]; cancel: [] }>();
@@ -20,7 +23,6 @@ const inn = ref(props.initial?.inn ?? '');
 const ownershipId = ref<number | null>(props.initial?.ownership.id ?? null);
 const saving = ref(false);
 const error = ref('');
-const notice = ref('');
 const errors = ref<ApiErrors>({});
 const nameColumnClass = computed(() => (props.modal ? 'col-12' : 'col-12 col-lg-6'));
 const ownershipColumnClass = computed(() => (props.modal ? 'col-12' : 'col-12 col-md-6 col-lg-3'));
@@ -64,7 +66,6 @@ const saveLabel = computed(() =>
 
 function clearErrors() {
   errors.value = {};
-  notice.value = '';
 }
 
 async function save() {
@@ -83,7 +84,7 @@ async function save() {
     );
 
     original.value = JSON.stringify(payload.value);
-    notice.value = 'Изменения сохранены.';
+    showNotice(DATA_SAVED_MESSAGE);
     saving.value = false;
     emit('saved', record);
   } catch (e) {
@@ -106,20 +107,10 @@ defineExpose({ dirty, saving });
     @change="clearErrors"
   >
     <div class="card-body">
-      <div
+      <ReportNotice
         v-if="error"
-        class="alert alert-danger"
-        role="alert"
-      >
-        {{ error }}
-      </div>
-      <div
-        v-if="notice && !modal"
-        class="alert alert-success"
-        role="status"
-      >
-        {{ notice }}
-      </div>
+        :message="error"
+      />
       <div class="row g-3">
         <div :class="nameColumnClass">
           <TextInput
@@ -166,6 +157,7 @@ defineExpose({ dirty, saving });
           type="submit"
           class="btn btn-primary"
           :disabled="!canSave"
+          :title="saveLabel"
         >
           {{ saveLabel }}
         </button>

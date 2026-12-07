@@ -113,9 +113,10 @@ final class MeterNotificationTest extends KernelTestCase
         $again = $this->generator()->generate(new \DateTimeImmutable('2027-03-19'));
         $messages = $this->em->getConnection()->fetchAllAssociative('SELECT kind, message, due_date, source_path FROM notifications WHERE user_id = ?', [$technician->getId()]);
         $calendar = static::getContainer()->get(NotificationService::class)->calendar($technician, new \DateTimeImmutable('2027-03-01'), new \DateTimeImmutable('2027-04-01'));
+        $roleCalendarActive = (bool) $this->em->getConnection()->fetchOne("SELECT to_regclass('role_calendar_events') IS NOT NULL");
 
         self::assertSame(
-            [0, 2, 0, 1, 'meter.reading', true, true, '2027-03-25', '/objects/'.$this->object->getId(), 1],
+            [0, 2, 0, 1, 'meter.reading', true, true, '2027-03-25', '/objects/'.$this->object->getId(), $roleCalendarActive ? 0 : 1],
             [$early, $first, $again, count($messages), $messages[0]['kind'], str_contains($messages[0]['message'], 'Вода — 5'), str_contains($messages[0]['message'], 'Электричество — 5'),
                 $messages[0]['due_date'], $messages[0]['source_path'], count($calendar)]
         );
@@ -201,6 +202,22 @@ final class MeterNotificationTest extends KernelTestCase
         $application = new \Symfony\Bundle\FrameworkBundle\Console\Application(self::$kernel);
         $tester = new \Symfony\Component\Console\Tester\CommandTester($application->find('app:notifications:generate'));
         $status = $tester->execute([]);
+        $db = $this->em->getConnection();
+        if ((bool) $db->fetchOne("SELECT to_regclass('role_calendar_events') IS NOT NULL")) {
+            $roleEvents = fn (): array => $db->fetchAllAssociative(
+                "SELECT calendar, due_date, subject_id FROM role_calendar_events WHERE kind = 'meter.reading' AND subject_id = ?",
+                [$this->object->getId()],
+            );
+            $expected = [['calendar' => 'technician', 'due_date' => date('Y-m-d'), 'subject_id' => $this->object->getId()]];
+            self::assertSame(0, $status);
+            self::assertSame($expected, $roleEvents());
+            self::assertSame(0, $tester->execute([]));
+            self::assertSame($expected, $roleEvents());
+            self::assertFalse($db->fetchOne("SELECT id FROM notifications WHERE user_id = ? AND kind = 'meter.reading'", [$recipient->getId()]));
+
+            return;
+        }
+
         $notification = $this->em->getConnection()->fetchAssociative("SELECT id, due_date FROM notifications WHERE user_id = ? AND kind = 'meter.reading'", [$recipient->getId()]);
         $delivery = $this->em->getConnection()->fetchOne("SELECT status FROM notification_deliveries WHERE notification_id = ? AND channel = 'db'", [$notification['id'] ?? 0]);
 

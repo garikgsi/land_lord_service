@@ -1,7 +1,7 @@
 doctrine:
   dbal:
-    # Snapshot tables are maintained explicitly by migrations, not ORM schema diff.
-    schema_filter: ~^(?!.*_history$)~
+    # Snapshots and DBAL-managed user preferences are maintained by explicit migrations.
+    schema_filter: ~^(?!.*_history$|user_preferences$)~
     types:
       decimal: App\Doctrine\UnboundedNumericType
     url: '%env(resolve:DATABASE_URL)%'

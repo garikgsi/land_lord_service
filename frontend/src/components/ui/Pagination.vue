@@ -46,6 +46,7 @@ function select(page: number | 'ellipsis') {
           aria-label="Предыдущая страница"
           :disabled="previousDisabled"
           @click="select(page - 1)"
+          title="Предыдущая страница"
         >
           <IconChevronLeft
             :size="20"
@@ -74,6 +75,7 @@ function select(page: number | 'ellipsis') {
           :aria-current="link.current"
           :disabled="disabled"
           @click="select(link.value)"
+          :title="link.label"
         >
           {{ link.value }}
         </button>
@@ -88,6 +90,7 @@ function select(page: number | 'ellipsis') {
           aria-label="Следующая страница"
           :disabled="nextDisabled"
           @click="select(page + 1)"
+          title="Следующая страница"
         >
           <IconChevronRight
             :size="20"

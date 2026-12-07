@@ -11,8 +11,9 @@ const saveLabel = computed(() => (props.saving ? 'Сохраняем…' : 'Со
   <div class="modal-footer justify-content-between">
     <button
       type="submit"
-      class="btn btn-primary"
+      class="btn btn-info"
       :disabled="saving || !canSave"
+      :title="saveLabel"
     >
       {{ saveLabel }}
     </button>

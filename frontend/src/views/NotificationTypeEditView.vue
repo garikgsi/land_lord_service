@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ReportNotice from '../components/ui/ReportNotice.vue';
+import { showNotice } from '../use/notice';
 import FormBackButton from '../components/ui/FormBackButton.vue';
 import useCreateNavigation from '../use/createNavigation';
 import { computed, onMounted, ref } from 'vue';
@@ -9,6 +11,7 @@ import useApi, { ApiError } from '../use/api';
 import { useAuthStore } from '../store/auth';
 import { useRolesStore } from '../store/roles';
 import type { NotificationType } from '../types/models/NotificationType';
+import { DATA_SAVED_MESSAGE } from '../messages';
 
 const { returnAfterSave } = useCreateNavigation();
 const route = useRoute();
@@ -25,7 +28,6 @@ const loading = ref(true);
 const saving = ref(false);
 const error = ref('');
 const errors = ref<Record<string, string>>({});
-const notice = ref('');
 const repeating = computed(() => record.value?.timing === 'repeat');
 const dayLabel = computed(() => (repeating.value ? 'Повторять через, дней' : 'За сколько дней'));
 const title = computed(() => record.value?.name ?? 'Настройки уведомления');
@@ -99,7 +101,7 @@ async function save() {
         body: JSON.stringify(payload.value),
       }),
     );
-    notice.value = 'Настройки сохранены. Они применятся при следующей генерации.';
+    showNotice(DATA_SAVED_MESSAGE);
     saving.value = false;
     await returnAfterSave();
   } catch (e) {
@@ -117,9 +119,14 @@ onMounted(load);
 
 <template>
   <div class="page-heading">
-    <h1>
-      {{ title }}
-    </h1>
+    <div>
+      <h1>
+        {{ title }}
+      </h1>
+      <p>
+        Срок предупреждения и получатели уведомления. Изменения применятся при следующей генерации.
+      </p>
+    </div>
     <RouterLink
       to="/settings/notification-types"
       class="btn"
@@ -127,20 +134,10 @@ onMounted(load);
       К списку
     </RouterLink>
   </div>
-  <div
+  <ReportNotice
     v-if="error"
-    class="alert alert-danger"
-    role="alert"
-  >
-    {{ error }}
-  </div>
-  <div
-    v-if="notice"
-    class="alert alert-success"
-    role="status"
-  >
-    {{ notice }}
-  </div>
+    :message="error"
+  />
   <p
     v-if="loading"
     role="status"
@@ -230,6 +227,7 @@ onMounted(load);
           type="submit"
           class="btn btn-primary"
           :disabled="!canSave"
+          :title="saveLabel"
         >
           {{ saveLabel }}
         </button>

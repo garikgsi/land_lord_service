@@ -4,60 +4,71 @@ declare(strict_types=1);
 
 namespace App\Service;
 
+use App\Entity\Fileable;
+use App\Entity\FilePurpose;
 use App\Entity\User;
+use Doctrine\DBAL\LockMode;
 use Doctrine\ORM\EntityManagerInterface;
-use Symfony\Component\DependencyInjection\Attribute\Autowire;
-use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\HttpFoundation\File\UploadedFile;
-use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 final readonly class UserAvatarStorage
 {
     public function __construct(
         private EntityManagerInterface $em,
-        private Filesystem $files,
-        #[Autowire('%kernel.project_dir%/var/avatars')]
-        private string $directory,
+        private FileableService $files,
+        private UserInvitationService $invitations,
     ) {
     }
 
-    public function path(User $user): string
+    public function replace(User $user, ?UploadedFile $avatar): void
     {
-        if (null === $user->getAvatar()) {
-            throw new NotFoundHttpException();
-        }
+        $this->change(
+            function (callable $update) use ($user): ?Fileable {
+                return $this->em->wrapInTransaction(function () use ($user, $update): ?Fileable {
+                    $this->em->refresh($user, LockMode::PESSIMISTIC_WRITE);
 
-        return $this->directory.'/'.$user->getAvatar();
+                    return $update($user);
+                });
+            },
+            $avatar,
+        );
     }
 
-    public function store(User $user, UploadedFile $avatar): void
+    public function replaceInvited(#[\SensitiveParameter] string $token, ?UploadedFile $avatar): void
     {
-        $extension = match ($avatar->getMimeType()) {
-            'image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp', default => throw new \LogicException('Неподдерживаемый формат изображения.'),
-        };
-        $filename = bin2hex(random_bytes(24)).'.'.$extension;
-        $this->files->mkdir($this->directory, 0700);
-        $avatar->move($this->directory, $filename);
-        $previous = $user->getAvatar();
+        $this->change(fn (callable $update): ?Fileable => $this->invitations->withPendingUser($token, $update), $avatar);
+    }
+
+    /** @param callable(callable(User): ?Fileable): ?Fileable $withLockedUser */
+    private function change(callable $withLockedUser, ?UploadedFile $avatar): void
+    {
+        $new = null;
         try {
-            $user->setAvatar($filename);
-            $this->em->flush();
+            $previous = $withLockedUser(function (User $user) use ($avatar, &$new): ?Fileable {
+                $previous = $user->getAvatar();
+                if (null !== $avatar) {
+                    $mime = $avatar->getMimeType();
+                    if (!in_array($mime, ['image/jpeg', 'image/png', 'image/webp'], true)) {
+                        throw new \LogicException('Неподдерживаемый формат изображения.');
+                    }
+                    $new = $this->files->store($user, $avatar, FilePurpose::Avatar, mimeType: $mime);
+                }
+                $user->setAvatar($new);
+                if (null !== $previous) {
+                    $this->em->initializeObject($previous);
+                    $this->em->remove($previous);
+                }
+
+                return $previous;
+            });
         } catch (\Throwable $exception) {
-            $this->files->remove($this->directory.'/'.$filename);
+            if (null !== $new) {
+                $this->files->removeContents($new);
+            }
             throw $exception;
         }
         if (null !== $previous) {
-            $this->files->remove($this->directory.'/'.$previous);
-        }
-    }
-
-    public function delete(User $user): void
-    {
-        $previous = $user->getAvatar();
-        $user->setAvatar(null);
-        $this->em->flush();
-        if (null !== $previous) {
-            $this->files->remove($this->directory.'/'.$previous);
+            $this->files->removeContents($previous);
         }
     }
 }

@@ -12,6 +12,12 @@ enum NotificationKind: int
     case SupplierContractExpiry = 4;
     case UnsignedContract = 5;
 
+    /** @return list<string> */
+    public static function codes(): array
+    {
+        return array_map(static fn (self $kind): string => $kind->code(), self::cases());
+    }
+
     public function code(): string
     {
         return match ($this) {

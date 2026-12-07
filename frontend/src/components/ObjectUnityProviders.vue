@@ -1,15 +1,17 @@
 <script setup lang="ts">
+import ReportNotice from '../components/ui/ReportNotice.vue';
 import { useServerTableSort } from '../use/tableSort';
 import useCreateNavigation from '../use/createNavigation';
 import Badge from './ui/Badge.vue';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { onBeforeRouteLeave, RouterLink } from 'vue-router';
-import { IconPencilPlus, IconPlus } from '@tabler/icons-vue';
+import { onBeforeRouteLeave } from 'vue-router';
+import { IconPencilPlus } from '@tabler/icons-vue';
 import { presentObjectUtilityRow } from '../use/objectUtilities';
 import type { ObjectUtilityData, ObjectUtilityRow } from '../types/components/ObjectUtilities';
 import type { Meter } from '../types/models/Meter';
 import type { FormState } from '../types/components/FormState';
 import DataTable from './ui/DataTable.vue';
+import DataTableFilters from './ui/DataTableFilters.vue';
 import MeterDetailsModal from './MeterDetailsModal.vue';
 import MeterReadingCreateModal from './MeterReadingCreateModal.vue';
 import ReferenceSelect from './ui/ReferenceSelect.vue';
@@ -21,7 +23,7 @@ import { useServiceSettingsStore } from '../store/serviceSettings';
 import useApi from '../use/api';
 import type { ObjectUnityProvidersProps } from '../types/forms/Meter';
 import type { RegistryList } from '../types/api/Registry';
-import type { TableColumn } from '../types/components/ui/DataTable';
+import type { TableColumn, TableCreateAction } from '../types/components/ui/DataTable';
 
 const { fromTable } = useCreateNavigation();
 const props = defineProps<ObjectUnityProvidersProps>();
@@ -132,18 +134,22 @@ watch([providerId, unityId, status, withMeters, () => props.objectId], () => voi
 onBeforeUnmount(() => controller?.abort());
 onBeforeRouteLeave(() => !auth.user || !readingModal.value?.saving);
 onMounted(() => void load());
+
+const createAction = computed<TableCreateAction | undefined>(() => auth.canManageRentalRegistry ? {
+  label: 'Добавить договор поставщика',
+  to: createRoute.value,
+  variant: 'secondary',
+} : undefined);
 </script>
 
 <template>
   <div class="object-utilities">
-    <div
+    <ReportNotice
       v-if="error"
-      class="alert alert-danger m-3"
-      role="alert"
-    >
-      {{ error }}
-    </div>
+      :message="error"
+    />
     <DataTable
+      :create-action="createAction"
       :rows="rows"
       :columns="columns"
       caption="Поставщики и счетчики"
@@ -155,87 +161,63 @@ onMounted(() => void load());
       @page-change="load"
       @sort-change="changeSort"
     >
-      <template #header>
-        <div class="w-100">
-          <div class="row g-2">
-            <div class="col-12 col-md-6 col-xl-3">
-              <ReferenceSelect
-                id="object-provider-filter"
-                v-model="providerId"
-                label="Поставщик"
-                endpoint="/api/unity-providers"
-                placeholder="Все поставщики"
-                :allow-create="false"
-                :required="false"
-                :validate-on-blur="false"
-              />
-            </div>
-            <div class="col-12 col-md-6 col-xl-3">
-              <ReferenceSelect
-                id="object-unity-filter"
-                v-model="unityId"
-                label="Коммуникация"
-                endpoint="/api/unities"
-                placeholder="Все коммуникации"
-                :allow-create="false"
-                :required="false"
-                :validate-on-blur="false"
-              />
-            </div>
-            <div class="col-12 col-md-6 col-xl-3">
-              <label
-                for="object-contract-status-filter"
-                class="form-label"
-              >
-                Статус
-              </label>
-              <SelectInput
-                id="object-contract-status-filter"
-                v-model="status"
-                label="Статус договора"
-                :options="statusOptions"
-              />
-            </div>
-            <div class="col-12 col-md-6 col-xl-3">
-              <div class="object-utilities-meter-filter">
-                <label class="form-check form-switch mb-0">
-                  <input
-                    v-model="withMeters"
-                    type="checkbox"
-                    role="switch"
-                    class="form-check-input"
-                  />
-                  <span class="form-check-label">
-                    Со счетчиком
-                  </span>
-                </label>
-              </div>
-            </div>
-          </div>
-          <button
-            v-if="filtered"
-            type="button"
-            class="btn btn-sm mt-2"
-            @click="resetFilters"
-          >
-            Сбросить фильтры
-          </button>
-        </div>
-      </template>
-      <template
-        v-if="auth.canManageRentalRegistry"
-        #actions
-      >
-        <RouterLink
-          :to="createRoute"
-          class="btn btn-primary list-add-button"
-          aria-label="Добавить договор поставщика"
+      <template #filters>
+        <DataTableFilters
+          :reset="filtered"
+          @reset="resetFilters"
         >
-          <IconPlus :size="18" />
-          <span class="list-add-label">
-            Добавить
-          </span>
-        </RouterLink>
+          <div class="col-12 col-lg-3">
+            <ReferenceSelect
+              id="object-provider-filter"
+              v-model="providerId"
+              label="Поставщик"
+              endpoint="/api/unity-providers"
+              placeholder="Все поставщики"
+              :allow-create="false"
+              :required="false"
+              :validate-on-blur="false"
+            />
+          </div>
+          <div class="col-12 col-lg-3">
+            <ReferenceSelect
+              id="object-unity-filter"
+              v-model="unityId"
+              label="Коммуникация"
+              endpoint="/api/unities"
+              placeholder="Все коммуникации"
+              :allow-create="false"
+              :required="false"
+              :validate-on-blur="false"
+            />
+          </div>
+          <div class="col-12 col-lg-3">
+            <label
+              for="object-contract-status-filter"
+              class="form-label"
+            >
+              Статус
+            </label>
+            <SelectInput
+              id="object-contract-status-filter"
+              v-model="status"
+              label="Статус договора"
+              :options="statusOptions"
+            />
+          </div>
+          <div class="col-12 col-lg-3">
+            <label class="form-check form-switch">
+              <input
+                v-model="withMeters"
+                type="checkbox"
+                role="switch"
+                class="form-check-input"
+              />
+              <span class="form-check-label">
+                Со счетчиком
+              </span>
+            </label>
+          </div>
+        </DataTableFilters>
       </template>
       <template #cell="{ row, column }">
         <div
@@ -258,7 +240,7 @@ onMounted(() => void load());
             <button
               v-if="auth.canEditMeterReadings"
               type="button"
-              class="btn btn-sm flex-shrink-0"
+              class="btn btn-outline-secondary btn-sm flex-shrink-0"
               title="Внести показания"
               aria-label="Внести показания"
               @click.stop="readingMeter = meter"
@@ -318,17 +300,3 @@ onMounted(() => void load());
     @close="selectedMeterId = null"
   />
 </template>
-
-<style scoped>
-.object-utilities-meter-filter {
-  display: flex;
-  align-items: center;
-  min-height: 2.5rem;
-}
-
-@media (min-width: 768px) {
-  .object-utilities-meter-filter {
-    margin-top: 1.75rem;
-  }
-}
-</style>

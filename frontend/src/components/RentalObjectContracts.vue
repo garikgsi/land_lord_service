@@ -1,15 +1,15 @@
 <script setup lang="ts">
+import ReportNotice from '../components/ui/ReportNotice.vue';
 import { useServerTableSort } from '../use/tableSort';
 import useCreateNavigation from '../use/createNavigation';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import { RouterLink } from 'vue-router';
-import { IconPlus } from '@tabler/icons-vue';
 import RentalContractsTable from './RentalContractsTable.vue';
 import { useAuthStore } from '../store/auth';
 import useApi from '../use/api';
 import type { Contract } from '../types/models/Contract';
 import type { RegistryList } from '../types/api/Registry';
 import type { RentalObjectContractsProps } from '../types/components/RentalObjectContracts';
+import type { TableCreateAction } from '../types/components/ui/DataTable';
 
 const { fromTable } = useCreateNavigation();
 const props = defineProps<RentalObjectContractsProps>();
@@ -64,24 +64,24 @@ function updated() {
 onMounted(() => reload());
 onBeforeUnmount(() => controller?.abort());
 defineExpose({ reload });
+
+const createAction = computed<TableCreateAction | undefined>(() => auth.canManageRentalRegistry ? {
+  label: 'Добавить договор на объекте',
+  to: createRoute.value,
+  variant: 'secondary',
+} : undefined);
 </script>
 
 <template>
-  <div
+  <ReportNotice
     v-if="error"
-    class="alert alert-danger m-3"
-    role="alert"
-  >
-    {{ error }}
-    <button
-      type="button"
-      class="btn ms-2"
-      @click="reload()"
-    >
-      Повторить
-    </button>
-  </div>
+    :message="error"
+    action-label="Повторить"
+    action-title="Повторить загрузку договоров объекта"
+    @action="reload()"
+  />
   <RentalContractsTable
+    :create-action="createAction"
     :items="items"
     :total="total"
     :page="page"
@@ -95,21 +95,5 @@ defineExpose({ reload });
     @sort-change="changeSort"
     @updated="updated"
   >
-    <template
-      v-if="auth.canManageRentalRegistry"
-      #actions
-    >
-      <RouterLink
-        :to="createRoute"
-        class="btn btn-primary list-add-button"
-        aria-label="Добавить договор"
-        title="Добавить договор"
-      >
-        <IconPlus :size="18" />
-        <span class="list-add-label">
-          Добавить
-        </span>
-      </RouterLink>
-    </template>
   </RentalContractsTable>
 </template>

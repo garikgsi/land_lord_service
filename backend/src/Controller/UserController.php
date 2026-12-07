@@ -6,6 +6,7 @@ namespace App\Controller;
 
 use App\Entity\User;
 use App\Security\UserManagementAccess;
+use App\Service\FileableService;
 use App\Service\UserAvatarStorage;
 use App\Service\UserInvitationService;
 use App\Service\UserView;
@@ -43,14 +44,15 @@ final class UserController extends AbstractController
         #[MapEntity(id: 'id')]
         User $user,
         #[CurrentUser]
-        User $current
+        User $current,
+        FileableService $files,
     ): BinaryFileResponse
     {
         if (!$current->isAdmin() && $current->getId() !== $user->getId()) {
             throw $this->createAccessDeniedException();
         }
 
-        return $this->file($this->avatars->path($user))->setPrivate()->setMaxAge(0);
+        return $this->avatarResponse($user, $files);
     }
 
     #[IsGranted('ROLE_ADMIN')]
@@ -76,7 +78,7 @@ final class UserController extends AbstractController
     ): JsonResponse
     {
         $access->assertCanEdit($actor, $user);
-        $this->avatars->store($user, $avatar);
+        $this->avatars->replace($user, $avatar);
 
         return $this->json($view->present($user));
     }
@@ -98,7 +100,7 @@ final class UserController extends AbstractController
     ): Response
     {
         $access->assertCanEdit($actor, $user);
-        $this->avatars->delete($user);
+        $this->avatars->replace($user, null);
 
         return new Response(status: Response::HTTP_NO_CONTENT);
     }
@@ -111,10 +113,11 @@ final class UserController extends AbstractController
     #[OA\Response(ref: '#/components/responses/ServerError', response: 'default')]
     public function invitationAvatar(
         Request $request,
-        UserInvitationService $invitations
+        UserInvitationService $invitations,
+        FileableService $files,
     ): BinaryFileResponse
     {
-        return $this->file($this->avatars->path($invitations->userFromToken($request->headers->get('X-Invitation-Token', ''))))->setPrivate()->setMaxAge(0);
+        return $this->avatarResponse($invitations->userFromToken($request->headers->get('X-Invitation-Token', '')), $files);
     }
 
     #[Route('/api/auth/invitation/avatar', name: 'invitation_avatar_upload', methods: ['POST'])]
@@ -128,12 +131,11 @@ final class UserController extends AbstractController
         Request $request,
         #[MapUploadedFile(constraints: new Assert\Image(maxSize: '2M', mimeTypes: ['image/jpeg', 'image/png', 'image/webp'], maxWidth: 4096, maxHeight: 4096), name: 'avatar')]
         UploadedFile $avatar,
-        UserInvitationService $invitations
     ): JsonResponse
     {
-        $invitations->withPendingUser($request->headers->get('X-Invitation-Token', ''), fn (User $user) => $this->avatars->store($user, $avatar));
+        $this->avatars->replaceInvited($request->headers->get('X-Invitation-Token', ''), $avatar);
 
-        return $this->json(['message' => 'Фото сохранено.']);
+        return $this->json(['message' => 'Данные сохранены']);
     }
 
     #[Route('/api/auth/invitation/avatar', name: 'invitation_avatar_delete', methods: ['DELETE'])]
@@ -143,11 +145,19 @@ final class UserController extends AbstractController
     #[OA\Response(ref: '#/components/responses/ServerError', response: 'default')]
     public function deleteInvitationAvatar(
         Request $request,
-        UserInvitationService $invitations
     ): Response
     {
-        $invitations->withPendingUser($request->headers->get('X-Invitation-Token', ''), fn (User $user) => $this->avatars->delete($user));
+        $this->avatars->replaceInvited($request->headers->get('X-Invitation-Token', ''), null);
 
         return new Response(status: Response::HTTP_NO_CONTENT);
+    }
+
+    private function avatarResponse(User $user, FileableService $files): BinaryFileResponse
+    {
+        $avatar = $user->getAvatar() ?? throw $this->createNotFoundException();
+        $response = $this->file($files->path($avatar))->setPrivate()->setMaxAge(0);
+        $response->headers->set('Content-Type', $avatar->mimeType);
+
+        return $response;
     }
 }

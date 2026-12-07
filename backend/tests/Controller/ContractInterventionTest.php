@@ -148,6 +148,26 @@ final class ContractInterventionTest extends WebTestCase
         }
     }
 
+    public function testSummarySeparatesOverdueEventsAndIncludesBothUpcomingBoundaries(): void
+    {
+        $this->contract('2027-02-28', number: 'Past');
+        $this->contract('2027-03-01', '2027-03-01', 'Today');
+        $this->contract('2027-04-15', number: 'Last day');
+        $this->contract('2027-04-16', number: 'After');
+        $this->contract('2027-03-01', number: 'Unsigned', isSigned: false);
+        $service = static::getContainer()->get(ContractInterventionService::class);
+        $date = new \DateTimeImmutable('2027-03-01');
+        $filter = new ContractInterventionListQuery(page: 2, objectId: $this->object->getId(), upcomingOnly: true);
+
+        $result = $service->summary($filter, $date);
+
+        self::assertSame(['expiry' => 2, 'indexation' => 1], $result['upcoming']);
+        self::assertSame(['expiry' => 1, 'indexation' => 0], $result['overdue']);
+        self::assertSame(['expiry' => '2027-03-01', 'indexation' => '2027-03-01'], $result['next']);
+        self::assertSame(['start' => '2027-03-01', 'end' => '2027-03-07', 'expiry' => 1, 'indexation' => 1], $result['weeks'][0]);
+        self::assertSame(['start' => '2027-04-12', 'end' => '2027-04-15', 'expiry' => 1, 'indexation' => 0], $result['weeks'][6]);
+    }
+
     public function testAttentionReportExcludesUnsignedContractsFromEventsAndTotals(): void
     {
         $signed = $this->contract('2027-12-31', '2027-03-01', 'Signed');

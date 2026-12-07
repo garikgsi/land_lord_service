@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Service;
 
+use App\Calendar\CalendarScope;
 use App\Entity\Contract;
 use App\Notification\NotificationChannel;
 use App\Notification\NotificationKind;
@@ -31,17 +32,21 @@ final readonly class ContractNotificationService
         return $this->types->notificationDate($type, $executionDate);
     }
 
-    public function generate(?\DateTimeImmutable $today = null): int
+    public function generate(?\DateTimeImmutable $today = null, ?RoleCalendarService $calendar = null): int
     {
         $today = ($today ?? new \DateTimeImmutable('today'))->setTime(0, 0);
-        $channels = array_map(static fn (string $channel): NotificationChannel => NotificationChannel::from(trim($channel)), $this->channels);
+        $channels = null === $calendar
+            ? array_map(static fn (string $channel): NotificationChannel => NotificationChannel::from(trim($channel)), $this->channels)
+            : [];
         $settings = [];
         $recipients = [];
         foreach ([NotificationKind::ContractExpiry, NotificationKind::ContractIndexation, NotificationKind::UnsignedContract] as $kind) {
             $type = $this->types->configuration($kind);
             if (null !== $type && $type->isActive()) {
                 $settings[$kind->code()] = $type;
-                $recipients[$kind->code()] = $this->types->recipients($type);
+                if (null === $calendar) {
+                    $recipients[$kind->code()] = $this->types->recipients($type);
+                }
             }
         }
         if ([] === $settings) {
@@ -85,6 +90,32 @@ final readonly class ContractNotificationService
                     continue;
                 }
                 $key = $event['kind'].':'.$record->getId().':'.$event['date']->format('Y-m-d');
+                $path = '/contracts/'.$record->getId();
+                $message = ($event['message'] ?? $event['title'].'. Дата: '.$event['date']->format('d.m.Y').'.')
+                    .' Объект: '.$record->getSpace()->getObject()->getName().'. Арендатор: '.$record->getRenter()->getName().'.';
+
+                if (null !== $calendar) {
+                    if (NotificationKind::ContractExpiry->code() === $event['kind']
+                        && $record->getAnnulmentDate() != $end
+                        && $this->contracts->hasSuccessorAfterEnd($record)) {
+                        continue;
+                    }
+
+                    $payload = $this->notifications->calendarReminder($event['kind'], $event['title'], $message, $event['date'], $path);
+                    if (NotificationKind::UnsignedContract->code() !== $event['kind']) {
+                        $payload['calendarLabel'] = $this->contracts->calendarActionLabel($record, $payload['category']);
+                    }
+                    $created += $calendar->publish(
+                        CalendarScope::Lawyer,
+                        $key,
+                        'contract-termination' === $payload['category'] ? 'contract.termination' : $event['kind'],
+                        'contract',
+                        $record->getId(),
+                        $payload,
+                    );
+                    continue;
+                }
+
                 foreach ($recipients[$event['kind']] as $recipient) {
                     if (false !== $this->em->getConnection()->fetchOne('SELECT id FROM notifications WHERE user_id = ? AND deduplication_key = ?', [$recipient->getId(), $key])) {
                         continue;
@@ -93,9 +124,9 @@ final readonly class ContractNotificationService
                         $recipient,
                         $event['kind'],
                         $event['title'],
-                        ($event['message'] ?? $event['title'].'. Дата: '.$event['date']->format('d.m.Y').'.').' Объект: '.$record->getSpace()->getObject()->getName().'. Арендатор: '.$record->getRenter()->getName().'.',
+                        $message,
                         $event['date'],
-                        '/contracts/'.$record->getId(),
+                        $path,
                         $channels,
                         $key,
                     );

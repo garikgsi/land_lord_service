@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace App\Controller;
 
-use App\Entity\ObjectEgrnFile;
+use App\Entity\Fileable;
 use App\Entity\RentalObject;
 use App\Entity\User;
+use App\Service\FileableService;
 use App\Service\ObjectEgrnFileService;
-use App\Service\RegistryRestoration;
 use OpenApi\Attributes as OA;
 use Symfony\Bridge\Doctrine\Attribute\MapEntity;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
@@ -46,7 +46,7 @@ final class ObjectEgrnFileController extends AbstractController
             $this->denyAccessUnlessGranted('ROLE_ADMIN');
         }
 
-        return $this->json(['items' => array_map(fn (ObjectEgrnFile $file) => $this->present($file, $user), $files->list($object, $showDeleted, $sort))]);
+        return $this->json(['items' => array_map(fn (Fileable $file) => $this->present($file, $user), $files->list($object, $showDeleted, $sort))]);
     }
 
     #[Route('', methods: ['POST'])]
@@ -75,11 +75,12 @@ final class ObjectEgrnFileController extends AbstractController
         #[MapEntity(id: 'objectId')]
         RentalObject $object,
         int $id,
-        ObjectEgrnFileService $files
+        ObjectEgrnFileService $files,
+        FileableService $storage,
     ): BinaryFileResponse
     {
-        $file = $files->getForDownload($object, $id);
-        $response = $this->file($files->path($file), $file->name, ResponseHeaderBag::DISPOSITION_ATTACHMENT);
+        $file = $files->get($object->getId(), $id, showDeleted: true);
+        $response = $this->file($storage->path($file), $file->originalName, ResponseHeaderBag::DISPOSITION_ATTACHMENT);
         $response->headers->set('Content-Type', 'application/octet-stream');
         $response->headers->set('X-Content-Type-Options', 'nosniff');
         $response->setPrivate();
@@ -94,24 +95,20 @@ final class ObjectEgrnFileController extends AbstractController
     public function delete(
         #[MapEntity(id: 'objectId')]
         RentalObject $object,
-        #[MapEntity(mapping: ['id' => 'id', 'objectId' => 'object'])]
-        ObjectEgrnFile $file,
+        int $id,
         #[CurrentUser]
         User $user,
-        ObjectEgrnFileService $files
+        ObjectEgrnFileService $files,
+        FileableService $storage,
     ): Response
     {
-        if (!$file->canDelete($user, $this->isGranted('ROLE_ADMIN'))) {
+        $file = $files->get($object->getId(), $id);
+        if (!$this->canDelete($file, $user)) {
             throw $this->createAccessDeniedException();
         }
-        $files->delete($file);
+        $storage->markDeleted($file);
 
         return new Response(null, 204);
-    }
-
-    private function present(ObjectEgrnFile $file, User $user): array
-    {
-        return [...($file->isDeleted() ? ['isDeleted' => true] : []), 'id' => $file->getId(), 'date' => $file->date->format('Y-m-d'), 'name' => $file->name, 'canDelete' => $file->canDelete($user, $this->isGranted('ROLE_ADMIN'))];
     }
 
     #[Route('/{id}/restore', requirements: ['id' => '\d+'], methods: ['POST'])]
@@ -123,11 +120,27 @@ final class ObjectEgrnFileController extends AbstractController
     public function restore(
         int $id,
         int $objectId,
-        RegistryRestoration $restoration
+        ObjectEgrnFileService $files
     ): Response
     {
-        $restoration->restore(ObjectEgrnFile::class, $id, $objectId);
+        $files->restore($objectId, $id);
 
         return new Response(null, 204);
+    }
+
+    private function present(Fileable $file, User $user): array
+    {
+        return [
+            ...($file->isDeleted() ? ['isDeleted' => true] : []),
+            'id' => $file->getPublicId(),
+            'date' => $file->documentDate->format('Y-m-d'),
+            'name' => $file->originalName,
+            'canDelete' => $this->canDelete($file, $user),
+        ];
+    }
+
+    private function canDelete(Fileable $file, User $user): bool
+    {
+        return $this->isGranted('ROLE_ADMIN') || $file->uploadedBy?->getId() === $user->getId();
     }
 }

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ReportNotice from '../components/ui/ReportNotice.vue';
 import { useServerTableSort } from '../use/tableSort';
 import { onMounted, ref } from 'vue';
 import RentalContractsTable from './RentalContractsTable.vue';
@@ -41,19 +42,13 @@ onMounted(() => load());
 
 <template>
   <section class="card mb-4">
-    <div
+    <ReportNotice
       v-if="error"
-      class="alert alert-danger m-3"
-      role="alert"
-    >
-      {{ error }}
-      <button
-        class="btn ms-2"
-        @click="load()"
-      >
-        Повторить
-      </button>
-    </div>
+      :message="error"
+      action-label="Повторить"
+      action-title="Повторить загрузку данных по договорам"
+      @action="load()"
+    />
     <RentalContractsTable
       :items="contracts"
       :total="total"

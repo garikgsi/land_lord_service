@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Service;
 
+use App\Calendar\CalendarScope;
 use App\Dto\MeterInstallationInput;
 use App\Dto\ObjectUnityProviderInput;
 use App\Dto\UnityProviderContractInput;
@@ -16,14 +17,21 @@ use App\Entity\RentalObject;
 use App\Entity\Unity;
 use App\Entity\UnityProvider;
 use App\Entity\UnityProviderContract;
+use App\Entity\User;
 use App\Exception\InputException;
 use Doctrine\DBAL\LockMode;
 use Doctrine\ORM\EntityManagerInterface;
 
 final readonly class UnityProviderContractService
 {
-    public function __construct(private EntityManagerInterface $em, private MeterService $meters, private MeterInstallationService $installations, private ObjectUnityProviderService $providers, private EntityColorService $colors)
-    {
+    public function __construct(
+        private EntityManagerInterface $em,
+        private MeterService $meters,
+        private MeterInstallationService $installations,
+        private ObjectUnityProviderService $providers,
+        private EntityColorService $colors,
+        private RoleCalendarService $calendar,
+    ) {
     }
 
     public function present(UnityProviderContract $contract): array
@@ -104,7 +112,7 @@ final readonly class UnityProviderContractService
         return ['items' => array_map(fn (array $row): array => $this->presentWithColor($row[0], $row['objectColor']), $records), 'total' => $total, 'page' => $input->page, 'pageSize' => 20];
     }
 
-    public function save(UnityProviderContractInput $input, ?UnityProviderContract $contract = null): UnityProviderContract
+    public function save(UnityProviderContractInput $input, ?UnityProviderContract $contract = null, ?User $actor = null): UnityProviderContract
     {
         $object = $this->em->getRepository(RentalObject::class)->find($input->objectId) ?? throw new InputException('objectId', 'Объект не найден.');
         $provider = $this->em->getRepository(UnityProvider::class)->find($input->unityProviderId) ?? throw new InputException('unityProviderId', 'Поставщик не найден.');
@@ -116,12 +124,15 @@ final readonly class UnityProviderContractService
             $unities[] = $this->em->getRepository(Unity::class)->find($id) ?? throw new InputException('unityIds', 'Коммуникация не найдена.');
         }
 
-        return $this->em->wrapInTransaction(function () use ($input, $contract, $object, $provider, $unities): UnityProviderContract {
+        return $this->em->wrapInTransaction(function () use ($input, $contract, $object, $provider, $unities, $actor): UnityProviderContract {
             $this->em->refresh($object, LockMode::PESSIMISTIC_WRITE);
             if (null !== $contract) {
                 $this->em->refresh($contract, LockMode::PESSIMISTIC_WRITE);
             }
             $expiry = null === $input->expiryDate ? null : new \DateTimeImmutable($input->expiryDate);
+            $oldExpiry = $contract?->getExpiryDate();
+            $renewed = null !== $oldExpiry && (null === $expiry || $expiry > $oldExpiry)
+                && $contract->getObject()->getId() === $object->getId() && $contract->getUnityProvider()->getId() === $provider->getId();
             $record = $contract ?? new UnityProviderContract($object, $provider, $expiry);
             $meter = null === $input->meterId ? null : ($this->em->getRepository(Meter::class)->find($input->meterId) ?? throw new InputException('meterId', 'Счётчик не найден.'));
             if (null !== $meter) {
@@ -145,6 +156,9 @@ final readonly class UnityProviderContractService
             $record->setMeter($meter);
             $this->em->persist($record);
             $this->em->flush();
+            if ($renewed) {
+                $this->calendar->completeForChange(CalendarScope::Lawyer, 'supplier_contract.expiry', 'supplier-contract', $record->getId(), $actor, $oldExpiry);
+            }
 
             return $record;
         });

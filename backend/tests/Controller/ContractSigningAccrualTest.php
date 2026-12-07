@@ -109,6 +109,12 @@ final class ContractSigningAccrualTest extends WebTestCase
         $items = array_column($read()['items'], null, 'isSecurityDeposit');
         self::assertSame('rent', $items[0]['accrualType']);
         self::assertSame('securityDeposit', $items[1]['accrualType']);
+        $cardDeposits = $this->call('GET', $path.'/accruals?accrualType=securityDeposit');
+        self::assertSame([$items[1]['id']], array_column($cardDeposits['items'], 'id'));
+        $cardNextMonth = $this->call('GET', $path.'/accruals?accrualType=securityDeposit&periodMonth=2027-03-01');
+        self::assertSame(0, $cardNextMonth['total']);
+        self::assertSame(['2027-02-01'], $cardNextMonth['accruedPeriods']);
+        self::assertSame($cardDeposits['securityBalance'], $cardNextMonth['securityBalance']);
         $deposit = $path.'/accruals/'.$items[1]['id'];
         $rent = $path.'/accruals/'.$items[0]['id'];
         $scope = '&objectId='.$body['objectId'];
@@ -134,6 +140,20 @@ final class ContractSigningAccrualTest extends WebTestCase
         self::assertTrue($rentState['payments'][0]['isDepositCredit']);
         self::assertEquals(10000, $rentState['remainingAmount']);
         self::assertEquals(0, $current['securityBalance']['available']);
+
+        $summary = $this->call('GET', '/api/accruals/debt-summary?unpaidOnly=1'.$scope, token: $director);
+        self::assertResponseIsSuccessful();
+        self::assertEquals(10000, $summary['rentDue']);
+        self::assertEquals(30000, $summary['depositDue']);
+        self::assertEquals(80000, $summary['charged']);
+        self::assertEquals(40000, $summary['paid']);
+        self::assertEquals(20000, array_sum(array_column($summary['days'], 'amount')));
+        self::assertEquals(20000, $summary['received']);
+        self::assertSame('2027-02-01', $summary['days'][0]['date']);
+        self::assertNull($summary['receivedChangePercent']);
+        self::assertSame([$body['objectId']], array_column($summary['objectDebts'], 'id'));
+        self::assertEquals(40000, $summary['objectDebts'][0]['amount']);
+
         $historical = static::getContainer()->get(ContractPaymentService::class)->securityBalanceAt($draft['id'], $beforeReceipts);
         self::assertSame('50000', $historical['debt']);
         self::assertEquals(0, $historical['available']);
@@ -159,6 +179,201 @@ final class ContractSigningAccrualTest extends WebTestCase
         $this->call('POST', $deposit.'/payments', ['full' => true], $director);
         self::assertResponseStatusCodeSame(201);
         self::assertSame([], $this->call('GET', $futurePath)['items']);
+    }
+
+    public function testAccrualReportIncludesActiveContractsEvenWithoutCurrentAccruals(): void
+    {
+        $fixtures = [];
+        $create = function (string $name, array $overrides) use (&$fixtures): int {
+            $body = [...$this->body(), 'contractNum' => '!Report '.$name, ...$overrides];
+            $result = $this->call('POST', '/api/contracts', $body);
+            self::assertResponseStatusCodeSame(201);
+            $fixtures[$result['id']] = $body;
+
+            return $result['id'];
+        };
+        $connection = $this->em->getConnection();
+        $variable = $create('variable', [
+            'contractDate' => '2027-02-01',
+            'utilityPayment' => 'variable',
+            'securityPayment' => '3000',
+        ]);
+        $independent = $create('independent', []);
+        $draft = $create('draft', []);
+        $annulled = $create('annulled', []);
+        $connection->executeStatement(
+            'UPDATE contracts SET is_signed = true WHERE id IN (?, ?, ?)',
+            [$variable, $independent, $annulled],
+        );
+        $connection->update('contracts', ['annulment_date' => '2027-02-09'], ['id' => $annulled]);
+
+        $accountant = $this->token('ROLE_ACCOUNTANT');
+        $director = $this->token('ROLE_DIRECTOR');
+        $report = '/api/accruals/report?sort=contractNum';
+        $this->call('GET', $report);
+        self::assertResponseStatusCodeSame(403);
+        $byContract = function (string $token, string $filters = '') use ($report): array {
+            $result = $this->call('GET', $report.$filters, token: $token);
+            self::assertResponseIsSuccessful();
+
+            return array_column($result['items'], null, 'id');
+        };
+
+        $rows = $byContract($accountant);
+        self::assertArrayNotHasKey($draft, $rows);
+        self::assertArrayNotHasKey($annulled, $rows);
+        self::assertSame('2027-02-01', $rows[$variable]['periodMonth']);
+        self::assertSame('Accrual object', $rows[$variable]['objectName']);
+        self::assertNull($rows[$variable]['rent']);
+        self::assertFalse($rows[$variable]['rentBelowMonthlyPayment']);
+        self::assertNull($rows[$variable]['utility']);
+        self::assertTrue($rows[$variable]['utilityRequired']);
+        self::assertFalse($rows[$independent]['utilityRequired']);
+        self::assertTrue($rows[$variable]['canAddAccrual']);
+
+        $object = '&objectId='.$fixtures[$variable]['objectId'];
+        $renter = '&renterId='.$fixtures[$variable]['renterId'];
+        $missing = $byContract($accountant, $object.$renter.'&noAccruals=1');
+        self::assertSame([$variable], array_keys($missing));
+        self::assertSame([], $byContract($accountant, $object.'&renterId='.$fixtures[$independent]['renterId']));
+        self::assertArrayNotHasKey($independent, $byContract($accountant, '&accrualType=utility'));
+        self::assertSame([], $byContract($accountant, $object.'&periodMonth=2027-05-01'));
+        $march = $byContract($accountant, $object.'&periodMonth=2027-03-01&noAccruals=1');
+        self::assertSame('2027-03-01', $march[$variable]['periodMonth']);
+        self::assertTrue($march[$variable]['canAddAccrual']);
+
+        foreach ([$variable, $independent] as $id) {
+            $this->call('POST', '/api/contracts/'.$id.'/accruals', ['periodMonth' => '2027-02-01'], $accountant);
+            self::assertResponseStatusCodeSame(201);
+        }
+
+        $connection->update('contracts', ['monthly_payment' => '11000'], ['id' => $variable]);
+        $rows = $byContract($accountant);
+        self::assertSame('10000.00', $rows[$variable]['rent']['amount']);
+        self::assertFalse($rows[$variable]['rentBelowMonthlyPayment']);
+        self::assertFalse($rows[$variable]['canAddAccrual']);
+        self::assertFalse($rows[$variable]['rent']['canCorrect']);
+        self::assertSame('unpaid', $rows[$variable]['utility']['utility']['status']);
+        self::assertFalse($rows[$variable]['utility']['utility']['canCancel']);
+        self::assertNull($rows[$independent]['utility']);
+        self::assertSame([], $byContract($accountant, $object.'&noAccruals=1'));
+        self::assertSame([], $byContract($accountant, $object.'&accrualType=utility&noAccruals=1'));
+
+        $connection->update('contracts', ['utility_payment' => 'variable'], ['id' => $independent]);
+        $independentObject = '&objectId='.$fixtures[$independent]['objectId'];
+        self::assertFalse($byContract($accountant, $independentObject)[$independent]['utilityRequired']);
+        self::assertTrue($byContract($accountant, $independentObject.'&periodMonth=2027-03-01')[$independent]['utilityRequired']);
+
+        $connection->update('contracts', ['monthly_payment' => '10000'], ['id' => $variable]);
+        $rent = '/api/contracts/'.$variable.'/accruals/'.$rows[$variable]['rent']['id'];
+        $utility = '/api/contracts/'.$variable.'/accruals/'.$rows[$variable]['utility']['id'];
+        $this->call('POST', $rent.'/corrections', ['type' => 'discount', 'amount' => '9000', 'expectedAmount' => '10000.00'], $director);
+        self::assertResponseStatusCodeSame(204);
+        $this->call('PUT', $utility.'/utility/cancelled', token: $director);
+        self::assertResponseStatusCodeSame(204);
+        $updated = $byContract($director)[$variable];
+        self::assertSame('9000', $updated['rent']['amount']);
+        self::assertTrue($updated['rentBelowMonthlyPayment']);
+        self::assertTrue($updated['rent']['canCorrect']);
+        self::assertSame('10000.00', $updated['rent']['fullAccrual']['amount']);
+        self::assertSame('cancelled', $updated['utility']['utility']['status']);
+        self::assertSame([$variable], array_keys($byContract($director, $object.'&accrualType=utility&noAccruals=1')));
+        self::assertSame([], $byContract($director, $object.'&accrualType=rent&noAccruals=1'));
+        self::assertSame([], $byContract($director, $object.'&noAccruals=1'));
+
+        $this->call('GET', $report.'&periodMonth=2027-02-15', token: $director);
+        self::assertResponseStatusCodeSame(422);
+        $this->call('GET', $report.'&accrualType=securityDeposit', token: $director);
+        self::assertResponseStatusCodeSame(422);
+    }
+
+    public function testAccrualReportTotalsIncludeEveryFilteredPage(): void
+    {
+        $body = [...$this->body(), 'square' => '1'];
+        $connection = $this->em->getConnection();
+        $ids = [];
+        for ($index = 1; $index <= 21; ++$index) {
+            $contract = $this->call('POST', '/api/contracts', [
+                ...$body,
+                'contractNum' => sprintf('Totals-%02d', $index),
+                'monthlyPayment' => 21 === $index ? '200.02' : '100.01',
+            ]);
+            self::assertResponseStatusCodeSame(201);
+            $ids[] = $contract['id'];
+            $connection->update('contracts', ['is_signed' => true], ['id' => $contract['id']]);
+        }
+
+        $accountant = $this->token('ROLE_ACCOUNTANT');
+        foreach ([$ids[0], $ids[20]] as $id) {
+            $this->call('POST', '/api/contracts/'.$id.'/accruals', ['periodMonth' => '2027-02-01'], $accountant);
+            self::assertResponseStatusCodeSame(201);
+        }
+
+        $path = '/api/accruals/report?objectId='.$body['objectId'].'&sort=contractAmount';
+        $first = $this->call('GET', $path.'&page=1', token: $accountant);
+        self::assertResponseIsSuccessful();
+        self::assertCount(20, $first['items']);
+        self::assertSame(21, $first['total']);
+        self::assertSame('100.01', $first['items'][0]['contractAmount']);
+        self::assertSame(['contractAmount' => '2200.22', 'rent' => '300.03', 'difference' => '-1900.19'], $first['totals']);
+
+        $second = $this->call('GET', $path.'&page=2', token: $accountant);
+        self::assertResponseIsSuccessful();
+        self::assertSame([$ids[20]], array_column($second['items'], 'id'));
+        self::assertSame('200.02', $second['items'][0]['contractAmount']);
+        self::assertSame($first['totals'], $second['totals']);
+
+        $missing = $this->call('GET', $path.'&noAccruals=1', token: $accountant);
+        self::assertResponseIsSuccessful();
+        self::assertSame(19, $missing['total']);
+        self::assertSame(['contractAmount' => '1900.19', 'rent' => '0', 'difference' => '-1900.19'], $missing['totals']);
+
+        $this->call('POST', '/api/contracts/'.$ids[0].'/accruals', ['periodMonth' => '2027-01-01'], $accountant);
+        self::assertResponseStatusCodeSame(201);
+
+        $summaryPath = '/api/accruals/report/summary?objectId='.$body['objectId'].'&page=2';
+        $summary = $this->call('GET', $summaryPath, token: $accountant);
+        self::assertResponseIsSuccessful();
+        self::assertSame($first['totals'], array_intersect_key($summary, $first['totals']));
+        self::assertSame([2, 19, 0, 0], [$summary['rentPosted'], $summary['rentMissing'], $summary['utilityPosted'], $summary['utilityMissing']]);
+        self::assertSame('100.01', $summary['previousRent']);
+        self::assertSame('200.0000', $summary['rentChangePercent']);
+        self::assertSame([['id' => $body['renterId'], 'name' => 'Accrual renter', 'amount' => '300.03']], $summary['tenantAccruals']);
+
+        $missing = $this->call('GET', $summaryPath.'&noAccruals=1', token: $accountant);
+        self::assertResponseIsSuccessful();
+        self::assertSame([0, 19], [$missing['rentPosted'], $missing['rentMissing']]);
+
+        $contractAccruals = '/api/contracts/'.$ids[20].'/accruals';
+        $posted = $this->call('GET', $contractAccruals.'?periodMonth=2027-02-01', token: $accountant);
+        $rent = array_column($posted['items'], null, 'accrualType')['rent'];
+        $director = $this->token('ROLE_DIRECTOR');
+        $this->call('POST', $contractAccruals.'/'.$rent['id'].'/corrections', [
+            'type' => 'discount',
+            'amount' => '0',
+            'expectedAmount' => $rent['amount'],
+        ], $director);
+        self::assertResponseStatusCodeSame(204);
+
+        $discounted = $this->call('GET', $path.'&discountOnly=1', token: $accountant);
+        self::assertResponseIsSuccessful();
+        self::assertSame(1, $discounted['total']);
+        self::assertSame([$ids[20]], array_column($discounted['items'], 'id'));
+        self::assertSame(['contractAmount' => '200.02', 'rent' => '0', 'difference' => '-200.02'], $discounted['totals']);
+
+        $summary = $this->call('GET', $summaryPath.'&discountOnly=1', token: $accountant);
+        self::assertResponseIsSuccessful();
+        self::assertSame($discounted['totals'], array_intersect_key($summary, $discounted['totals']));
+        self::assertSame([1, 0], [$summary['rentPosted'], $summary['rentMissing']]);
+
+        $unfiltered = $this->call('GET', $path.'&discountOnly=0', token: $accountant);
+        self::assertResponseIsSuccessful();
+        self::assertSame(21, $unfiltered['total']);
+
+        $this->call('GET', $summaryPath);
+        self::assertResponseStatusCodeSame(403);
+        $this->call('GET', '/api/accruals/debt-summary?periodMonth=2027-02-01');
+        self::assertResponseStatusCodeSame(403);
     }
 
     public function testCanAddAnAvailableRentalMonthManually(): void
@@ -303,6 +518,19 @@ final class ContractSigningAccrualTest extends WebTestCase
         $sorted = $this->call('GET', $contract.'/accruals?sort=remainingAmount')['items'];
         self::assertSame(array_column($utilities, 'id'), array_column(array_slice($sorted, -2), 'id'));
 
+        $januaryRows = $this->call('GET', $contract.'/accruals?periodMonth=2027-01-01');
+        self::assertResponseIsSuccessful();
+        self::assertSame(2, $januaryRows['total']);
+        self::assertSame(['2027-01-01', '2027-01-01'], array_column($januaryRows['items'], 'periodMonth'));
+        self::assertSame(['2027-02-01', '2027-01-01'], $januaryRows['accruedPeriods']);
+        $cardUtilities = $this->call('GET', $contract.'/accruals?accrualType=utility');
+        self::assertSame(array_column($utilities, 'id'), array_column($cardUtilities['items'], 'id'));
+        $januaryUtility = $this->call('GET', $contract.'/accruals?periodMonth=2027-01-01&accrualType=utility');
+        self::assertSame(1, $januaryUtility['total']);
+        self::assertSame([$utilities[1]['id']], array_column($januaryUtility['items'], 'id'));
+        $cardByPeriod = $this->call('GET', $contract.'/accruals?sort=periodMonth');
+        self::assertSame(['2027-01-01', '2027-01-01', '2027-02-01', '2027-02-01'], array_column($cardByPeriod['items'], 'periodMonth'));
+
         $registry = '?objectId='.$body['objectId'].'&unpaidOnly=0';
         $currentUtility = $this->call('GET', '/api/accruals'.$registry.'&accrualType=utility');
         self::assertSame([$utilities[0]['id']], array_column($currentUtility['items'], 'id'));
@@ -313,7 +541,7 @@ final class ContractSigningAccrualTest extends WebTestCase
         $byType = $this->call('GET', '/api/accruals'.$registry.'&allPeriods=1&sort=accrualType');
         self::assertSame(['rent', 'rent', 'utility', 'utility'], array_column($byType['items'], 'accrualType'));
 
-        $this->client->request('GET', '/api/accruals/export'.$registry.'&accrualType=utility&allPeriods=1&columns=accrualType,remainingAmount&page=2', server: ['HTTP_AUTHORIZATION' => 'Bearer '.$this->token]);
+        $this->client->request('GET', '/api/accruals/export'.$registry.'&accrualType=utility&allPeriods=1&columns=accrualType,periodMonth,remainingAmount&page=2', server: ['HTTP_AUTHORIZATION' => 'Bearer '.$this->token]);
         self::assertResponseIsSuccessful();
         $file = tempnam(sys_get_temp_dir(), 'test-accruals-xlsx-');
         try {
@@ -326,7 +554,11 @@ final class ContractSigningAccrualTest extends WebTestCase
             self::assertSame(2, substr_count($sheet, '>Коммуналка<'));
             self::assertStringContainsString('>Долг<', $sheet);
             self::assertSame(2, substr_count($sheet, '>Да<'));
+            self::assertStringContainsString('>Период<', $sheet);
+            self::assertStringContainsString('>январь 2027<', $sheet);
+            self::assertStringContainsString('>февраль 2027<', $sheet);
             self::assertStringNotContainsString('>Назначение<', $sheet);
+            self::assertStringNotContainsString('>Начислено<', $sheet);
         } finally {
             unlink($file);
         }
@@ -477,6 +709,7 @@ final class ContractSigningAccrualTest extends WebTestCase
         self::assertResponseIsSuccessful();
         self::assertSame([
             'items' => [],
+            'accruedPeriods' => [],
             'canAddAccrual' => false,
             'nextAccrualPeriod' => null,
             'availableAccrualPeriods' => [],

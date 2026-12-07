@@ -30,11 +30,32 @@ export interface TableColumn<T extends TableRecord> {
   sortable?: boolean;
 }
 
+export type TableCreateAction = {
+  label: string;
+  variant?: 'primary' | 'secondary';
+} & ({ to: RouteLocationRaw; text?: never } | { run: () => void; disabled?: boolean; text?: string });
+
+export type TableAction = {
+  id: string;
+  disabled?: boolean;
+} & (
+  | { type: 'export'; endpoint: string; filename: string }
+  | { type: 'button'; label: string; title: string; variant: 'primary' | 'outline-secondary'; run: () => void }
+);
+
 export interface DataTableProps<T extends TableRecord> {
   rows: readonly T[];
   columns: readonly TableColumn<T>[];
+  initialHiddenColumns?: readonly TableColumn<T>['key'][];
+  summary?: {
+    label: string;
+    values: Partial<Record<TableColumn<T>['key'], string>>;
+    action?: { label: string; value: string; valueClass?: string };
+  };
   caption: string;
   hideHeading?: boolean;
+  createAction?: TableCreateAction;
+  actions?: readonly TableAction[];
   loading?: boolean;
   error?: boolean;
   emptyText?: string;
@@ -52,7 +73,7 @@ export interface DataTableProps<T extends TableRecord> {
 
 export interface DataTableSlots<T extends TableRecord> {
   header?: () => unknown;
-  actions?: () => unknown;
+  filters?: () => unknown;
   cell?: (props: { row: T; column: TableColumn<T> }) => unknown;
   empty?: () => unknown;
   rowActions?: (props: { row: T }) => unknown;

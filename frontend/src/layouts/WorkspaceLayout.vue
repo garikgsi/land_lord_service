@@ -1,14 +1,17 @@
 <script setup lang="ts">
+import ReportNotice from '../components/ui/ReportNotice.vue';
 import Badge from '../components/ui/Badge.vue';
 import useEvent from '../use/event';
 import useBrowserEvents from '../use/browserEvents';
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router';
 import {
   IconBooks,
   IconBell,
+  IconCalendarMonth,
   IconChevronDown,
   IconBuildingEstate,
+  IconHome,
   IconMenu2,
   IconMoon,
   IconSearch,
@@ -19,14 +22,44 @@ import { useAuthStore } from '../store/auth';
 import { useRolesStore } from '../store/roles';
 import { useServiceSettingsStore } from '../store/serviceSettings';
 import { useNotificationsStore } from '../store/notifications';
+import { useUserPreferencesStore } from '../store/userPreferences';
+import type { Theme } from '../types/models/UserPreferences';
+import type { ContractCalendar } from '../types/api/ContractCalendar';
 import UserAvatar from '../components/UserAvatar.vue';
 import { sections } from '../router';
 import useApi from '../use/api';
+import { isCalendarEventCompleted } from '../use/calendarEvent';
 
 const auth = useAuthStore();
 const roles = useRolesStore();
 const settings = useServiceSettingsStore();
 const notifications = useNotificationsStore();
+const preferences = useUserPreferencesStore();
+const darkTheme = ref(false);
+
+watch(() => auth.user?.id ?? null, preferences.bindUser, { immediate: true });
+watch(() => preferences.values.theme, (theme) => {
+  if (theme) applyTheme(theme);
+});
+
+function applyTheme(theme: Theme) {
+  darkTheme.value = theme === 'dark';
+  document.documentElement.dataset.bsTheme = theme;
+
+  try {
+    localStorage.setItem('landlord-theme', theme);
+  } catch {
+    // Applying the saved theme does not require browser storage.
+  }
+}
+
+function toggleTheme() {
+  const theme = darkTheme.value ? 'light' : 'dark';
+
+  applyTheme(theme);
+  preferences.set('theme', theme);
+}
+
 const roleLoadError = ref('');
 const workspaceReady = ref(false);
 
@@ -101,11 +134,57 @@ const apiLinkClass = computed(() =>
   connection.value === 'ready' ? 'text-success' : 'text-danger',
 );
 let notificationTimer: ReturnType<typeof setInterval> | undefined;
+const moscowDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Moscow' });
+const calendarEventCount = ref(0);
+const calendarBadgeBell = computed(() => calendarEventCount.value > 99);
+const calendarLabel = computed(() =>
+  calendarEventCount.value > 0
+    ? 'Календарь. Невыполненных событий на сегодня ' + calendarEventCount.value
+    : 'Календарь',
+);
+let calendarDay = '';
+let calendarRequest: AbortController | undefined;
+
+async function refreshCalendarToday() {
+  const start = moscowDate.format(new Date());
+
+  if (calendarDay !== start) {
+    calendarDay = start;
+    calendarEventCount.value = 0;
+  }
+
+  if (!auth.user || !navigator.onLine) return;
+
+  calendarRequest?.abort();
+  const current = new AbortController();
+
+  calendarRequest = current;
+  const tomorrow = new Date(start + 'T00:00:00Z');
+
+  tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
+  const range = new URLSearchParams({ start, end: tomorrow.toISOString().slice(0, 10) });
+
+  try {
+    const { items } = await api<ContractCalendar>('/api/calendar/all/events?' + range, { signal: current.signal });
+
+    if (!current.signal.aborted && moscowDate.format(new Date()) === start) {
+      calendarEventCount.value = items.filter((event) => event.start === start && !isCalendarEventCompleted(event.status)).length;
+    }
+  } catch {
+    // Keep the last result for this date until the next workspace refresh.
+  }
+}
+
+watch(() => auth.user?.id, () => {
+  calendarRequest?.abort();
+  calendarEventCount.value = 0;
+  void refreshCalendarToday();
+}, { immediate: true });
 
 async function refreshWorkspace() {
   if (!auth.user || !navigator.onLine) return;
 
-  await Promise.allSettled([settings.refresh(), notifications.refresh()]);
+  await Promise.allSettled([settings.refresh(), notifications.refresh(), preferences.refresh(), refreshCalendarToday()]);
 }
 
 let connectionTimer: ReturnType<typeof setInterval> | undefined;
@@ -114,9 +193,6 @@ function connectionLost() {
   connection.value = 'error';
 }
 
-const breadcrumbParent = computed(() =>
-  currentSection.value?.group === 'catalogues' ? 'Справочники' : 'Рабочее пространство',
-);
 const breadcrumbTitle = computed(() =>
   route.path.startsWith('/spaces/')
     ? 'Помещения'
@@ -198,6 +274,7 @@ const removeNavigationListener = router.afterEach((to) => {
 });
 
 onMounted(() => {
+  applyTheme(preferences.values.theme ?? (document.documentElement.dataset.bsTheme === 'dark' ? 'dark' : 'light'));
   events.on('desktop-layout-changed', closeDesktopNavigation);
 
   if (searchElement.value) {
@@ -230,15 +307,21 @@ onMounted(() => {
   });
   void notifications.refresh().catch(() => {});
   notificationTimer = setInterval(refreshWorkspace, 30000);
+  events.on('calendar-events-changed', refreshCalendarToday);
   events.on('browser-focus', refreshWorkspace);
   events.on('browser-online', refreshWorkspace);
+  events.on('browser-online', preferences.retry);
 });
 
 onBeforeUnmount(() => {
   clearInterval(connectionTimer);
   clearInterval(notificationTimer);
+  calendarRequest?.abort();
+  events.off('calendar-events-changed', refreshCalendarToday);
   events.off('browser-focus', refreshWorkspace);
   events.off('browser-online', refreshWorkspace);
+  events.off('browser-online', preferences.retry);
+  preferences.bindUser(null);
   events.off('browser-online', checkConnection);
   events.off('browser-offline', connectionLost);
   removeNavigationListener();
@@ -422,6 +505,7 @@ onBeforeUnmount(() => {
             aria-label="Открыть меню"
             aria-controls="workspace-navigation"
             :aria-expanded="sidebarOpen"
+            title="Открыть меню разделов"
             @click="setSidebarOpen(!sidebarOpen)"
           >
             <IconX
@@ -433,15 +517,45 @@ onBeforeUnmount(() => {
               :size="22"
             />
           </button>
-          <div class="header-breadcrumb">
-            {{ breadcrumbParent }}
-            <span>
-              /
-            </span>
-            <strong>
-              {{ breadcrumbTitle }}
-            </strong>
-          </div>
+          <nav
+            class="header-breadcrumb"
+            aria-label="Хлебные крошки"
+          >
+            <RouterLink
+              to="/"
+              class="header-breadcrumb-home"
+              aria-label="Главная страница"
+              title="На главную"
+            >
+              <IconHome
+                :size="20"
+                stroke="1.7"
+                aria-hidden="true"
+              />
+            </RouterLink>
+            <template v-if="!route.meta.dashboard">
+              <span
+                class="header-breadcrumb-separator"
+                aria-hidden="true"
+              >
+                /
+              </span>
+              <template v-if="cataloguesActive">
+                <span class="header-breadcrumb-group">
+                  Справочники
+                </span>
+                <span
+                  class="header-breadcrumb-group header-breadcrumb-separator"
+                  aria-hidden="true"
+                >
+                  /
+                </span>
+              </template>
+              <strong aria-current="page">
+                {{ breadcrumbTitle }}
+              </strong>
+            </template>
+          </nav>
         </div>
         <div class="d-flex align-items-center gap-3">
           <div class="navigation-search">
@@ -457,6 +571,31 @@ onBeforeUnmount(() => {
               </option>
             </select>
           </div>
+          <RouterLink
+            to="/calendar"
+            class="btn btn-icon position-relative flex-shrink-0"
+            :aria-label="calendarLabel"
+            title="Календарь"
+          >
+            <IconCalendarMonth
+              :size="21"
+              stroke="1.7"
+              aria-hidden="true"
+            />
+            <span
+              v-if="calendarEventCount"
+              class="badge bg-red text-red-fg badge-notification"
+              aria-hidden="true"
+            >
+              <IconBell
+                v-if="calendarBadgeBell"
+                :size="11"
+              />
+              <template v-else>
+                {{ calendarEventCount }}
+              </template>
+            </span>
+          </RouterLink>
           <RouterLink
             to="/notifications"
             class="btn btn-icon notification-bell"
@@ -492,10 +631,10 @@ onBeforeUnmount(() => {
           </RouterLink>
           <button
             class="btn btn-icon theme-toggle"
-            data-theme-toggle
             aria-label="Тёмная тема"
-            aria-pressed="false"
+            :aria-pressed="darkTheme"
             title="Переключить тему"
+            @click="toggleTheme"
           >
             <IconMoon
               :size="21"
@@ -510,21 +649,22 @@ onBeforeUnmount(() => {
         class="workspace-content"
         tabindex="-1"
       >
-        <div
+        <ReportNotice
           v-if="connection === 'error'"
-          class="alert alert-warning connection-alert"
-          role="alert"
-        >
-          <span>
-            Не удалось связаться с сервером.
-          </span>
-          <button
-            class="btn btn-sm"
-            @click="checkConnection"
-          >
-            Повторить
-          </button>
-        </div>
+          tone="warning"
+          message="Не удалось связаться с сервером."
+          action-label="Повторить"
+          action-title="Повторить проверку подключения"
+          @action="checkConnection"
+        />
+        <ReportNotice
+          v-if="preferences.error"
+          tone="warning"
+          :message="preferences.error"
+          action-label="Повторить"
+          action-title="Повторить синхронизацию личных настроек"
+          @action="preferences.retry"
+        />
         <div
           v-if="showPrototypeNotice"
           class="prototype-notice"
@@ -536,19 +676,13 @@ onBeforeUnmount(() => {
             Рабочие данные пока не подключены
           </span>
         </div>
-        <div
+        <ReportNotice
           v-if="roleLoadError"
-          class="alert alert-danger"
-          role="alert"
-        >
-          {{ roleLoadError }}
-          <button
-            class="btn btn-sm ms-2"
-            @click="loadRoles"
-          >
-            Повторить загрузку ролей
-          </button>
-        </div>
+          :message="roleLoadError"
+          action-label="Повторить загрузку ролей"
+          action-title="Повторить загрузку ролей доступа"
+          @action="loadRoles"
+        />
         <RouterView
           v-else-if="roles.loaded && workspaceReady"
           :key="viewKey"

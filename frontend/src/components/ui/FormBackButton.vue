@@ -13,6 +13,7 @@ const target = computed(() => returnTarget(props.to));
   <RouterLink
     :to="target"
     class="btn ms-auto"
+    title="Вернуться к списку записей"
   >
     К списку
   </RouterLink>

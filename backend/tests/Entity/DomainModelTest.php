@@ -9,7 +9,7 @@ use App\Dto\ContractInput;
 use App\Entity\Contract;
 use App\Entity\ContractAccrual;
 use App\Entity\ContractAccrualCorrection;
-use App\Entity\ContractFile;
+use App\Entity\Fileable;
 use App\Entity\ContractPayment;
 use App\Entity\ContractType;
 use App\Entity\LandLord;
@@ -89,13 +89,16 @@ final class DomainModelTest extends KernelTestCase
                 new ObjectMeter($object, $meter),
                 new SpaceMeter($space, $spaceMeter),
                 new MeterVerification($meter, $start, $end),
-                new ContractFile($contract, 'test.pdf', bin2hex(random_bytes(16)), 'application/pdf', 12),
                 new ContractPayment($contract, $author, $start, '100.001'),
             ];
             foreach ($entities as $entity) {
                 $em->persist($entity);
             }
             $em->flush();
+            $file = new Fileable('contracts', (string) $contract->getId(), 'test.pdf', bin2hex(random_bytes(24)), 'application/pdf', 12);
+            $em->persist($file);
+            $em->flush();
+            self::assertNotNull($file->getId());
             $id = $correction->getId();
             $em->clear();
             $stored = $em->find(ContractAccrualCorrection::class, $id);

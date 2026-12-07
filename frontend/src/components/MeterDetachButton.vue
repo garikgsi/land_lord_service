@@ -14,7 +14,7 @@ const modal = ref<InstanceType<typeof MeterDetachModal> | null>(null);
 const saving = computed(() => modal.value?.saving ?? false);
 const disabled = computed(() => saving.value || props.disabled);
 const buttonClass = computed(() =>
-  props.iconOnly ? 'btn btn-sm btn-icon text-primary' : 'btn btn-danger',
+  props.iconOnly ? 'btn btn-outline-secondary btn-sm btn-icon' : 'btn btn-primary',
 );
 
 function updated(meter: Meter) {
@@ -30,7 +30,7 @@ defineExpose({ saving });
     v-if="auth.canInstallMeters && meter.installation"
     type="button"
     :class="buttonClass"
-    title="Снять"
+    title="Снять прибор учёта с места установки"
     aria-label="Снять счётчик"
     :disabled="disabled"
     @click="detachOpen = true"

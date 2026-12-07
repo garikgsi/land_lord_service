@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ReportNotice from '../components/ui/ReportNotice.vue';
+import { showNotice } from '../use/notice';
 import MeterSelect from '../components/MeterSelect.vue';
 import FormBackButton from '../components/ui/FormBackButton.vue';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
@@ -12,6 +14,7 @@ import { useAuthStore } from '../store/auth';
 import type { Unity } from '../types/models/Unity';
 import type { NamedRecord } from '../types/models/NamedRecord';
 import type { UnityProviderContract } from '../types/models/UnityProviderContract';
+import { DATA_SAVED_MESSAGE } from '../messages';
 
 const route = useRoute();
 const auth = useAuthStore();
@@ -62,7 +65,6 @@ const loading = ref(true);
 const saving = ref(false);
 const error = ref('');
 const errors = ref<Record<string, string>>({});
-const notice = ref('');
 const payload = computed(() => ({
   objectId: objectId.value,
   unityProviderId: providerId.value,
@@ -204,6 +206,7 @@ async function save() {
       { method: editing.value ? 'PUT' : 'POST', body: JSON.stringify(payload.value) },
     );
 
+    showNotice(DATA_SAVED_MESSAGE);
     saving.value = false;
 
     if (!editing.value) {
@@ -213,7 +216,6 @@ async function save() {
     }
 
     assign(value);
-    notice.value = 'Изменения сохранены.';
     await returnAfterSave();
   } catch (e) {
     error.value = errorText(e);
@@ -231,9 +233,14 @@ onBeforeUnmount(() => unityController?.abort());
 
 <template>
   <div class="page-heading">
-    <h1>
-      {{ title }}
-    </h1>
+    <div>
+      <h1>
+        {{ title }}
+      </h1>
+      <p>
+        Поставщик, коммуникации и сроки действия договора.
+      </p>
+    </div>
     <RouterLink
       :to="objectRoute"
       class="btn"
@@ -241,20 +248,10 @@ onBeforeUnmount(() => unityController?.abort());
       К списку
     </RouterLink>
   </div>
-  <div
+  <ReportNotice
     v-if="error"
-    class="alert alert-danger"
-    role="alert"
-  >
-    {{ error }}
-  </div>
-  <div
-    v-if="notice"
-    class="alert alert-success"
-    role="status"
-  >
-    {{ notice }}
-  </div>
+    :message="error"
+  />
   <p
     v-if="loading"
     role="status"
@@ -393,6 +390,7 @@ onBeforeUnmount(() => unityController?.abort());
           class="btn btn-primary"
           type="submit"
           :disabled="!canSave"
+          :title="saveLabel"
         >
           {{ saveLabel }}
         </button>

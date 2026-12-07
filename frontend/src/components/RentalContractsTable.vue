@@ -67,6 +67,7 @@ function rowRoute(row: LegalContractRow) {
 
 <template>
   <DataTable
+    :create-action="createAction"
     :rows="rows"
     :columns="columns"
     :caption="caption"
@@ -86,13 +87,6 @@ function rowRoute(row: LegalContractRow) {
       #header
     >
       <slot name="header">
-      </slot>
-    </template>
-    <template
-      v-if="$slots.actions"
-      #actions
-    >
-      <slot name="actions">
       </slot>
     </template>
     <template #cell="{ row, column }">
@@ -132,7 +126,8 @@ function rowRoute(row: LegalContractRow) {
       <RouterLink
         v-else-if="column.key === 'actions'"
         :to="fromTable('/contracts/' + row.id)"
-        class="btn"
+        class="btn btn-outline-secondary"
+        title="Открыть договор для редактирования"
       >
         Изменить
       </RouterLink>

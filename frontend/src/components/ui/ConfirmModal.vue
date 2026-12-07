@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, useId } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, useId } from 'vue';
 import type { ConfirmModalProps } from '../../types/components/ui/ConfirmModal';
 
 const props = defineProps<ConfirmModalProps>();
 const emit = defineEmits<{ confirm: []; cancel: [] }>();
 const dialog = ref<HTMLDialogElement | null>(null);
 const cancelButton = ref<HTMLButtonElement | null>(null);
-const id = useId();
+const dialogId = useId();
+const confirmClass = computed(() => 'btn-' + (props.variant ?? 'primary'));
 
 function cancel() {
   if (!props.busy) emit('cancel');
@@ -31,8 +32,8 @@ onBeforeUnmount(() => dialog.value?.close());
       ref="dialog"
       class="ui-dialog delete-confirm-dialog"
       role="alertdialog"
-      :aria-labelledby="id + '-title'"
-      :aria-describedby="id + '-message'"
+      :aria-labelledby="dialogId + '-title'"
+      :aria-describedby="dialogId + '-message'"
       :aria-busy="!!busy"
       @cancel="escape"
       @click.self="cancel"
@@ -42,13 +43,13 @@ onBeforeUnmount(() => dialog.value?.close());
         </div>
         <div class="modal-body py-4">
           <h2
-            :id="id + '-title'"
+            :id="dialogId + '-title'"
             class="h3"
           >
             {{ title }}
           </h2>
           <p
-            :id="id + '-message'"
+            :id="dialogId + '-message'"
             class="mb-0"
           >
             {{ message }}
@@ -60,14 +61,17 @@ onBeforeUnmount(() => dialog.value?.close());
             type="button"
             class="btn btn-secondary"
             :disabled="busy"
+            title="Отменить действие"
             @click="cancel"
           >
             Нет
           </button>
           <button
             type="button"
-            class="btn btn-primary"
+            class="btn"
+            :class="confirmClass"
             :disabled="busy"
+            title="Подтвердить действие"
             @click="emit('confirm')"
           >
             Да

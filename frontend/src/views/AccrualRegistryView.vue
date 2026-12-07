@@ -4,9 +4,14 @@ import ContractAccruals from '../components/ContractAccruals.vue';
 
 <template>
   <div class="page-heading">
-    <h1>
-      Начисления
-    </h1>
+    <div>
+      <h1>
+        Начисления
+      </h1>
+      <p>
+        Начисленные суммы, оплаты и остатки к оплате по договорам.
+      </p>
+    </div>
   </div>
   <section class="card">
     <ContractAccruals />

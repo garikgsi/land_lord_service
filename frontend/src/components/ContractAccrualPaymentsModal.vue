@@ -77,7 +77,7 @@ const date = new Intl.DateTimeFormat('ru-RU', {
         >
           <button
             type="button"
-            class="btn btn-sm btn-icon text-danger"
+            class="btn btn-outline-secondary btn-sm btn-icon"
             :aria-label="
               'Удалить оплату от ' +
                 date.format(new Date(payment.date)) +

@@ -32,6 +32,17 @@ final class ContractInterventionController extends AbstractController
         return $this->json($interventions->list($input));
     }
 
+    #[Route('/api/contracts/interventions/summary', methods: ['GET'])]
+    #[OA\Get(summary: 'Карточки договоров')]
+    #[OA\Response(response: 200, description: 'Ближайшие и просроченные события, распределение по неделям')]
+    public function summary(
+        ContractInterventionService $interventions,
+        #[MapQueryString(validationFailedStatusCode: 422)]
+        ContractInterventionListQuery $input = new ContractInterventionListQuery(),
+    ): JsonResponse {
+        return $this->json($interventions->summary($input), headers: ['Cache-Control' => 'no-store']);
+    }
+
     #[Route('/api/contracts/interventions/export', methods: ['GET'])]
     #[OA\Get(description: 'Те же фильтры и порядок, что у реестра договорных событий. Параметр page не ограничивает выгрузку.', summary: 'Скачать договоры в Excel')]
     #[OA\Response(response: 200, description: 'Файл Excel', content: new OA\MediaType(mediaType: ExcelWorkbook::MEDIA_TYPE, schema: new OA\Schema(type: 'string', format: 'binary')))]

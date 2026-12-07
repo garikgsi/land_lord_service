@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { DATA_SAVED_MESSAGE } from '../messages';
+import { showNotice } from '../use/notice';
+import ReportNotice from '../components/ui/ReportNotice.vue';
 import ModalFormActions from './ui/ModalFormActions.vue';
 import FormBackButton from './ui/FormBackButton.vue';
 import { computed, ref } from 'vue';
@@ -57,6 +60,7 @@ async function save() {
     name.value = record.name;
     original.value = JSON.stringify(payload.value);
     saving.value = false;
+    showNotice(DATA_SAVED_MESSAGE);
     emit('saved', record);
   } catch (e) {
     error.value = errorText(e);
@@ -78,13 +82,10 @@ defineExpose({ saving, dirty });
     @change="clearErrors"
   >
     <div :class="bodyClass">
-      <div
+      <ReportNotice
         v-if="error"
-        class="alert alert-danger"
-        role="alert"
-      >
-        {{ error }}
-      </div>
+        :message="error"
+      />
       <div class="row g-3">
         <div :class="nameColumnClass">
           <TextInput
@@ -107,6 +108,7 @@ defineExpose({ saving, dirty });
           type="submit"
           class="btn btn-primary"
           :disabled="!canSave"
+          :title="saveLabel"
         >
           {{ saveLabel }}
         </button>

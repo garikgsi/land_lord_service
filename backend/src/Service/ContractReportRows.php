@@ -15,7 +15,7 @@ final class ContractReportRows
         'object' => 'Объект', 'space' => 'Помещение', 'partyLabel' => 'Арендатор / поставщик',
     ];
     public const ACCRUAL_HEADERS = [
-        'objectName' => 'Объект', 'renterName' => 'Арендатор', 'accrualType' => 'Тип начисления', 'periodMonth' => 'Назначение',
+        'objectName' => 'Объект', 'renterName' => 'Арендатор', 'accrualType' => 'Тип начисления', 'periodMonth' => 'Период',
         'amount' => 'Начислено', 'payment' => 'Оплачено', 'remainingAmount' => 'Долг',
     ];
 
@@ -63,15 +63,16 @@ final class ContractReportRows
         $months = new \IntlDateFormatter('ru_RU', \IntlDateFormatter::NONE, \IntlDateFormatter::NONE, 'UTC', pattern: 'LLLL yyyy');
         foreach ($items as $item) {
             $type = ContractAccrualType::from($item['accrualType']);
-            $month = $months->format(new \DateTimeImmutable($item['periodMonth'], new \DateTimeZone('UTC')));
-            $purpose = ContractAccrualType::SecurityDeposit === $type ? $type->label() : $type->label().' за '.$month;
+            $month = ContractAccrualType::SecurityDeposit === $type
+                ? '—'
+                : $months->format(new \DateTimeImmutable($item['periodMonth'], new \DateTimeZone('UTC')));
             if (null !== $item['utility']) {
                 $status = UtilityAccrualStatus::from($item['utility']['status']);
                 yield [
                     $item['objectName'],
                     $item['renterName'],
                     $type->label(),
-                    $purpose,
+                    $month,
                     UtilityAccrualStatus::Cancelled === $status ? 'Отменено' : '✓',
                     match ($status) {
                         UtilityAccrualStatus::Paid => 'Полностью',
@@ -107,7 +108,7 @@ final class ContractReportRows
                 $item['objectName'],
                 $item['renterName'],
                 $type->label(),
-                $purpose,
+                $month,
                 $accrued,
                 $paid,
                 bccomp($remaining, '0', strlen($remaining)) > 0 ? $this->money($remaining).' ₽' : 'Нет',

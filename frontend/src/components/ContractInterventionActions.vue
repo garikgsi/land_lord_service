@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ReportNotice from '../components/ui/ReportNotice.vue';
 import { computed, nextTick, onBeforeUnmount, ref } from 'vue';
 import { onBeforeRouteLeave } from 'vue-router';
 import ActionMenu from './ui/ActionMenu.vue';
@@ -53,18 +54,17 @@ onBeforeUnmount(() => controller?.abort());
 <template>
   <ActionMenu
     label="Действия"
+    title="Открыть действия по продлению или индексации договора"
+    variant="outline-secondary"
     :items="contractActionItems"
     :disabled="busy"
     floating
     @select="open"
   />
-  <div
+  <ReportNotice
     v-if="error"
-    class="text-danger mt-2"
-    role="alert"
-  >
-    {{ error }}
-  </div>
+    :message="error"
+  />
   <ContractActions
     v-if="record"
     ref="actions"

@@ -10,6 +10,7 @@ const trigger = ref<HTMLButtonElement | null>(null);
 const open = ref(false);
 const menu = ref<HTMLElement | null>(null);
 const menuStyle = ref<CSSProperties>();
+const triggerClass = computed(() => 'btn-' + props.variant);
 const menuItems = computed(() =>
   props.items.map((item) => ({
     ...item,
@@ -135,7 +136,9 @@ onBeforeUnmount(() => {
     <button
       ref="trigger"
       type="button"
-      class="btn btn-primary dropdown-toggle"
+      class="btn dropdown-toggle"
+      :class="triggerClass"
+      :title="title ?? label"
       :disabled="disabled"
       :aria-expanded="open"
       aria-haspopup="menu"
@@ -163,6 +166,7 @@ onBeforeUnmount(() => {
           class="dropdown-item"
           role="menuitem"
           :disabled="item.disabled"
+          :title="item.description ?? item.label"
           @click="select(item.value)"
         >
           <component

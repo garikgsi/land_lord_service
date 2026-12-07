@@ -1,10 +1,13 @@
 <script setup lang="ts">
+import ReportNotice from '../components/ui/ReportNotice.vue';
+import { showNotice } from '../use/notice';
 import { computed, ref } from 'vue';
 import IntInput from './ui/IntInput.vue';
 import { useAuthStore } from '../store/auth';
 import useApi, { ApiError } from '../use/api';
 import type { RentalObject } from '../types/models/RentalObject';
 import type { RentalObjectMeterSettingsProps } from '../types/components/RentalObjectMeterSettings';
+import { DATA_SAVED_MESSAGE } from '../messages';
 
 const props = defineProps<RentalObjectMeterSettingsProps>();
 const emit = defineEmits<{ updated: [object: RentalObject] }>();
@@ -15,7 +18,6 @@ const original = ref(day.value);
 const saving = ref(false);
 const error = ref('');
 const fieldError = ref('');
-const notice = ref('');
 const dirty = computed(() => day.value !== original.value);
 const validationError = computed(() =>
   /^[0-9]+$/.test(day.value) && Number(day.value) >= 1 && Number(day.value) <= 31
@@ -35,7 +37,6 @@ const saveLabel = computed(() => (saving.value ? 'Сохраняем…' : 'Со
 
 function clearErrors() {
   fieldError.value = '';
-  notice.value = '';
 }
 
 async function save() {
@@ -52,7 +53,7 @@ async function save() {
 
     day.value = String(object.readingDay);
     original.value = day.value;
-    notice.value = 'График передачи показаний сохранён.';
+    showNotice(DATA_SAVED_MESSAGE);
     saving.value = false;
     emit('updated', object);
   } catch (e) {
@@ -73,20 +74,10 @@ defineExpose({ dirty, saving });
     @submit.prevent="save"
   >
     <div class="card-body">
-      <div
+      <ReportNotice
         v-if="error"
-        class="alert alert-danger"
-        role="alert"
-      >
-        {{ error }}
-      </div>
-      <div
-        v-if="notice"
-        class="alert alert-success"
-        role="status"
-      >
-        {{ notice }}
-      </div>
+        :message="error"
+      />
       <div class="row">
         <div class="col-12 col-md-6 col-xl-4">
           <IntInput
@@ -110,8 +101,9 @@ defineExpose({ dirty, saving });
       >
         <button
           type="submit"
-          class="btn btn-primary"
+          class="btn btn-info"
           :disabled="!canSave"
+          :title="saveLabel"
         >
           {{ saveLabel }}
         </button>

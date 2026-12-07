@@ -104,7 +104,7 @@ function saved(record: ReferenceOption) {
     >
       <button
         type="button"
-        class="btn btn-icon btn-primary"
+        class="btn btn-icon btn-secondary reference-select-add"
         :disabled="disabled || open"
         :aria-label="'Добавить: ' + label"
         :title="'Добавить: ' + label"

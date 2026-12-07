@@ -1,15 +1,15 @@
 <script setup lang="ts">
+import ReportNotice from '../components/ui/ReportNotice.vue';
 import { useServerTableSort } from '../use/tableSort';
 import useCreateNavigation from '../use/createNavigation';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import { RouterLink } from 'vue-router';
-import { IconPlus } from '@tabler/icons-vue';
 import DataTable from '../components/ui/DataTable.vue';
+import DataTableFilters from '../components/ui/DataTableFilters.vue';
 import { useAuthStore } from '../store/auth';
 import useApi from '../use/api';
 import type { Renter } from '../types/models/Renter';
 import type { RegistryList } from '../types/api/Registry';
-import type { TableColumn } from '../types/components/ui/DataTable';
+import type { TableCreateAction, TableColumn } from '../types/components/ui/DataTable';
 
 const { fromTable } = useCreateNavigation();
 const auth = useAuthStore();
@@ -86,6 +86,11 @@ onBeforeUnmount(() => {
   controller?.abort();
   clearTimeout(timer);
 });
+
+const createAction = computed<TableCreateAction | undefined>(() => auth.canManageRentalRegistry ? {
+  label: 'Добавить арендатора',
+  to: fromTable('/renters/new'),
+} : undefined);
 </script>
 
 <template>
@@ -94,23 +99,21 @@ onBeforeUnmount(() => {
       <h1>
         Арендаторы
       </h1>
+      <p>
+        Компании, предприниматели и физические лица, которые арендуют площадь.
+      </p>
     </div>
   </div>
-  <div
+  <ReportNotice
     v-if="error"
-    class="alert alert-danger"
-    role="alert"
-  >
-    {{ error }}
-    <button
-      class="btn ms-2"
-      @click="load"
-    >
-      Повторить
-    </button>
-  </div>
+    :message="error"
+    action-label="Повторить"
+    action-title="Повторить загрузку списка арендаторов"
+    @action="load"
+  />
   <section class="card">
     <DataTable
+      :create-action="createAction"
       v-model:show-deleted="showDeleted"
       @visibility-changed="changePage(1)"
       @restored="load()"
@@ -127,32 +130,28 @@ onBeforeUnmount(() => {
       @page-change="changePage"
       @sort-change="changeSort"
     >
-      <template #header>
-        <input
-          v-model="query"
-          type="search"
-          class="form-control"
-          aria-label="Поиск арендаторов"
-          placeholder="Наименование или ИНН"
-          maxlength="120"
-          @input="searchChanged"
-        />
-      </template>
-      <template
-        v-if="auth.canManageRentalRegistry"
-        #actions
-      >
-        <RouterLink
-          :to="fromTable('/renters/new')"
-          class="btn btn-primary list-add-button"
-          aria-label="Добавить арендатора"
-          title="Добавить арендатора"
-        >
-          <IconPlus :size="18" />
-          <span class="list-add-label">
-            Добавить
-          </span>
-        </RouterLink>
+      <template #filters>
+        <DataTableFilters>
+          <div class="col-12 col-lg-3">
+            <label
+              for="renters-search"
+              class="form-label"
+            >
+              Поиск
+            </label>
+            <input
+              id="renters-search"
+              v-model="query"
+              type="search"
+              title="Поиск"
+              class="form-control"
+              aria-label="Поиск арендаторов"
+              placeholder="Наименование или ИНН"
+              maxlength="120"
+              @input="searchChanged"
+            />
+          </div>
+        </DataTableFilters>
       </template>
     </DataTable>
   </section>

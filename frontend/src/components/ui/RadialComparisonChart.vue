@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ReportNotice from './ReportNotice.vue';
 import { computed } from 'vue';
 import useApexChartView from '../../use/apexChartView';
 import { radialComparisonOptions } from '../../use/radialComparison';
@@ -34,20 +35,13 @@ const { element, loading, error, initialize } = useApexChartView(options, signat
     >
       Загрузка графика…
     </p>
-    <div
+    <ReportNotice
       v-if="error"
-      class="text-danger small mb-2"
-      role="alert"
-    >
-      {{ error }}
-      <button
-        type="button"
-        class="btn btn-sm ms-2"
-        @click="initialize"
-      >
-        Повторить
-      </button>
-    </div>
+      :message="error"
+      action-label="Повторить"
+      action-title="Повторить загрузку диаграммы"
+      @action="initialize"
+    />
     <div
       ref="element"
       class="radial-comparison-plot"

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ReportNotice from '../components/ui/ReportNotice.vue';
 import { computed, ref } from 'vue';
 import FormModal from './ui/FormModal.vue';
 import TextInput from './ui/TextInput.vue';
@@ -107,7 +108,7 @@ const closeLabel = computed(() => (confirmation.value ? 'Нет' : 'Закрыт
 const submitClass = computed(() => {
   if (props.action.kind === 'restore') return 'btn-success';
 
-  if (props.action.kind === 'payment') return 'btn-primary';
+  if (props.action.kind === 'payment') return 'btn-info';
 
   return 'btn-danger';
 });
@@ -183,13 +184,10 @@ function submit() {
   >
     <form @submit.prevent="submit">
       <div class="modal-body">
-        <div
+        <ReportNotice
           v-if="error"
-          class="alert alert-danger"
-          role="alert"
-        >
-          {{ error }}
-        </div>
+          :message="error"
+        />
         <div
           v-if="action.kind === 'payment'"
           class="d-grid gap-3"
@@ -296,6 +294,7 @@ function submit() {
           class="btn"
           :class="submitClass"
           :disabled="saving || !canSubmit"
+          :title="submitLabel"
         >
           {{ submitLabel }}
         </button>

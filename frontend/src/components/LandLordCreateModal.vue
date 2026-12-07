@@ -48,6 +48,7 @@ onBeforeUnmount(() => dialog.value?.close());
             class="btn-close"
             aria-label="Закрыть"
             :disabled="busy"
+            title="Закрыть"
             @click="close"
           >
           </button>

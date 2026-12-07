@@ -48,9 +48,14 @@ final readonly class NotificationDeliveryService
         $result = ['sent' => 0, 'failed' => 0, 'deferred' => 0];
         $scoped = '';
         $parameters = [self::MAX_ATTEMPTS];
-        if (!$this->settings->meterReadingsEnabled()) {
-            $scoped = ' AND notification_id NOT IN (SELECT id FROM notifications WHERE kind = ?)';
-            $parameters[] = NotificationKind::MeterReading->code();
+        $db = $this->em->getConnection();
+        $excludedKinds = $db->fetchOne("SELECT to_regclass('role_calendar_events') IS NOT NULL")
+            ? NotificationKind::codes()
+            : ($this->settings->meterReadingsEnabled() ? [] : [NotificationKind::MeterReading->code()]);
+        if ([] !== $excludedKinds) {
+            $placeholders = implode(', ', array_fill(0, count($excludedKinds), '?'));
+            $scoped = ' AND notification_id NOT IN (SELECT id FROM notifications WHERE kind IN ('.$placeholders.'))';
+            $parameters = [...$parameters, ...$excludedKinds];
         }
         for ($index = 0; $index < $limit; ++$index) {
             $deferred = $retryDeferred ? " OR (status = 'deferred' AND next_attempt_at <= (clock_timestamp() AT TIME ZONE 'UTC'))" : '';

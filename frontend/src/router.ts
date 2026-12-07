@@ -4,7 +4,7 @@ import {
   IconBuildingEstate,
   IconBell,
   IconCalendarMonth,
-  IconChartBar,
+  IconHome,
   IconCreditCard,
   IconReceipt,
   IconFileText,
@@ -19,7 +19,7 @@ import { pinia } from './store';
 import type { Section } from './types/router/Section';
 
 export const sections: Section[] = [
-  { path: '/', title: 'Обзор', icon: IconChartBar },
+  { path: '/', title: 'Dashboard', icon: IconHome },
   { path: '/objects', title: 'Объекты', icon: IconBuildingEstate },
   {
     path: '/objects/land-lords',
@@ -38,6 +38,12 @@ export const sections: Section[] = [
     path: '/catalogues/contract-types',
     title: 'Типы договоров',
     icon: IconFileText,
+    group: 'catalogues',
+  },
+  {
+    path: '/catalogues/accrual-types',
+    title: 'Типы начислений',
+    icon: IconReceipt,
     group: 'catalogues',
   },
   { path: '/contracts', title: 'Договоры', icon: IconFileText },
@@ -201,6 +207,11 @@ export const router = createRouter({
         {
           path: 'renters/:id(\\d+)',
           component: () => import('./views/RenterEditView.vue'),
+          meta: { rentalRegistry: true },
+        },
+        {
+          path: 'catalogues/accrual-types',
+          component: () => import('./views/ContractAccrualTypeListView.vue'),
           meta: { rentalRegistry: true },
         },
         ...(['ownerships', 'contract-types'] as const).flatMap((kind) => [

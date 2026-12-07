@@ -1,15 +1,15 @@
 <script setup lang="ts">
+import ReportNotice from '../components/ui/ReportNotice.vue';
 import { useServerTableSort } from '../use/tableSort';
 import useCreateNavigation from '../use/createNavigation';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import { RouterLink } from 'vue-router';
-import { IconPlus } from '@tabler/icons-vue';
 import DataTable from '../components/ui/DataTable.vue';
+import DataTableFilters from '../components/ui/DataTableFilters.vue';
 import useApi from '../use/api';
 import { useAuthStore } from '../store/auth';
 import type { NamedRecord } from '../types/models/NamedRecord';
 import type { RegistryList } from '../types/api/Registry';
-import type { TableColumn } from '../types/components/ui/DataTable';
+import type { TableCreateAction, TableColumn } from '../types/components/ui/DataTable';
 import type { NamedRegistryProps } from '../types/components/NamedRegistry';
 
 const { fromTable } = useCreateNavigation();
@@ -75,6 +75,11 @@ onBeforeUnmount(() => {
   controller?.abort();
   clearTimeout(timer);
 });
+
+const createAction = computed<TableCreateAction | undefined>(() => auth.canManageRentalRegistry ? {
+  label: props.kind === 'ownerships' ? 'Добавить форму собственности' : 'Добавить тип договора',
+  to: fromTable(basePath.value + '/new'),
+} : undefined);
 </script>
 
 <template>
@@ -83,23 +88,21 @@ onBeforeUnmount(() => {
       <h1>
         {{ title }}
       </h1>
+      <p>
+        Значения для выбора в формах арендаторов и договоров.
+      </p>
     </div>
   </div>
-  <div
+  <ReportNotice
     v-if="error"
-    class="alert alert-danger"
-    role="alert"
-  >
-    {{ error }}
-    <button
-      class="btn ms-2"
-      @click="load"
-    >
-      Повторить
-    </button>
-  </div>
+    :message="error"
+    action-label="Повторить"
+    action-title="Повторить загрузку записей справочника"
+    @action="load"
+  />
   <section class="card">
     <DataTable
+      :create-action="createAction"
       server-sorting
       @sort-change="changeSort"
       v-model:show-deleted="showDeleted"
@@ -114,37 +117,26 @@ onBeforeUnmount(() => {
       :error="!!error"
       :row-route="rowRoute"
     >
-      <template #header>
-        <label
-          for="catalogue-search"
-          class="visually-hidden"
-        >
-          Поиск
-        </label>
-        <input
-          id="catalogue-search"
-          v-model="query"
-          type="search"
-          class="form-control"
-          placeholder="Наименование"
-          @input="search"
-        />
-      </template>
-      <template
-        v-if="auth.canManageRentalRegistry"
-        #actions
-      >
-        <RouterLink
-          :to="fromTable(basePath + '/new')"
-          class="btn btn-primary list-add-button"
-          aria-label="Добавить запись"
-          title="Добавить запись"
-        >
-          <IconPlus :size="18" />
-          <span class="list-add-label">
-            Добавить
-          </span>
-        </RouterLink>
+      <template #filters>
+        <DataTableFilters>
+          <div class="col-12 col-lg-3">
+            <label
+              for="catalogue-search"
+              class="form-label"
+            >
+              Поиск
+            </label>
+            <input
+              id="catalogue-search"
+              v-model="query"
+              type="search"
+              title="Поиск"
+              class="form-control"
+              placeholder="Наименование"
+              @input="search"
+            />
+          </div>
+        </DataTableFilters>
       </template>
     </DataTable>
   </section>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ReportNotice from '../components/ui/ReportNotice.vue';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { RouterLink, useRoute } from 'vue-router';
 import useApi from '../use/api';
@@ -11,7 +12,7 @@ const notifications = useNotificationsStore();
 const record = ref<Notification>();
 const loading = ref(true);
 const error = ref('');
-const readError = ref('');
+const completionError = ref('');
 const title = computed(() => record.value?.title ?? 'Уведомление');
 const createdLabel = computed(() =>
   record.value ? new Date(record.value.createdAt).toLocaleString('ru-RU') : '',
@@ -21,17 +22,21 @@ const dueLabel = computed(() =>
     ? new Date(record.value.dueDate + 'T00:00:00').toLocaleDateString('ru-RU')
     : '',
 );
+const saving = ref(false);
 let controller: AbortController | undefined;
 
-async function markRead() {
-  if (!record.value) return;
+async function complete() {
+  if (!record.value || record.value.readAt || saving.value) return;
 
-  readError.value = '';
+  completionError.value = '';
+  saving.value = true;
 
   try {
-    record.value = await notifications.markRead(record.value.id);
+    record.value = await notifications.markCompleted(record.value.id);
   } catch (e) {
-    readError.value = errorText(e);
+    completionError.value = errorText(e);
+  } finally {
+    saving.value = false;
   }
 }
 
@@ -51,8 +56,6 @@ async function load() {
     if (current.signal.aborted) return;
 
     record.value = result;
-
-    if (!result.readAt) await markRead();
   } catch (e) {
     if (!current.signal.aborted) error.value = errorText(e);
   } finally {
@@ -70,6 +73,9 @@ onBeforeUnmount(() => controller?.abort());
       <h1>
         {{ title }}
       </h1>
+      <p>
+        Сообщение и связанная с ним запись.
+      </p>
     </div>
     <RouterLink
       to="/notifications"
@@ -84,37 +90,22 @@ onBeforeUnmount(() => controller?.abort());
   >
     Загрузка…
   </p>
-  <div
+  <ReportNotice
     v-else-if="error"
-    class="alert alert-danger"
-    role="alert"
-  >
-    {{ error }}
-    <button
-      class="btn ms-2"
-      @click="load"
-    >
-      Повторить
-    </button>
-  </div>
+    :message="error"
+    action-label="Повторить"
+    action-title="Повторить загрузку уведомления"
+    @action="load"
+  />
   <section
     v-else-if="record"
     class="card"
   >
     <div class="card-body">
-      <div
-        v-if="readError"
-        class="alert alert-danger"
-        role="alert"
-      >
-        {{ readError }}
-        <button
-          class="btn ms-2"
-          @click="markRead"
-        >
-          Отметить прочитанным
-        </button>
-      </div>
+      <ReportNotice
+        v-if="completionError"
+        :message="completionError"
+      />
       <p class="text-secondary">
         Получено: {{ createdLabel }}
       </p>
@@ -124,13 +115,32 @@ onBeforeUnmount(() => controller?.abort());
       <p class="notification-message">
         {{ record.message }}
       </p>
-      <RouterLink
-        v-if="record.sourcePath"
-        :to="record.sourcePath"
-        class="btn btn-primary"
-      >
-        Перейти к записи
-      </RouterLink>
+      <div class="d-flex flex-wrap align-items-center gap-2">
+        <button
+          v-if="!record.readAt"
+          type="button"
+          class="btn btn-primary"
+          :disabled="saving"
+          @click="complete"
+        >
+          Отметить выполненным
+        </button>
+        <span
+          v-else
+          class="text-success"
+          role="status"
+        >
+          Выполнено
+        </span>
+        <RouterLink
+          v-if="record.sourcePath"
+          :to="record.sourcePath"
+          class="btn"
+          title="Открыть связанную с уведомлением запись"
+        >
+          Перейти к записи
+        </RouterLink>
+      </div>
     </div>
   </section>
 </template>

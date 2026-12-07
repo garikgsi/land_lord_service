@@ -19,6 +19,8 @@ use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 
 final class ContractRegistryTest extends WebTestCase
 {
+    use CreatesSignedContract;
+
     private KernelBrowser $client;
     private EntityManagerInterface $em;
     private string $token;
@@ -81,16 +83,16 @@ final class ContractRegistryTest extends WebTestCase
     public function testObjectSpacesHistoryListsActiveFirstThenDescendingIds(): void
     {
         $input = $this->input(['contractDate' => date('Y-m-d'), 'expiryDate' => date('Y-m-d')]);
-        $first = $this->call('POST', '/api/contracts', $input);
-        $expired = $this->call('POST', '/api/contracts', array_replace($input, [
+        $first = $this->createSignedContract($input);
+        $expired = $this->createSignedContract(array_replace($input, [
             'contractDate' => date('Y-m-d', strtotime('-10 days')),
             'expiryDate' => date('Y-m-d', strtotime('-1 day')),
         ]));
-        $cancelled = $this->call('POST', '/api/contracts', $input);
+        $cancelled = $this->createSignedContract($input);
         $this->call('PUT', '/api/contracts/'.$cancelled['id'].'/annulment', [
             'annulmentDate' => date('Y-m-d', strtotime('-1 day')),
         ]);
-        $reserved = $this->call('POST', '/api/contracts', array_replace($input, [
+        $reserved = $this->createSignedContract(array_replace($input, [
             'contractDate' => date('Y-m-d', strtotime('+1 day')),
             'expiryDate' => date('Y-m-d', strtotime('+10 days')),
         ]));
@@ -110,7 +112,7 @@ final class ContractRegistryTest extends WebTestCase
     public function testFirstContractCreatesSpaceWithRenterNameAndExactMoney(): void
     {
         $input = $this->input(['square' => '40.1234567890123456789']);
-        $created = $this->call('POST', '/api/contracts', $input);
+        $created = $this->createSignedContract($input);
         $status = $this->client->getResponse()->getStatusCode();
         $this->em->clear();
         $read = $this->call('GET', '/api/contracts/'.$created['id']);
@@ -125,9 +127,9 @@ final class ContractRegistryTest extends WebTestCase
     public function testTwoEqualAreasAreBothCountedAndFutureFirstContractReservesImmediately(): void
     {
         $input = $this->input(['contractDate' => date('Y-m-d', strtotime('+2 days'))]);
-        $this->call('POST', '/api/contracts', $input);
+        $this->createSignedContract($input);
         $input['contractTypeId'] = 2;
-        $this->call('POST', '/api/contracts', $input);
+        $this->createSignedContract($input);
         $spaces = $this->call('GET', '/api/objects/'.$input['objectId'].'/spaces');
 
         self::assertSame([2, '80', '20'], [$spaces['total'], $spaces['occupiedSquare'], $spaces['availableSquare']]);
@@ -136,12 +138,12 @@ final class ContractRegistryTest extends WebTestCase
     public function testNextContractKeepsSpaceAndDoesNotCountItsAreaTwice(): void
     {
         $input = $this->input();
-        $first = $this->call('POST', '/api/contracts', $input);
+        $first = $this->createSignedContract($input);
         $input['previousContractId'] = $first['id'];
         $input['contractDate'] = date('Y-m-d', strtotime('+11 days'));
         $input['expiryDate'] = date('Y-m-d', strtotime('+20 days'));
         unset($input['square']);
-        $next = $this->call('POST', '/api/contracts', $input);
+        $next = $this->createSignedContract($input);
         $status = $this->client->getResponse()->getStatusCode();
         $spaces = $this->call('GET', '/api/objects/'.$input['objectId'].'/spaces');
 
@@ -175,11 +177,11 @@ final class ContractRegistryTest extends WebTestCase
     public function testNoGapAndNoSharedBoundaryForNextContract(): void
     {
         $input = $this->input();
-        $first = $this->call('POST', '/api/contracts', $input);
+        $first = $this->createSignedContract($input);
         $input['previousContractId'] = $first['id'];
         $input['contractDate'] = $input['expiryDate'];
         $input['expiryDate'] = date('Y-m-d', strtotime('+20 days'));
-        $body = $this->call('POST', '/api/contracts', $input);
+        $body = $this->postSignedContract($input);
 
         self::assertSame([422, true, 1], [$this->client->getResponse()->getStatusCode(), isset($body['errors']['contractDate']), $this->em->getConnection()->fetchOne('SELECT COUNT(*) FROM spaces')]);
     }
@@ -187,7 +189,7 @@ final class ContractRegistryTest extends WebTestCase
     public function testAnnulmentTodayIsInclusiveAndPastAnnulmentFreesArea(): void
     {
         $input = $this->input(['contractDate' => date('Y-m-d', strtotime('-3 days'))]);
-        $first = $this->call('POST', '/api/contracts', $input);
+        $first = $this->createSignedContract($input);
         $today = $this->call('PUT', '/api/contracts/'.$first['id'].'/annulment', ['annulmentDate' => date('Y-m-d')]);
         $yesterday = $this->call('PUT', '/api/contracts/'.$first['id'].'/annulment', ['annulmentDate' => date('Y-m-d', strtotime('-1 day'))]);
         $spaces = $this->call('GET', '/api/objects/'.$input['objectId'].'/spaces');
@@ -197,7 +199,7 @@ final class ContractRegistryTest extends WebTestCase
 
     public function testCancelledBeforeStartNeverOccupiesSpace(): void
     {
-        $first = $this->call('POST', '/api/contracts', $this->input(['contractDate' => date('Y-m-d', strtotime('+2 days'))]));
+        $first = $this->createSignedContract($this->input(['contractDate' => date('Y-m-d', strtotime('+2 days'))]));
         $cancelled = $this->call('PUT', '/api/contracts/'.$first['id'].'/annulment', ['annulmentDate' => date('Y-m-d')]);
 
         self::assertSame(['cancelled', false, 1], [$cancelled['status'], $cancelled['space']['active'], $this->em->getRepository(Contract::class)->count([])]);
@@ -206,11 +208,11 @@ final class ContractRegistryTest extends WebTestCase
     public function testExpiredSpaceCannotBeReused(): void
     {
         $input = $this->input(['contractDate' => date('Y-m-d', strtotime('-10 days')), 'expiryDate' => date('Y-m-d', strtotime('-2 days'))]);
-        $first = $this->call('POST', '/api/contracts', $input);
+        $first = $this->createSignedContract($input);
         $input['previousContractId'] = $first['id'];
         $input['contractDate'] = date('Y-m-d', strtotime('-1 day'));
         $input['expiryDate'] = date('Y-m-d', strtotime('+2 days'));
-        $body = $this->call('POST', '/api/contracts', $input);
+        $body = $this->postSignedContract($input);
 
         self::assertSame([422, true], [$this->client->getResponse()->getStatusCode(), isset($body['errors']['previousContractId'])]);
     }
@@ -218,7 +220,7 @@ final class ContractRegistryTest extends WebTestCase
     public function testContractEditsPreserveSpaceAndSpaceCanBeRenamed(): void
     {
         $input = $this->input();
-        $created = $this->call('POST', '/api/contracts', $input);
+        $created = $this->createSignedContract($input);
         $input['contractNum'] = 'Corrected';
         $input['monthlyPayment'] = '999.1234567890123456789';
         $updated = $this->call('PUT', '/api/contracts/'.$created['id'], $input);
@@ -230,7 +232,7 @@ final class ContractRegistryTest extends WebTestCase
     public function testReadOnlyRolesCanReadButCannotCreateOrAnnul(): void
     {
         $input = $this->input();
-        $created = $this->call('POST', '/api/contracts', $input);
+        $created = $this->createSignedContract($input);
         $director = $this->token(['ROLE_DIRECTOR']);
         $this->call('GET', '/api/contracts/'.$created['id'], token: $director);
         $read = $this->client->getResponse()->getStatusCode();
@@ -244,7 +246,7 @@ final class ContractRegistryTest extends WebTestCase
     public function testRegistryFiltersAndNoPhysicalDeletion(): void
     {
         $input = $this->input();
-        $created = $this->call('POST', '/api/contracts', $input);
+        $created = $this->createSignedContract($input);
         $matching = $this->call('GET', '/api/contracts?objectId='.$input['objectId'].'&expiryFrom='.$input['expiryDate'].'&expiryTo='.$input['expiryDate']);
         $empty = $this->call('GET', '/api/contracts?objectId='.$input['objectId'].'&expiryTo=2000-01-01');
         $this->call('DELETE', '/api/contracts/'.$created['id']);
@@ -256,7 +258,7 @@ final class ContractRegistryTest extends WebTestCase
     public function testRegistryPeriodIncludesAnyOverlappingRentalDay(?string $from, ?string $to, ?string $annulment, int $expected): void
     {
         $input = $this->input(['contractDate' => '2026-11-01', 'expiryDate' => '2026-12-31']);
-        $created = $this->call('POST', '/api/contracts', $input);
+        $created = $this->createSignedContract($input);
         if (null !== $annulment) {
             $this->call('PUT', '/api/contracts/'.$created['id'].'/annulment', ['annulmentDate' => $annulment]);
         }
@@ -295,7 +297,7 @@ final class ContractRegistryTest extends WebTestCase
     public function testRenewalIndexationCanBeEditedDirectlyOnSignedContract(): void
     {
         $input = $this->input(['contractDate' => date('Y-m-d', strtotime('+1 month')), 'expiryDate' => date('Y-m-d', strtotime('+1 year'))]);
-        $created = $this->call('POST', '/api/contracts', $input);
+        $created = $this->createSignedContract($input);
         self::assertTrue($created['isSigned']);
         $path = '/api/contracts/'.$created['id'];
 
@@ -315,7 +317,7 @@ final class ContractRegistryTest extends WebTestCase
     public function testSignedExpiryDateCanBeEditedAndKeepsItsHistory(): void
     {
         $input = $this->input(['contractDate' => '2099-03-01', 'expiryDate' => '2099-03-31']);
-        $created = $this->call('POST', '/api/contracts', $input);
+        $created = $this->createSignedContract($input);
         self::assertTrue($created['isSigned']);
         $path = '/api/contracts/'.$created['id'];
         $lawyer = $this->token(['ROLE_LAWYER']);
@@ -333,8 +335,8 @@ final class ContractRegistryTest extends WebTestCase
     {
         $start = new \DateTimeImmutable('first day of +2 months');
         $input = $this->input(['contractDate' => $start->format('Y-m-d'), 'expiryDate' => $start->modify('+1 year')->format('Y-m-d')]);
-        $created = $this->call('POST', '/api/contracts', $input);
-        $this->call('POST', '/api/contracts', [...$input, 'square' => '30']);
+        $created = $this->createSignedContract($input);
+        $this->createSignedContract([...$input, 'square' => '30']);
         $path = '/api/contracts/'.$created['id'];
 
         foreach (['20.25', '70'] as $square) {
@@ -355,11 +357,11 @@ final class ContractRegistryTest extends WebTestCase
     public function testAnnulmentCannotCreateGapBeforeAlreadySignedSuccessor(): void
     {
         $input = $this->input();
-        $created = $this->call('POST', '/api/contracts', $input);
+        $created = $this->createSignedContract($input);
         $input['previousContractId'] = $created['id'];
         $input['contractDate'] = date('Y-m-d', strtotime('+11 days'));
         $input['expiryDate'] = date('Y-m-d', strtotime('+20 days'));
-        $this->call('POST', '/api/contracts', $input);
+        $this->createSignedContract($input);
         $this->call('PUT', '/api/contracts/'.$created['id'].'/annulment', ['annulmentDate' => date('Y-m-d', strtotime('+5 days'))]);
 
         self::assertSame([409, null], [$this->client->getResponse()->getStatusCode(), $this->em->getConnection()->fetchOne('SELECT annulment_date FROM contracts WHERE id = ?', [$created['id']])]);
@@ -375,7 +377,7 @@ final class ContractRegistryTest extends WebTestCase
         ], server: ['HTTP_AUTHORIZATION' => 'Bearer '.$this->token]);
         $uploadStatus = $this->client->getResponse()->getStatusCode();
         $file = json_decode($this->client->getResponse()->getContent(), true, flags: JSON_THROW_ON_ERROR);
-        $stored = static::getContainer()->get(\App\Service\ContractFileService::class)->path($this->em->find(\App\Entity\ContractFile::class, $file['id']));
+        $stored = static::getContainer()->get(\App\Service\FileableService::class)->path($this->em->find(\App\Entity\Fileable::class, $file['id']));
         $director = $this->token(['ROLE_DIRECTOR']);
         try {
             $this->client->request('GET', '/api/contract-files/'.$file['id'], server: ['HTTP_AUTHORIZATION' => 'Bearer '.$director]);
@@ -406,7 +408,7 @@ final class ContractRegistryTest extends WebTestCase
 
     public function testOversizedFileIsRejected(): void
     {
-        $created = $this->call('POST', '/api/contracts', $this->input());
+        $created = $this->call('POST', '/api/contracts', $this->input(['isSigned' => false]));
         $temporary = tempnam(sys_get_temp_dir(), 'contract-size-test-');
         $stream = fopen($temporary, 'w');
         ftruncate($stream, 20 * 1024 * 1024 + 1);
@@ -419,6 +421,6 @@ final class ContractRegistryTest extends WebTestCase
             @unlink($temporary);
         }
 
-        self::assertSame([422, 0], [$this->client->getResponse()->getStatusCode(), $this->em->getRepository(\App\Entity\ContractFile::class)->count([])]);
+        self::assertSame([422, 0], [$this->client->getResponse()->getStatusCode(), $this->em->getRepository(\App\Entity\Fileable::class)->count(['entityType' => 'contracts', 'entityId' => (string) $created['id']])]);
     }
 }

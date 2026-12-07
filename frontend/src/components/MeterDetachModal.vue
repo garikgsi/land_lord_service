@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ReportNotice from '../components/ui/ReportNotice.vue';
 import { computed, ref } from 'vue';
 import FormModal from './ui/FormModal.vue';
 import { useAuthStore } from '../store/auth';
@@ -61,19 +62,17 @@ async function detach() {
   >
     <div class="modal-body">
       {{ description }}
-      <div
+      <ReportNotice
         v-if="error"
-        class="alert alert-danger mt-3"
-        role="alert"
-      >
-        {{ error }}
-      </div>
+        :message="error"
+      />
     </div>
     <div class="modal-footer">
       <button
         type="button"
         class="btn"
         :disabled="saving"
+        title="Оставить прибор учёта на месте установки"
         @click="close"
       >
         Не снимать
@@ -82,6 +81,7 @@ async function detach() {
         type="button"
         class="btn btn-danger"
         :disabled="saving"
+        title="Снять прибор учёта с места установки"
         @click="detach"
       >
         Снять

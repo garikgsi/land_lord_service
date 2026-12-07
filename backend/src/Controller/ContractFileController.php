@@ -5,10 +5,10 @@ declare(strict_types=1);
 namespace App\Controller;
 
 use App\Entity\Contract;
-use App\Entity\ContractFile;
+use App\Entity\Fileable;
 use App\Exception\InputException;
 use App\Service\ContractFileService;
-use App\Service\RegistryRestoration;
+use App\Service\FileableService;
 use OpenApi\Attributes as OA;
 use Symfony\Bridge\Doctrine\Attribute\MapEntity;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
@@ -42,7 +42,7 @@ final class ContractFileController extends AbstractController
             $this->denyAccessUnlessGranted('ROLE_ADMIN');
         }
 
-        return $this->json($files->list($contract, $showDeleted, $sort));
+        return $this->json(['items' => array_map($this->present(...), $files->list($contract, $showDeleted, $sort))]);
     }
 
     #[Route('/api/contracts/{id}/files', requirements: ['id' => '\\d+'], methods: ['POST'])]
@@ -64,7 +64,7 @@ final class ContractFileController extends AbstractController
             throw new InputException('file', 'Выберите один файл для загрузки.');
         }
 
-        return $this->json($files->present($files->store($contract, $upload)), 201);
+        return $this->json($this->present($files->store($contract, $upload)), 201);
     }
 
     #[Route('/api/contract-files/{id}', requirements: ['id' => '\\d+'], methods: ['GET'])]
@@ -73,14 +73,15 @@ final class ContractFileController extends AbstractController
     #[OA\Response(ref: '#/components/responses/Unauthorized', response: 401)]
     public function download(
         int $id,
-        ContractFileService $files
+        ContractFileService $files,
+        FileableService $storage,
     ): BinaryFileResponse
     {
-        $file = $files->getForDownload($id);
-        $response = new BinaryFileResponse($files->path($file));
+        $file = $files->get($id, showDeleted: true);
+        $response = new BinaryFileResponse($storage->path($file));
         $response->headers->set('Content-Type', 'application/octet-stream');
         $response->headers->set('X-Content-Type-Options', 'nosniff');
-        $response->setContentDisposition(ResponseHeaderBag::DISPOSITION_ATTACHMENT, $file->getOriginalName());
+        $response->setContentDisposition(ResponseHeaderBag::DISPOSITION_ATTACHMENT, $file->originalName);
         $response->setPrivate();
 
         return $response;
@@ -92,12 +93,12 @@ final class ContractFileController extends AbstractController
     #[OA\Response(response: 204, description: 'Удалено')]
     #[OA\Response(ref: '#/components/responses/Forbidden', response: 403)]
     public function delete(
-        #[MapEntity(id: 'id')]
-        ContractFile $file,
-        ContractFileService $files
+        int $id,
+        ContractFileService $files,
+        FileableService $storage,
     ): JsonResponse
     {
-        $files->delete($file);
+        $storage->markDeleted($files->get($id));
 
         return $this->json(null, 204);
     }
@@ -110,11 +111,22 @@ final class ContractFileController extends AbstractController
     #[OA\Response(response: 409, description: 'Восстановлению препятствуют связанные записи')]
     public function restore(
         int $id,
-        RegistryRestoration $restoration
+        ContractFileService $files
     ): Response
     {
-        $restoration->restore(ContractFile::class, $id);
+        $files->restore($id);
 
         return new Response(null, 204);
+    }
+
+    private function present(Fileable $file): array
+    {
+        return [
+            ...($file->isDeleted() ? ['isDeleted' => true] : []),
+            'id' => $file->getPublicId(),
+            'name' => $file->originalName,
+            'sizeBytes' => $file->sizeBytes,
+            'createdAt' => $file->createdAt->format(DATE_ATOM),
+        ];
     }
 }
