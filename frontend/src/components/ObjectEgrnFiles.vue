@@ -1,16 +1,17 @@
 <script setup lang="ts">
 import ReportNotice from '../components/ui/ReportNotice.vue';
+import { IconDownload } from '@tabler/icons-vue';
 import { useServerTableSort } from '../use/tableSort';
 import { computed, onMounted, ref } from 'vue';
 import FormModal from './ui/FormModal.vue';
 import ModalFormActions from './ui/ModalFormActions.vue';
 import DataTable from './ui/DataTable.vue';
 import TextInput from './ui/TextInput.vue';
-import type { TableColumn, TableCreateAction } from '../types/components/ui/DataTable';
+import type { TableColumn, TableCreateAction, TableRowAction } from '../types/components/ui/DataTable';
 import type { ObjectEgrnFile } from '../types/models/ObjectEgrnFile';
 import useApi from '../use/api';
 import { dateError } from '../use/meterValidation';
-import { meterReadingDate } from '../use/meterReading';
+import { formatDate } from '../use/dateFormat';
 
 const props = defineProps<{ objectId: number }>();
 const showDeleted = ref(false);
@@ -101,10 +102,15 @@ async function download(row: ObjectEgrnFile) {
   }
 }
 
+function fileMenu(row: ObjectEgrnFile): TableRowAction[] {
+  return [{ value: 'download', label: 'Скачать', icon: IconDownload, run: () => download(row) }];
+}
+
 onMounted(load);
 
 const createAction: TableCreateAction = {
   label: 'Добавить документ ЕГРН',
+  mobileText: 'Документ',
   variant: 'secondary',
   run: openForm,
 };
@@ -120,6 +126,8 @@ const createAction: TableCreateAction = {
       @action="load"
     />
     <DataTable
+      mobile-list
+      :mobile-title="(row) => row.name"
       :create-action="createAction"
       server-sorting
       @sort-change="changeSort"
@@ -128,6 +136,7 @@ const createAction: TableCreateAction = {
       @restored="load()"
       :rows="rows"
       :columns="columns"
+      :row-menu="fileMenu"
       caption="Документы ЕГРН"
       hide-heading
       :loading="loading"
@@ -136,16 +145,17 @@ const createAction: TableCreateAction = {
       :delete-allowed="(row) => row.canDelete"
       @deleted="load"
     >
+      <template #mobileDetails="{ row }">
+        <span class="text-blue">
+          {{ formatDate(row.date) }}
+        </span>
+      </template>
       <template #cell="{ row, column }">
-        <a
-          v-if="column.key === 'name'"
-          :href="endpoint + '/' + row.id"
-          @click.prevent="download(row)"
-        >
+        <template v-if="column.key === 'date'">
+          {{ formatDate(row.date) }}
+        </template>
+        <template v-else>
           {{ row.name }}
-        </a>
-        <template v-else-if="column.key === 'date'">
-          {{ meterReadingDate(row.date) }}
         </template>
       </template>
     </DataTable>

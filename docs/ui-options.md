@@ -15,7 +15,7 @@
 | Select и автокомплит | Tom Select; при использовании Symfony Forms возможен Symfony UX Autocomplete |
 | Календарь сроков и событий | FullCalendar Standard, официальный Vue 3 коннектор |
 | Иконки | Tabler Icons |
-| Android | Тот же Vue build в Capacitor, webDir: dist |
+| Android | Тот же Vue-клиент в Capacitor, webDir: dist-mobile |
 
 Tabler и коннектор FullCalendar имеют бесплатные MIT-лицензии, Tom Select
 использует Apache-2.0. Дорожки ресурсов и resource timeline относятся к
@@ -44,9 +44,9 @@ PHP. Бизнес-возможности, необходимые в мобиль
 и представление на Vue. Расчёты и проверки прав остаются в сервисах Symfony
 и используются обоими интерфейсами.
 
-Перед созданием native Android-проекта нужно определить appId, HTTPS-адрес API,
-авторизацию и CORS. Offline-режим не определён. Подмена локальной сборки
-на открытие сайта через Capacitor server.url не используется.
+Идентификатор Android-приложения — `io.tcu.landlordservice`. Для подключения
+к рабочему API ещё нужны HTTPS-адрес, мобильная авторизация и CORS. Offline-режим
+не определён. Контейнер Capacitor загружает локальную сборку Vue.
 
 ## Официальные источники
 

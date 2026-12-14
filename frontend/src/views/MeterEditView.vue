@@ -1,10 +1,13 @@
 <script setup lang="ts">
+import CardTabLabel from '../components/ui/CardTabLabel.vue';
+import { formatDate } from '../use/dateFormat';
 import ReportNotice from '../components/ui/ReportNotice.vue';
 import { showNotice } from '../use/notice';
 import { entityColor } from '../store/colors';
 import FormBackButton from '../components/ui/FormBackButton.vue';
 import type { FormState } from '../types/components/FormState';
 import Badge from '../components/ui/Badge.vue';
+import EntityPreviewBadge from '../components/ui/EntityPreviewBadge.vue';
 import useCreateNavigation from '../use/createNavigation';
 import { computed, onMounted, ref } from 'vue';
 import { RouterLink, useRoute, useRouter, onBeforeRouteLeave } from 'vue-router';
@@ -90,10 +93,10 @@ const objectBadgeColor = computed(
   () => entityColor(record.value?.installation?.object.landLord?.color),
 );
 const readingDateLabel = computed(
-  () => record.value?.nextReadingDueDate?.split('-').reverse().join('.') ?? 'Не требуется',
+  () => record.value?.nextReadingDueDate ? formatDate(record.value.nextReadingDueDate) : 'Не требуется',
 );
 const verificationDateLabel = computed(
-  () => record.value?.nextVerificationDate.split('-').reverse().join('.') ?? '—',
+  () => formatDate(record.value?.nextVerificationDate),
 );
 const verificationBadgeColor = computed(() => (record.value?.verificationExpired ? 'orange' : undefined));
 const verificationBadgeLabel = computed(
@@ -101,9 +104,9 @@ const verificationBadgeLabel = computed(
 );
 const tabs = computed(() =>
   [
-    { id: 'main', label: 'Основное' },
-    ...(settings.meterReadingsEnabled ? [{ id: 'readings', label: 'Показания' }] : []),
-    { id: 'verifications', label: 'Поверки' },
+    { id: 'main' as const, label: 'Основное' },
+    ...(settings.meterReadingsEnabled ? [{ id: 'readings' as const, label: 'Показания' }] : []),
+    { id: 'verifications' as const, label: 'Поверки' },
   ].map((item) => ({ ...item, current: tab.value === item.id ? ('page' as const) : undefined })),
 );
 
@@ -253,7 +256,10 @@ onMounted(load);
           :aria-current="item.current"
           @click="selectTab(item.id)"
         >
-          {{ item.label }}
+          <CardTabLabel
+            :icon="item.id"
+            :label="item.label"
+          />
         </button>
       </nav>
     </div>
@@ -261,21 +267,21 @@ onMounted(load);
       v-if="record"
       class="card-body d-flex flex-wrap align-items-center gap-2 py-2 flex-grow-0"
     >
-      <Badge
+      <EntityPreviewBadge
         v-if="record.installation"
         :to="'/objects/' + record.installation.object.id"
         :entity-color="objectBadgeColor"
         wrap
       >
         Объект: {{ record.installation.object.name }}
-      </Badge>
-      <Badge
+      </EntityPreviewBadge>
+      <EntityPreviewBadge
         v-if="record.installation?.type === 'space'"
         :to="'/spaces/' + record.installation.id"
         wrap
       >
         Помещение: {{ record.installation.name }}
-      </Badge>
+      </EntityPreviewBadge>
       <Badge
         v-if="!record.installation"
         color="green"

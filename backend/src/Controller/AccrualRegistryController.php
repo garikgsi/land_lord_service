@@ -97,10 +97,10 @@ final class AccrualRegistryController extends AbstractController
     }
 
     #[Route('/api/accruals/export', methods: ['GET'])]
-    #[OA\Get(description: 'Все начисления по тем же фильтрам и в том же порядке, что в реестре. Параметр page не ограничивает выгрузку. Денежные ячейки числовые. Скидки и даты оплат при наличии вынесены на лист «Пояснения».', summary: 'Скачать начисления в Excel')]
+    #[OA\Get(description: 'Один лист по фильтрам и сортировке реестра без ограничения по page. Каждый платеж занимает отдельную строку с суммой и датой Excel. Начисление без платежей занимает одну строку. Начисленная сумма и остаток указываются один раз. Скидки, каникулы и статус полной оплаты выводятся в столбце «Комментарий».', summary: 'Скачать начисления в Excel')]
     #[OA\Parameter(name: 'allPeriods', description: 'Убрать ограничение по месяцу, остальные фильтры применяются', in: 'query', schema: new OA\Schema(type: 'boolean', default: false))]
     #[OA\Parameter(name: 'accrualType', description: 'Выгрузить начисления выбранного типа', in: 'query', schema: new OA\Schema(ref: '#/components/schemas/ContractAccrualType'))]
-    #[OA\Parameter(name: 'columns', description: 'Столбцы через запятую. Для «Тип начисления» используйте accrualType, для «Период» — periodMonth, для «Долг» — remainingAmount.', in: 'query', schema: new OA\Schema(type: 'string'))]
+    #[OA\Parameter(name: 'columns', description: 'Столбцы реестра через запятую. Сумма платежа, дата оплаты и комментарий включаются всегда.', in: 'query', schema: new OA\Schema(type: 'string'))]
     #[OA\Response(response: 200, description: 'Файл Excel', content: new OA\MediaType(mediaType: ExcelWorkbook::MEDIA_TYPE, schema: new OA\Schema(type: 'string', format: 'binary')))]
     public function export(
         #[CurrentUser]
@@ -114,12 +114,27 @@ final class AccrualRegistryController extends AbstractController
     {
         $items = $accruals->list(null, $input->page, $actor, $input, paginate: false)['items'];
 
-        [$headers, $selectedRows] = $rows->select(ContractReportRows::ACCRUAL_HEADERS, $rows->accruals($items), $input->columns);
+        return $excel->download('accruals.xlsx', $rows->accrualSheet($items, $input->columns, paymentDetails: true));
+    }
 
-        $notes = $rows->hasAccrualNotes($items, $headers)
-            ? $rows->select(ContractReportRows::ACCRUAL_HEADERS, $rows->accruals($items, notes: true), $input->columns)[1]
-            : [];
+    #[Route('/api/accruals/debts/export', methods: ['GET'])]
+    #[OA\Get(description: 'Одна строка на начисление с начисленной суммой, совокупной оплатой и остатком долга. Применяются фильтры, сортировка и выбранные столбцы отчета по долгам. Параметр page не ограничивает выгрузку.', summary: 'Скачать отчет по долгам в Excel')]
+    #[OA\Parameter(name: 'allPeriods', description: 'Убрать ограничение по месяцу, остальные фильтры применяются', in: 'query', schema: new OA\Schema(type: 'boolean', default: false))]
+    #[OA\Parameter(name: 'accrualType', description: 'Выгрузить начисления выбранного типа', in: 'query', schema: new OA\Schema(ref: '#/components/schemas/ContractAccrualType'))]
+    #[OA\Parameter(name: 'columns', description: 'Столбцы отчета через запятую. Для «Тип начисления» используйте accrualType, для «Период» — periodMonth, для «Долг» — remainingAmount.', in: 'query', schema: new OA\Schema(type: 'string'))]
+    #[OA\Response(response: 200, description: 'Файл Excel', content: new OA\MediaType(mediaType: ExcelWorkbook::MEDIA_TYPE, schema: new OA\Schema(type: 'string', format: 'binary')))]
+    public function debtExport(
+        #[CurrentUser]
+        User $actor,
+        ContractAccrualService $accruals,
+        ContractReportRows $rows,
+        ExcelWorkbook $excel,
+        #[MapQueryString]
+        AccrualRegistryQuery $input = new AccrualRegistryQuery()
+    ): BinaryFileResponse
+    {
+        $items = $accruals->list(null, $input->page, $actor, $input, paginate: false)['items'];
 
-        return $excel->download('accruals.xlsx', 'Начисления', $headers, $selectedRows, array_values(ContractReportRows::ACCRUAL_MONEY_HEADERS), $notes);
+        return $excel->download('debts.xlsx', $rows->accrualSheet($items, $input->columns, paymentDetails: false));
     }
 }

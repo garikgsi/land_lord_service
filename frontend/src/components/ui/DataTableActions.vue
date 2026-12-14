@@ -10,25 +10,23 @@ import type { TableAction } from '../../types/components/ui/DataTable';
 const props = defineProps<{ actions: readonly TableAction[] }>();
 const { request, errorText } = useApi();
 const saving = ref(false);
-const exportLabel = computed(() => saving.value ? 'Скачиваем…' : 'Excel');
+const exportLabel = computed(() => saving.value ? 'Скачиваем таблицу в Excel' : 'Скачать таблицу в Excel');
 const error = ref('');
 let controller: AbortController | undefined;
 
-const single = computed(() => props.actions.length === 1 ? props.actions[0] : undefined);
-const menuItems = computed<ActionMenuItem<string>[]>(() => props.actions.map((action) => ({
+const exportActions = computed(() => props.actions.filter((action) => action.type === 'export'));
+const buttonActions = computed(() => props.actions.filter((action) => action.type === 'button'));
+const single = computed(() => buttonActions.value.length === 1 ? buttonActions.value[0] : undefined);
+const menuItems = computed<ActionMenuItem<string>[]>(() => buttonActions.value.map((action) => ({
   value: action.id,
-  label: action.type === 'export' ? 'Скачать в Excel' : action.label,
-  icon: action.type === 'export' ? IconFileSpreadsheet : undefined,
-  disabled: action.disabled || (action.type === 'export' && saving.value),
+  label: action.label,
+  disabled: action.disabled,
 })));
 
 function select(id: string) {
-  const action = props.actions.find((item) => item.id === id);
+  const action = buttonActions.value.find((item) => item.id === id);
 
-  if (!action || action.disabled) return;
-
-  if (action.type === 'export') void download(action);
-  else action.run();
+  if (action && !action.disabled) action.run();
 }
 
 async function download(action: Extract<TableAction, { type: 'export' }>) {
@@ -66,24 +64,47 @@ onBeforeUnmount(() => controller?.abort());
 </script>
 
 <template>
-  <div class="data-table-extra-actions">
+  <div
+    v-if="$slots.default || exportActions.length || $slots.columns"
+    class="data-table-primary-actions"
+  >
+    <slot>
+    </slot>
     <button
-      v-if="single?.type === 'export'"
+      v-for="action in exportActions"
+      :key="action.id"
       type="button"
-      class="btn btn-success"
-      :disabled="single.disabled || saving"
+      class="btn btn-success data-table-export-button"
+      :class="{ 'btn-icon': !action.label, 'data-table-export-mobile-label': action.mobileLabel }"
+      :disabled="action.disabled || saving"
       :aria-busy="saving"
-      title="Скачать таблицу в Excel"
-      @click="download(single)"
+      :aria-label="exportLabel"
+      :title="exportLabel"
+      @click="download(action)"
     >
       <IconFileSpreadsheet
         :size="18"
         aria-hidden="true"
       />
-      {{ exportLabel }}
+      <span v-if="action.label">
+        {{ action.label }}
+      </span>
+      <span
+        v-else-if="action.mobileLabel"
+        class="d-md-none"
+      >
+        {{ action.mobileLabel }}
+      </span>
     </button>
+    <slot name="columns">
+    </slot>
+  </div>
+  <div
+    v-if="buttonActions.length"
+    class="data-table-extra-actions"
+  >
     <button
-      v-else-if="single?.type === 'button'"
+      v-if="single"
       type="button"
       class="btn"
       :class="'btn-' + single.variant"
@@ -100,9 +121,9 @@ onBeforeUnmount(() => controller?.abort());
       :items="menuItems"
       @select="select"
     />
-    <ReportNotice
-      v-if="error"
-      :message="error"
-    />
   </div>
+  <ReportNotice
+    v-if="error"
+    :message="error"
+  />
 </template>

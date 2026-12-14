@@ -194,13 +194,16 @@ Symfony отдаёт собранную HTML-оболочку Vue и автом�
 
 ## Будущее мобильное приложение
 
-`frontend/capacitor.config.ts` указывает `webDir: dist`. В приложение будет
-включена та же сборка Vue; серверные Twig-шаблоны остаются на Symfony.
-Native Android-проект и APK пока не создаются. Перед их созданием нужно
-согласовать постоянный `appId`, HTTPS-адрес API и CORS. Для хранения Bearer-токена
-в Android потребуется адаптер защищённого хранилища Keystore.
-Адрес API задаётся через `VITE_API_BASE_URL` при сборке; в браузере по умолчанию
-используется тот же origin.
+Нативный проект расположен в `frontend/android`. Идентификатор приложения
+`io.tcu.landlordservice`. Команда `npm run mobile:sync` из `frontend` собирает
+Vue в `dist-mobile` и копирует клиент в Capacitor. Web-сборка остаётся в `dist`.
+Из каталога `frontend/android` Gradle собирает тестовый APK командой
+`./gradlew assembleDebug`. Для этого нужны JDK 21 и Android SDK 36.
+
+Адрес API задаётся отдельно через `VITE_API_BASE_URL` при сборке. Перед
+подключением к рабочему API нужны его HTTPS-адрес, CORS и защищённое хранение
+мобильной сессии средствами Android Keystore. Серверные Twig-шаблоны остаются
+на Symfony. [План мобильного приложения](docs/mobile-app-plan.md).
 
 ## Подключение к PostgreSQL с компьютера
 

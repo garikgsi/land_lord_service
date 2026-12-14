@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate } from '../use/dateFormat';
 import { IconChartBar, IconChartPie, IconGauge, IconReceipt } from '@tabler/icons-vue';
 import { computed } from 'vue';
 import { formatDashboardMoney } from '../use/dashboardMoney';
@@ -14,7 +15,6 @@ import type { DashboardDebtSummary } from '../types/models/DashboardReportSummar
 const props = defineProps<{ summary: DashboardDebtSummary }>();
 const percent = new Intl.NumberFormat('ru-RU', { style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const month = new Intl.DateTimeFormat('ru-RU', { month: 'long', year: 'numeric', timeZone: 'UTC' });
-const day = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 
 const debtPeriod = computed(() => props.summary.periodMonth
   ? month.format(new Date(props.summary.periodMonth))
@@ -50,7 +50,7 @@ const gauge = computed<DashboardMiniChartData>(() => ({ type: 'gauge', series: p
 const payments = computed<DashboardMiniChartData>(() => ({
   type: 'bar',
   currency: true,
-  labels: props.summary.days.map(({ date }) => day.format(new Date(date))),
+  labels: props.summary.days.map(({ date }) => formatDate(date)),
   series: [{ name: 'Оплачено', color: 'blue', data: props.summary.days.map(({ amount }) => Number(amount)) }],
 }));
 const objects = computed(() => props.summary.objectDebts.map((object) => ({ ...object, color: entityColor(object.color) })));

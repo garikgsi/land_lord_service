@@ -55,7 +55,8 @@ onBeforeUnmount(() => controller?.abort());
   <ActionMenu
     label="Действия"
     title="Открыть действия по продлению или индексации договора"
-    variant="outline-secondary"
+    variant="ghost-secondary"
+    icon-only
     :items="contractActionItems"
     :disabled="busy"
     floating

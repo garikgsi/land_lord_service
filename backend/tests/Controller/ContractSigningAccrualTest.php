@@ -401,10 +401,22 @@ final class ContractSigningAccrualTest extends WebTestCase
         $january = $this->call('GET', $contract.'?periodMonth=2027-01-01&accrualType=rent')['items'][0];
         $this->call('POST', $contract.'/'.$january['id'].'/payments', ['full' => true], $director);
         self::assertResponseStatusCodeSame(201);
-        $this->call('POST', $contract.'/'.$february['id'].'/payments', ['amount' => '20.05', 'paymentDate' => '2027-02-10'], $director);
-        self::assertResponseStatusCodeSame(201);
+        foreach (['07' => '3.05', '08' => '4.00', '09' => '5.00', '10' => '8.00'] as $day => $amount) {
+            $this->call('POST', $contract.'/'.$february['id'].'/payments', ['amount' => $amount, 'paymentDate' => '2027-02-'.$day], $director);
+            self::assertResponseStatusCodeSame(201);
+        }
         $this->call('POST', $contract.'/'.$february['id'].'/corrections', ['type' => 'discount', 'amount' => '90.07', 'expectedAmount' => '100.01'], $director);
         self::assertResponseStatusCodeSame(204);
+
+        $single = $this->call('GET', $contract.'?accrualId='.$february['id'], token: $director);
+        self::assertResponseIsSuccessful();
+        self::assertSame(1, $single['total']);
+        self::assertSame($february['id'], $single['items'][0]['id']);
+        self::assertSame('70.02', $single['items'][0]['remainingAmount']);
+        self::assertCount(4, $single['items'][0]['payments']);
+        $missing = $this->call('GET', $contract.'?accrualId=2147483647', token: $director);
+        self::assertResponseIsSuccessful();
+        self::assertSame([], $missing['items']);
 
         $path = '/api/accruals?allPeriods=1&objectId='.$body['objectId'];
         $first = $this->call('GET', $path.'&unpaidOnly=0&page=1', token: $director);
@@ -424,7 +436,7 @@ final class ContractSigningAccrualTest extends WebTestCase
 
         $this->client->request(
             'GET',
-            '/api/accruals/export?allPeriods=1&unpaidOnly=0&accrualType=rent&columns=amount,payment,remainingAmount&objectId='.$body['objectId'],
+            '/api/accruals/debts/export?allPeriods=1&unpaidOnly=0&accrualType=rent&columns=amount,payment,remainingAmount&objectId='.$body['objectId'],
             server: ['HTTP_AUTHORIZATION' => 'Bearer '.$director],
         );
         self::assertResponseIsSuccessful();
@@ -451,11 +463,50 @@ final class ContractSigningAccrualTest extends WebTestCase
             self::assertSame('Начислено, руб', $xml->evaluate('string(//s:c[@r="A1"])'));
             self::assertSame('Оплачено, руб', $xml->evaluate('string(//s:c[@r="B1"])'));
             self::assertSame('Долг, руб', $xml->evaluate('string(//s:c[@r="C1"])'));
-            $details = $zip->getFromName('xl/worksheets/sheet2.xml');
-            self::assertIsString($details);
-            self::assertStringContainsString('СКИДКА (10 %)', $details);
-            self::assertStringContainsString('10.02.2027', $details);
-            self::assertStringContainsString('Полностью', $details);
+            self::assertFalse($zip->getFromName('xl/worksheets/sheet2.xml'));
+            self::assertSame(1.0, $xml->evaluate('count(//s:row[@r > 1]/s:c[2][@t="n" and s:v="20.05"])'));
+            $zip->close();
+
+            $this->client->request(
+                'GET',
+                '/api/accruals/export?allPeriods=1&unpaidOnly=0&accrualType=rent&columns=amount,payment,remainingAmount&objectId='.$body['objectId'],
+                server: ['HTTP_AUTHORIZATION' => 'Bearer '.$director],
+            );
+            self::assertResponseIsSuccessful();
+            file_put_contents($file, $this->client->getInternalResponse()->getContent());
+            self::assertTrue($zip->open($file));
+            self::assertTrue($sheet->loadXML($zip->getFromName('xl/worksheets/sheet1.xml')));
+            $xml = new \DOMXPath($sheet);
+            $xml->registerNamespace('s', 'http://schemas.openxmlformats.org/spreadsheetml/2006/main');
+            self::assertFalse($zip->getFromName('xl/worksheets/sheet2.xml'));
+            self::assertSame(15.0, $xml->evaluate('count(//s:row)'));
+            self::assertSame('Оплачено, руб', $xml->evaluate('string(//s:c[@r="B1"])'));
+            self::assertSame('Дата оплаты', $xml->evaluate('string(//s:c[@r="C1"])'));
+            self::assertSame('Долг, руб', $xml->evaluate('string(//s:c[@r="D1"])'));
+            self::assertSame('Комментарий', $xml->evaluate('string(//s:c[@r="E1"])'));
+
+            $dated = $xml->query('//s:row[s:c[3]/s:v]');
+            self::assertCount(5, $dated);
+            $paymentByDate = [];
+            foreach ($dated as $row) {
+                self::assertSame('n', $xml->evaluate('string(s:c[3]/@t)', $row));
+                $paymentByDate[$xml->evaluate('string(s:c[3]/s:v)', $row)][] = $xml->evaluate('string(s:c[2]/s:v)', $row);
+            }
+            self::assertSame(['3.05'], $paymentByDate[46425]);
+            self::assertSame(['4.00'], $paymentByDate[46426]);
+            self::assertSame(['5.00'], $paymentByDate[46427]);
+            self::assertEqualsCanonicalizing(['8.00', '100.01'], $paymentByDate[46428]);
+            self::assertStringContainsString('formatCode="dd.mm.yyyy"', $zip->getFromName('xl/styles.xml'));
+
+            foreach (['A' => '1090.17', 'B' => '120.06', 'D' => '970.11'] as $column => $total) {
+                $sum = '0';
+                foreach ($xml->query(sprintf('//s:row[@r > 1]/s:c[starts-with(@r, "%s") and @t="n"]/s:v', $column)) as $cell) {
+                    $sum = bcadd($sum, $cell->textContent, 2);
+                }
+                self::assertSame($total, $sum);
+            }
+            self::assertStringContainsString('СКИДКА (10 %)', $sheet->textContent);
+            self::assertStringContainsString('Полностью', $sheet->textContent);
             $zip->close();
         } finally {
             unlink($file);
@@ -844,14 +895,16 @@ final class ContractSigningAccrualTest extends WebTestCase
             $zip = new \ZipArchive();
             self::assertTrue($zip->open($file));
             $sheet = $zip->getFromName('xl/worksheets/sheet1.xml');
+            $styles = $zip->getFromName('xl/styles.xml');
             $zip->close();
             self::assertStringContainsString('>Тип начисления<', $sheet);
             self::assertSame(2, substr_count($sheet, '>Коммуналка<'));
             self::assertStringContainsString('>Долг, руб<', $sheet);
             self::assertSame(2, substr_count($sheet, '>Да<'));
             self::assertStringContainsString('>Период<', $sheet);
-            self::assertStringContainsString('>январь 2027<', $sheet);
-            self::assertStringContainsString('>февраль 2027<', $sheet);
+            self::assertMatchesRegularExpression('/<c r="B[23]" s="\d+" t="n"><v>46388<\/v><\/c>/', $sheet);
+            self::assertMatchesRegularExpression('/<c r="B[23]" s="\d+" t="n"><v>46419<\/v><\/c>/', $sheet);
+            self::assertStringContainsString('[$-419]mmmm', $styles);
             self::assertStringNotContainsString('>Назначение<', $sheet);
             self::assertStringNotContainsString('>Начислено, руб<', $sheet);
         } finally {

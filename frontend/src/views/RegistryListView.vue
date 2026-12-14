@@ -145,6 +145,7 @@ onBeforeUnmount(() => {
 
 const createAction = computed<TableCreateAction | undefined>(() => auth.canManageRentalRegistry ? {
   label: addLabel.value,
+  mobileText: objects.value ? 'Объект' : 'Арендодатель',
   to: fromTable(basePath.value + '/new'),
 } : undefined);
 </script>
@@ -170,9 +171,11 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canManag
   <section class="card">
     <DataTable
       :create-action="createAction"
+      mobile-list
       v-model:show-deleted="showDeleted"
       @visibility-changed="changePage(1)"
       @restored="load()"
+      show-row-menu
       :delete-endpoint="deleteEndpoint"
       @deleted="deleted"
       :rows="rows"
@@ -190,7 +193,7 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canManag
     >
       <template #filters>
         <DataTableFilters>
-          <div class="col-12 col-lg-3">
+          <div>
             <label
               class="form-label"
               for="registry-search"
@@ -209,6 +212,38 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canManag
             />
           </div>
         </DataTableFilters>
+      </template>
+      <template #mobileMeta="{ row }">
+        <Badge
+          v-if="objects"
+          :entity-color="row.landLordColor"
+          class="object-list-meta flex-shrink-0"
+          size="small"
+          wrap
+        >
+          {{ row.landLord }}
+        </Badge>
+        <span
+          v-else
+          class="color-dot align-self-center flex-shrink-0"
+          :style="{ backgroundColor: row.landLordColor }"
+          role="img"
+          :aria-label="row.landLordColorLabel"
+        >
+        </span>
+      </template>
+      <template
+        v-if="objects"
+        #mobileDetails="{ row }"
+      >
+        <div class="d-flex align-items-baseline gap-2">
+          <span v-if="row.address">
+            {{ row.address }}
+          </span>
+          <span class="object-list-meta ms-auto text-end text-blue">
+            {{ row.square.replace('.', ',') }}&nbsp;м²
+          </span>
+        </div>
       </template>
       <template #cell="{ row, column }">
         <template v-if="column.key === 'name'">
@@ -244,3 +279,9 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canManag
     </DataTable>
   </section>
 </template>
+
+<style scoped>
+.object-list-meta {
+  max-inline-size: 50%;
+}
+</style>

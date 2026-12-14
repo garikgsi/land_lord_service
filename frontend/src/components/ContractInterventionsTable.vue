@@ -1,10 +1,13 @@
 <script setup lang="ts">
+import { formatDate } from '../use/dateFormat';
 import ReportNotice from '../components/ui/ReportNotice.vue';
 import { useServerTableSort } from '../use/tableSort';
 import useCreateNavigation from '../use/createNavigation';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { RouterLink } from 'vue-router';
-import Badge from './ui/Badge.vue';
+import { useRouter } from 'vue-router';
+import { IconPencil } from '@tabler/icons-vue';
+import ActionMenu from './ui/ActionMenu.vue';
+import EntityPreviewBadge from './ui/EntityPreviewBadge.vue';
 import ReferenceSelect from './ui/ReferenceSelect.vue';
 import { entityColor } from '../store/colors';
 import SelectInput from './ui/SelectInput.vue';
@@ -26,6 +29,8 @@ import type { TableAction, TableColumn } from '../types/components/ui/DataTable'
 const emit = defineEmits<{ summaryFiltersChange: [query: string] }>();
 const title = 'Договоры';
 const { fromTable } = useCreateNavigation();
+const router = useRouter();
+const editItems = [{ value: 'edit', label: 'Изменить', icon: IconPencil }] as const;
 const { api, errorText } = useApi();
 const auth = useAuthStore();
 const selected = ref<ContractIntervention>();
@@ -99,7 +104,7 @@ const reasonLabels: Record<ContractInterventionReason, string> = {
 const rows = computed<ContractInterventionRow[]>(() =>
   items.value.map((item) => ({
     ...item,
-    dateLabel: item.interventionDate.split('-').reverse().join('.'),
+    dateLabel: formatDate(item.interventionDate),
     reasonLabel: reasonLabels[item.reason],
     partyLabel: item.renter?.name ?? item.unityProvider?.name ?? '—',
     contractTypeLabel: item.contractType === 'rental' ? 'Аренда' : 'Коммуналка',
@@ -109,20 +114,23 @@ const rows = computed<ContractInterventionRow[]>(() =>
     dateClass: item.overdue ? 'text-danger fw-bold' : 'fw-bold',
   })),
 );
-const columns = computed<TableColumn<ContractInterventionRow>[]>(() => [
-  { key: 'interventionDate', label: 'Дата вмешательства' },
+const columns: TableColumn<ContractInterventionRow>[] = [
+  { key: 'interventionDate', label: 'Дата вмешательства', value: (row) => row.dateLabel, sortValue: (row) => row.interventionDate },
   { key: 'reason', label: 'Причина' },
   { key: 'contractNum', label: 'Договор' },
   { key: 'object', label: 'Объект' },
   { key: 'space', label: 'Помещение' },
   { key: 'partyLabel', label: 'Арендатор / поставщик' },
-  ...(auth.canManageRentalRegistry ? [{ key: 'actions' as const, label: 'Действия' }] : []),
-]);
+];
 let controller: AbortController | undefined;
 let timer: ReturnType<typeof setTimeout> | undefined;
 
 function preview(row: ContractInterventionRow) {
   selected.value = row;
+}
+
+function previewLabel(row: ContractInterventionRow) {
+  return 'Посмотреть договор ' + row.contractNum + ' · ' + row.dateLabel;
 }
 
 function applyFilters() {
@@ -190,6 +198,7 @@ const tableActions = computed<TableAction[]>(() => [
     type: 'export',
     endpoint: exportEndpoint.value,
     filename: 'contracts.xlsx',
+    mobileLabel: 'Excel',
     disabled: loading.value || visibleExportColumns.value?.length === 0,
   },
 ]);
@@ -204,6 +213,10 @@ const tableActions = computed<TableAction[]>(() => [
     @action="load"
   />
   <DataTable
+    mobile-list
+    :mobile-title-class="(row) => row.dateClass"
+    :show-filter-reset="filtered"
+    @reset-filters="resetFilters"
     :rows="rows"
     :columns="columns"
     :actions="tableActions"
@@ -213,17 +226,15 @@ const tableActions = computed<TableAction[]>(() => [
     :total="total"
     :page="page"
     :row-action="preview"
+    :row-label="previewLabel"
     empty-text="Договоров для вмешательства нет."
     @page-change="changePage"
     @sort-change="changeSort"
     @columns-change="updateExportColumns"
   >
     <template #filters>
-      <DataTableFilters
-        :reset="filtered"
-        @reset="resetFilters"
-      >
-        <div class="col-12 col-lg-3">
+      <DataTableFilters>
+        <div>
           <label
             for="intervention-action"
             class="form-label"
@@ -238,7 +249,7 @@ const tableActions = computed<TableAction[]>(() => [
             @update:model-value="applyFilters"
           />
         </div>
-        <div class="col-12 col-lg-3">
+        <div>
           <label
             for="intervention-type"
             class="form-label"
@@ -253,7 +264,7 @@ const tableActions = computed<TableAction[]>(() => [
             @update:model-value="applyFilters"
           />
         </div>
-        <div class="col-12 col-lg-3">
+        <div>
           <ReferenceSelect
             id="intervention-object"
             v-model="objectId"
@@ -266,7 +277,7 @@ const tableActions = computed<TableAction[]>(() => [
             @update:model-value="applyFilters"
           />
         </div>
-        <div class="col-12 col-lg-3">
+        <div>
           <label
             for="intervention-search"
             class="form-label"
@@ -283,7 +294,7 @@ const tableActions = computed<TableAction[]>(() => [
             @input="search"
           />
         </div>
-        <div class="col-12 col-lg-3">
+        <div>
           <label class="form-check form-switch">
             <input
               v-model="upcomingOnly"
@@ -298,6 +309,24 @@ const tableActions = computed<TableAction[]>(() => [
           </label>
         </div>
       </DataTableFilters>
+    </template>
+    <template #mobileMeta="{ row }">
+      <EntityPreviewBadge
+        :to="'/objects/' + row.object.id"
+        size="small"
+        class="list-item-meta-badge flex-shrink-0"
+        :entity-color="entityColor(row.object.color)"
+        wrap
+      >
+        {{ row.object.name }}
+      </EntityPreviewBadge>
+    </template>
+    <template #mobileDetails="{ row }">
+      <div>
+        {{ row.partyLabel }} · <span class="text-blue">
+          {{ row.contractTypeLabel }}
+        </span>
+      </div>
     </template>
     <template #cell="{ row, column }">
       <template v-if="column.key === 'interventionDate'">
@@ -315,38 +344,48 @@ const tableActions = computed<TableAction[]>(() => [
         {{ row.reasonLabel }}
       </template>
       <template v-else-if="column.key === 'contractNum'">
-        {{ row.contractNum }}
+        <EntityPreviewBadge
+          :to="row.editPath"
+          wrap
+        >
+          {{ row.contractNum }}
+        </EntityPreviewBadge>
         <div class="text-secondary">
           {{ row.contractTypeLabel }}
         </div>
       </template>
-      <Badge
+      <EntityPreviewBadge
         v-else-if="column.key === 'object'"
+        :to="'/objects/' + row.object.id"
         :entity-color="entityColor(row.object.color)"
         wrap
       >
         {{ row.object.name }}
-      </Badge>
+      </EntityPreviewBadge>
       <template v-else-if="column.key === 'space'">
         {{ row.space?.name ?? '—' }}
       </template>
       <template v-else-if="column.key === 'partyLabel'">
         {{ row.partyLabel }}
       </template>
+    </template>
+    <template #rowActions="{ row }">
       <ContractInterventionActions
-        v-else-if="column.key === 'actions' && row.isSigned"
+        v-if="row.isSigned && auth.canManageRentalRegistry"
         :key="row.id"
         :contract-id="row.contractId"
         @updated="load"
       />
-      <RouterLink
-        v-else-if="column.key === 'actions'"
-        :to="fromTable(row.editPath)"
-        class="btn btn-outline-secondary"
-        title="Открыть карточку договора для редактирования"
-      >
-        Изменить
-      </RouterLink>
+      <ActionMenu
+        v-else
+        label="Действия"
+        variant="ghost-secondary"
+        :items="editItems"
+        :disabled="!auth.canManageRentalRegistry"
+        icon-only
+        floating
+        @select="router.push(fromTable(row.editPath))"
+      />
     </template>
   </DataTable>
   <ContractDetailsModal

@@ -24,7 +24,10 @@ test('DataTable paginates complete lists by default and preserves server pages',
     const { default: DataTable } = await server.ssrLoadModule('/src/components/ui/DataTable.vue');
 
     async function render(props, slots) {
-      const router = createRouter({ history: createMemoryHistory(), routes: [] });
+      const router = createRouter({
+        history: createMemoryHistory(),
+        routes: [{ path: '/records/:id', component: { render: () => null } }],
+      });
       const app = createSSRApp({
         render: () =>
           h(DataTable, { columns: [{ key: 'name', label: 'Name' }], caption: 'Records', ...props }, slots),
@@ -39,19 +42,82 @@ test('DataTable paginates complete lists by default and preserves server pages',
     const rows = Array.from({ length: 45 }, (_, i) => ({ id: i + 1, name: 'record-' + (i + 1) }));
     const client = await render({ rows });
     const remote = await render({ rows: rows.slice(20, 40), total: 100, page: 2 });
+    const mobile = await render({
+      mobileList: true,
+      rows: [rows[0], { ...rows[1], isDeleted: true }, rows[2]],
+      pageSize: 2,
+      rowRoute: (row) => '/records/' + row.id,
+      deleteEndpoint: '/api/records',
+    }, { mobileDetails: ({ row }) => 'Details for ' + row.name });
+    const list = mobile.match(/<ul[^>]*aria-label="Records"[\s\S]*?<\/ul>/)?.[0] ?? '';
+
+    assert.match(list, /href="\/records\/1"/);
+    assert.doesNotMatch(list, /href="\/records\/2"|record-3/);
+    assert.match(list, /Details for record-1/);
+    assert.match(list, /Удалено/);
+
+    function actionButtonStates(markup) {
+      return [...markup.matchAll(/<button\b[^>]*aria-label="Действия"[^>]*>/g)]
+        .map(([button]) => /\sdisabled(?=\s|>)/.test(button));
+    }
+
+    assert.deepEqual(actionButtonStates(list), [false, true]);
+
+    const mixedMenus = await render({
+      rows: rows.slice(0, 3),
+      mobileList: true,
+      rowMenu: (row) => row.id === 2
+        ? []
+        : [{ value: 'edit', label: 'Изменить', disabled: row.id === 3, run() {} }],
+    });
+    const reservedMenu = await render({ rows: rows.slice(0, 1), mobileList: true, showRowMenu: true });
+
+    assert.deepEqual(actionButtonStates(mixedMenus), [false, true, true, false, true, true]);
+    assert.deepEqual(actionButtonStates(reservedMenu), [true, true]);
+
+    const previewList = await render({
+      rows: rows.slice(0, 1),
+      mobileList: true,
+      mobileTitleClass: () => 'text-danger',
+      rowAction() {},
+      rowLabel: (row) => 'Открыть ' + row.name,
+    });
+
+    assert.match(previewList, /class="(?=[^"]*\blist-group-item-title\b)(?=[^"]*\btext-danger\b)[^"]*"/);
+    assert.match(previewList, /<button[^>]*stretched-link[^>]*aria-label="Открыть record-1">record-1<\/button>/);
+    assert.deepEqual(actionButtonStates(client), []);
+
+    const tableContainer = mobile.match(/<div[^>]*class="[^"]*data-table-container[^"]*"/)?.[0];
+    const columnsMenu = mobile.match(/<details[^>]*class="[^"]*data-table-columns[^"]*"/)?.[0];
+
+    for (const element of [tableContainer, columnsMenu]) {
+      assert.ok(element);
+      assert.match(element, /\bd-none\b/);
+      assert.match(element, /\bd-md-block\b/);
+    }
+
     const excel = { id: 'excel', type: 'export', endpoint: '/export', filename: 'report.xlsx' };
-    const creation = { label: 'Добавить запись', run() {} };
-    const direct = await render({ rows: [], createAction: creation, actions: [excel] });
+    const creation = { label: 'Добавить запись', mobileText: 'Запись', run() {} };
+    const direct = await render({ rows: [], showFilterReset: true, createAction: creation, actions: [excel] });
+    const labelledExport = await render({ rows: [], actions: [{ ...excel, label: 'Excel' }] });
+    const refresh = { id: 'refresh', type: 'button', label: 'Обновить', title: 'Обновить таблицу', variant: 'primary', run() {} };
     const grouped = await render({
       rows: [],
       createAction: creation,
-      actions: [excel, { id: 'refresh', type: 'button', label: 'Обновить', title: 'Обновить таблицу', variant: 'primary', run() {} }],
+      actions: [excel, refresh, { ...refresh, id: 'another', label: 'Другая команда' }],
     });
 
-    assert.ok(direct.indexOf('title="Добавить запись"') < direct.indexOf('title="Скачать таблицу в Excel"'));
-    assert.ok(grouped.indexOf('title="Добавить запись"') < grouped.indexOf('title="Действия"'));
+    const primary = direct.match(/<div class="data-table-primary-actions">([\s\S]*?)<\/div>/)?.[1];
+
+    assert.ok(primary);
+    assert.match(primary, /<span class="d-md-none">Запись<\/span><span class="d-none d-md-inline">Добавить<\/span>/);
+    assert.match(primary, /aria-label="Сбросить фильтры"[\s\S]*aria-label="Добавить запись"[\s\S]*aria-label="Скачать таблицу в Excel"[\s\S]*aria-label="Выбрать столбцы"/);
+    assert.match(primary, /class="(?=[^"]*\bbtn-icon\b)(?=[^"]*\bbtn-success\b)[^"]*\bdata-table-export-button\b[^"]*"/);
+    assert.match(labelledExport, /<button[^>]*data-table-export-button[^>]*>[\s\S]*?<span>\s*Excel\s*<\/span><\/button>/);
+    assert.doesNotMatch(primary, />\s*Excel\s*</);
+    assert.match(grouped, /title="Добавить запись"[\s\S]*title="Скачать таблицу в Excel"[\s\S]*title="Действия"/);
     assert.match(grouped, /aria-haspopup="menu"/);
-    assert.doesNotMatch(grouped, /title="Скачать таблицу в Excel"|title="Обновить таблицу"/);
+    assert.doesNotMatch(grouped, /title="Обновить таблицу"/);
 
     for (const [value, valueClass] of [
       ['-100,00 ₽', 'table-money-negative'],
@@ -258,23 +324,25 @@ test('the production table updates actions, columns, sorting and deleted visibil
                 ];
               }
               function hasTrailingColumnIcon() {
-                const cells = all(root, (node) => node.tag === 'th');
+                const [toolbar] = all(root, (node) => node.class === 'data-table-primary-actions');
                 const [trigger, ...others] = all(root, (node) => node.tag === 'summary');
+                const last = toolbar?.children.filter((node) => node.tag).at(-1);
 
                 return trigger?.['aria-label'] === 'Выбрать столбцы'
                   && trigger.class.split(' ').includes('btn-outline-secondary')
                   && others.length === 0
-                  && all(cells.at(-1), (node) => node === trigger).length === 1
+                  && last?.tag === 'details'
+                  && all(last, (node) => node === trigger).length === 1
                   && all(trigger, (node) => !!node.text?.trim()).length === 0;
               }
               app.mount(root);
               const before = hasButton(root);
-              const iconInDataHeading = hasTrailingColumnIcon();
+              const iconBeforeRowActions = hasTrailingColumnIcon();
               const [initialTrigger] = all(root, (node) => node.tag === 'summary');
               canAct.value = true;
               await nextTick();
               const after = hasButton(root);
-              const iconInActionsHeading = hasTrailingColumnIcon();
+              const iconWithRowActions = hasTrailingColumnIcon();
               canAct.value = false;
               await nextTick();
               const revoked = hasButton(root);
@@ -309,7 +377,7 @@ test('the production table updates actions, columns, sorting and deleted visibil
               auth.user = { id: 1, roles: ['ROLE_LAWYER'] };
               await nextTick();
               const ribbonForLawyer = !!findRibbon();
-              createAction.value = { label: 'Добавить начисление', variant: 'secondary', run: () => { createClicks++; } };
+              createAction.value = { label: 'Добавить начисление', mobileText: 'Начисление', variant: 'secondary', run: () => { createClicks++; } };
               await nextTick();
               const findCreateButton = () => {
                 const [actions] = all(root, (node) => node.class === 'data-table-actions');
@@ -327,8 +395,8 @@ test('the production table updates actions, columns, sorting and deleted visibil
               await nextTick();
               const createDisabled = !!findCreateButton().disabled;
               const [deleteButton] = all(root, (node) => node.tag === 'button' &&
-                node['aria-label'] === 'Удалить запись');
-              const rowButtonClass = deleteButton?.class;
+                node['aria-label'] === 'Действия');
+              const rowButtonClass = deleteButton?.class.split(' ').sort().join(' ');
               findRibbon().onClick();
               await nextTick();
               const ribbonWhenShown = ribbonState();
@@ -344,7 +412,7 @@ test('the production table updates actions, columns, sorting and deleted visibil
               app.unmount();
               return {
                 before, after, revoked, firstSort, secondSort, visible, finalSort, lastColumnDisabled,
-                headingsAfterHide, iconInDataHeading, iconInActionsHeading, iconAfterHide, stableTrigger,
+                headingsAfterHide, iconBeforeRowActions, iconWithRowActions, iconAfterHide, stableTrigger,
                 ribbonForLawyer, ribbonWhenHidden, ribbonWhenShown, ribbonAfterHide,
                 disabledWhileLoading, ribbonWithoutRestore, visibilityChanges, rowButtonClass,
                 createForLawyer, ribbonTitles, createIsSecondary, createDisabled, createClicks,
@@ -370,8 +438,8 @@ test('the production table updates actions, columns, sorting and deleted visibil
     finalSort: null,
     lastColumnDisabled: true,
     headingsAfterHide: 1,
-    iconInDataHeading: true,
-    iconInActionsHeading: true,
+    iconBeforeRowActions: true,
+    iconWithRowActions: true,
     iconAfterHide: true,
     stableTrigger: true,
     ribbonForLawyer: false,
@@ -386,6 +454,6 @@ test('the production table updates actions, columns, sorting and deleted visibil
     disabledWhileLoading: true,
     ribbonWithoutRestore: false,
     visibilityChanges: 2,
-    rowButtonClass: 'btn btn-outline-secondary btn-sm btn-icon',
+    rowButtonClass: 'btn btn-ghost-secondary btn-icon',
   });
 });

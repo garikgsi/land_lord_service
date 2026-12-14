@@ -225,6 +225,30 @@ final class NotificationTypeTest extends WebTestCase
         self::assertSame([0, 1, 0, 0, [['kind' => 'supplier_contract.expiry', 'due_date' => '2027-03-31']]], [$early, $due, $again, $off, $rows]);
     }
 
+    public function testObjectUtilityExpiryAttentionFollowsSupplierWarningSettings(): void
+    {
+        $body = $this->supplierData();
+        $lawyer = $this->user(['ROLE_LAWYER']);
+        $today = new \DateTimeImmutable('today', new \DateTimeZone('Europe/Moscow'));
+        $expiryDate = $today->modify('+5 days')->format('Y-m-d');
+        self::assertSame(201, $this->call('POST', '/api/unity-provider-contracts', $lawyer, [
+            ...$body,
+            'expiryDate' => $expiryDate,
+            'isSuspended' => true,
+        ]));
+        $path = '/api/objects/'.$body['objectId'].'/unity-providers/table';
+
+        foreach ([[4, true, false], [5, true, true], [5, false, false]] as [$days, $enabled, $expected]) {
+            $this->em->getConnection()->executeStatement(
+                'UPDATE notification_types SET days = ?, is_active = ? WHERE id = 4',
+                [$days, (int) $enabled],
+            );
+            self::assertSame(200, $this->call('GET', $path, $lawyer));
+            $response = json_decode($this->client->getResponse()->getContent(), true, flags: JSON_THROW_ON_ERROR);
+            self::assertSame([$expected], array_column($response['items'], 'expiryAttention'));
+        }
+    }
+
     public function testSupplierMeterSelectionIsExplicitAndRemovalPreservesHistory(): void
     {
         $body = $this->supplierData();

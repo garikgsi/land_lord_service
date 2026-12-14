@@ -56,7 +56,7 @@ if [ "$check_only" -eq 1 ]; then
     exit 0
 fi
 
-mkdir -p var/production/backups var/production/avatars var/production/contract-files
+mkdir -p var/production/backups var/production/avatars var/production/contract-files var/production/mobile
 if ! mkdir var/production/deploy.lock 2>/dev/null; then
     printf 'Deployment lock exists: var/production/deploy.lock\n' >&2
     exit 1

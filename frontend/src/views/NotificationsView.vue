@@ -1,16 +1,18 @@
 <script setup lang="ts">
+import { formatDate, formatDateTime } from '../use/dateFormat';
 import ReportNotice from '../components/ui/ReportNotice.vue';
 import { useServerTableSort } from '../use/tableSort';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useServiceSettingsStore } from '../store/serviceSettings';
 import { IconCheck } from '@tabler/icons-vue';
+import Badge from '../components/ui/Badge.vue';
 import DataTable from '../components/ui/DataTable.vue';
 import DataTableFilters from '../components/ui/DataTableFilters.vue';
 import useApi from '../use/api';
 import { useNotificationsStore } from '../store/notifications';
 import type { Notification, NotificationRow } from '../types/models/Notification';
 import type { RegistryList } from '../types/api/Registry';
-import type { TableAction, TableColumn } from '../types/components/ui/DataTable';
+import type { TableAction, TableColumn, TableRowAction } from '../types/components/ui/DataTable';
 
 const { api, errorText } = useApi();
 const notifications = useNotificationsStore();
@@ -33,9 +35,10 @@ const columns: TableColumn<NotificationRow>[] = [
 const rows = computed<NotificationRow[]>(() =>
   items.value.map((item) => ({
     ...item,
-    dateLabel: new Date(item.createdAt).toLocaleString('ru-RU'),
-    dueLabel: item.dueDate ? new Date(item.dueDate + 'T00:00:00').toLocaleDateString('ru-RU') : '—',
+    dateLabel: formatDateTime(item.createdAt),
+    dueLabel: formatDate(item.dueDate),
     statusLabel: item.readAt ? 'Выполнено' : 'Ожидает выполнения',
+    statusColor: item.readAt ? 'green' : 'blue',
     unread: !item.readAt,
   })),
 );
@@ -117,6 +120,19 @@ onBeforeUnmount(() => {
   controller?.abort();
   clearTimeout(timer);
 });
+
+function notificationMenu(row: NotificationRow): TableRowAction[] {
+  if (!row.unread) return [];
+
+  return [{
+    value: 'complete',
+    label: 'Отметить выполненным',
+    icon: IconCheck,
+    disabled: saving.value,
+    run: () => complete(row.id),
+  }];
+}
+
 const tableActions = computed<TableAction[]>(() => [{
   id: 'read-all',
   type: 'button',
@@ -148,9 +164,11 @@ const tableActions = computed<TableAction[]>(() => [{
   />
   <section class="card">
     <DataTable
+      mobile-list
       :rows="rows"
       :columns="columns"
       :actions="tableActions"
+      :row-menu="notificationMenu"
       caption="Уведомления"
       :row-route="rowRoute"
       :loading="loading"
@@ -163,7 +181,7 @@ const tableActions = computed<TableAction[]>(() => [{
     >
       <template #filters>
         <DataTableFilters>
-          <div class="col-12 col-lg-3">
+          <div>
             <label
               for="notification-search"
               class="form-label"
@@ -181,7 +199,7 @@ const tableActions = computed<TableAction[]>(() => [{
               @input="search"
             />
           </div>
-          <div class="col-12 col-lg-3">
+          <div>
             <label
               for="notification-status"
               class="visually-hidden"
@@ -204,6 +222,27 @@ const tableActions = computed<TableAction[]>(() => [{
           </div>
         </DataTableFilters>
       </template>
+      <template #mobileMeta="{ row }">
+        <Badge
+          :color="row.statusColor"
+          class="list-item-meta-badge flex-shrink-0"
+          size="small"
+          wrap
+        >
+          {{ row.statusLabel }}
+        </Badge>
+      </template>
+      <template #mobileDetails="{ row }">
+        <div>
+          Получено {{ row.dateLabel }}
+        </div>
+        <div
+          v-if="row.dueDate"
+          class="text-end text-blue py-1"
+        >
+          Срок {{ row.dueLabel }}
+        </div>
+      </template>
       <template #cell="{ row, column }">
         <div
           v-if="column.key === 'title'"
@@ -224,28 +263,12 @@ const tableActions = computed<TableAction[]>(() => [{
         <template v-else-if="column.key === 'dueLabel'">
           {{ row.dueLabel }}
         </template>
-        <template v-else-if="column.key === 'readAt'">
-          <button
-            v-if="row.unread"
-            type="button"
-            class="btn btn-outline-secondary btn-sm"
-            :disabled="saving"
-            title="Отметить выполненным"
-            aria-label="Отметить выполненным"
-            @click.stop="complete(row.id)"
-          >
-            <IconCheck :size="16" />
-            <span class="ms-1">
-              Отметить выполненным
-            </span>
-          </button>
-          <span
-            v-else
-            class="text-secondary"
-          >
-            {{ row.statusLabel }}
-          </span>
-        </template>
+        <span
+          v-else-if="column.key === 'readAt'"
+          class="text-secondary"
+        >
+          {{ row.statusLabel }}
+        </span>
       </template>
     </DataTable>
   </section>

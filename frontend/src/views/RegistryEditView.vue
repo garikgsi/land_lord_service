@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import CardTabLabel from '../components/ui/CardTabLabel.vue';
 import ReportNotice from '../components/ui/ReportNotice.vue';
 import { showNotice } from '../use/notice';
 import ObjectEgrnFiles from '../components/ObjectEgrnFiles.vue';
@@ -268,7 +269,13 @@ onBeforeUnmount(() => controller?.abort());
         Реквизиты записи и связанные данные.
       </p>
     </div>
+    <FormBackButton
+      v-if="objects"
+      :to="basePath"
+      header
+    />
     <RouterLink
+      v-else
       :to="basePath"
       class="btn"
     >
@@ -322,7 +329,10 @@ onBeforeUnmount(() => controller?.abort());
           :tabindex="mainTabIndex"
           @click="selectTab('main')"
         >
-          Основное
+          <CardTabLabel
+            icon="main"
+            label="Основное"
+          />
         </button>
         <button
           id="object-spaces-tab"
@@ -336,7 +346,10 @@ onBeforeUnmount(() => controller?.abort());
           :tabindex="spacesTabIndex"
           @click="selectTab('spaces')"
         >
-          Арендаторы
+          <CardTabLabel
+            icon="tenants"
+            label="Арендаторы"
+          />
         </button>
         <button
           id="object-meters-tab"
@@ -350,7 +363,10 @@ onBeforeUnmount(() => controller?.abort());
           :tabindex="metersTabIndex"
           @click="selectTab('utilities')"
         >
-          Коммуналка
+          <CardTabLabel
+            icon="utilities"
+            label="Коммуналка"
+          />
         </button>
         <button
           id="object-egrn-tab"
@@ -364,7 +380,10 @@ onBeforeUnmount(() => controller?.abort());
           :tabindex="egrnTabIndex"
           @click="selectTab('egrn')"
         >
-          ЕГРН
+          <CardTabLabel
+            icon="egrn"
+            label="ЕГРН"
+          />
         </button>
       </div>
     </div>
@@ -457,7 +476,6 @@ onBeforeUnmount(() => controller?.abort());
                 >
                   {{ saveLabel }}
                 </button>
-                <FormBackButton :to="basePath" />
               </div>
             </form>
           </div>

@@ -52,8 +52,7 @@ const title = computed(() => (action.value ? titles[action.value] : ''));
 const amendmentIndexationErrorId = computed(() =>
   errors.value.indexationOnRenewal ? 'amend-indexation-error' : undefined,
 );
-const menuLabel = computed(() => (props.table ? 'Действия' : 'Действия с договором'));
-const menuVariant = computed(() => (props.table ? 'outline-secondary' : 'primary'));
+const menuVariant = computed(() => (props.table ? 'ghost-secondary' : 'primary'));
 const original = ref('');
 const payload = computed(() => {
   if (action.value === 'amendment')
@@ -214,10 +213,12 @@ defineExpose({ busy, open });
 <template>
   <ActionMenu
     v-if="!hideMenu"
-    :label="menuLabel"
+    label="Действия"
     title="Открыть доступные действия с договором"
     :variant="menuVariant"
-    :floating="table"
+    floating
+    :anchor-below="!table"
+    :icon-only="table"
     :items="contractActionItems"
     :disabled="busy"
     @select="open"

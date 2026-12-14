@@ -18,7 +18,7 @@ const record = ref<Meter>();
 const error = ref('');
 const loading = ref(true);
 const title = computed(() => 'Счетчик ' + (record.value?.name ?? ''));
-const cardRoute = computed(() => fromTable('/meters/' + props.meterId));
+const cardRoute = computed(() => fromTable(props.cardTo ?? '/meters/' + props.meterId));
 let controller: AbortController | undefined;
 
 async function load() {

@@ -376,6 +376,23 @@ final class UserAccessTest extends WebTestCase
         self::assertSame([200, 1, 'blocked@test.example'], [$this->client->getResponse()->getStatusCode(), $this->body()['total'] ?? null, $this->body()['items'][0]['email'] ?? null]);
     }
 
+    public function testUserListFiltersByAssignedRoleBeforePagination(): void
+    {
+        $admin = $this->user('admin@test.example', ['ROLE_ADMIN']);
+        for ($i = 0; $i < 20; ++$i) {
+            $this->user(sprintf('staff%02d@test.example', $i), ['ROLE_TECHNICIAN']);
+        }
+        $this->user('z-accountant@test.example', ['ROLE_ACCOUNTANT', 'ROLE_TECHNICIAN']);
+        $this->user('z-blocked@test.example', ['ROLE_ACCOUNTANT'], true);
+        $token = $this->login($admin->getEmail());
+
+        $this->call('GET', '/api/admin/users?role=ROLE_ACCOUNTANT&state=active&query=test.example', null, $token);
+
+        self::assertSame(200, $this->client->getResponse()->getStatusCode());
+        self::assertSame(1, $this->body()['total']);
+        self::assertSame(['z-accountant@test.example'], array_column($this->body()['items'], 'email'));
+    }
+
     public function testLoginIsRateLimited(): void
     {
         for ($i = 0; $i < 6; ++$i) {

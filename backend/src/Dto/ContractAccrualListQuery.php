@@ -19,6 +19,8 @@ final readonly class ContractAccrualListQuery
         #[Assert\Regex('/^\d{4}-\d{2}-01$/D')]
         public ?string $periodMonth = null,
         public ?ContractAccrualType $accrualType = null,
+        #[Assert\Positive]
+        public ?int $accrualId = null,
     ) {
     }
 }

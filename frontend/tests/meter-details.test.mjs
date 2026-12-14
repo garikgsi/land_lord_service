@@ -93,20 +93,22 @@ test('meter details show complete information and warnings without editable cont
           'Не проводилась',
           'Provider',
           'Hallway',
-          'href="/objects/2"',
-          'href="/spaces/4"',
           'Требуется поверка',
           'Показания переданы с просрочкой',
         ].every((text) => html.includes(text)),
-        /<(?:input|select|textarea|button|form)\b/.test(html),
+        /<(?:input|select|textarea|form)\b/.test(html),
         ['Не установлен', 'Передача показаний не требуется', 'Ещё не передавались'].every((text) =>
           removed.includes(text),
         ),
-        removed.includes('href="/spaces/4"'),
+        removed.includes('aria-haspopup="dialog"'),
         removed.includes('Device note'),
       ],
       [true, false, true, false, true],
     );
+
+    const previewButtons = [...html.matchAll(/<button\b[^>]*aria-haspopup="dialog"[^>]*>\s*(.*?)\s*<\/button>/g)];
+
+    assert.deepEqual(previewButtons.map(([, label]) => label.replaceAll(/<!--.*?-->/g, '')), ['Object', 'Room']);
   } finally {
     await server.close();
   }

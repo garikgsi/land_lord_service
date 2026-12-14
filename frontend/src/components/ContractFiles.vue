@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import ReportNotice from '../components/ui/ReportNotice.vue';
+import { IconDownload } from '@tabler/icons-vue';
 import { useServerTableSort } from '../use/tableSort';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import DataTable from './ui/DataTable.vue';
@@ -7,7 +8,7 @@ import { useAuthStore } from '../store/auth';
 import useApi from '../use/api';
 import type { ContractFile, ContractFileList } from '../types/models/ContractFile';
 import type { ContractFilesProps, ContractFileRow } from '../types/components/ContractFiles';
-import type { TableColumn, TableCreateAction } from '../types/components/ui/DataTable';
+import type { TableColumn, TableCreateAction, TableRowAction } from '../types/components/ui/DataTable';
 
 const props = defineProps<ContractFilesProps>();
 const auth = useAuthStore();
@@ -107,12 +108,17 @@ async function download(file: ContractFile) {
   }
 }
 
+function fileMenu(row: ContractFileRow): TableRowAction[] {
+  return [{ value: 'download', label: 'Скачать', icon: IconDownload, run: () => download(row) }];
+}
+
 onMounted(load);
 onBeforeUnmount(() => controller?.abort());
 defineExpose({ saving });
 
 const createAction = computed<TableCreateAction | undefined>(() => canManage.value ? {
   label: 'Добавить файлы договора',
+  mobileText: 'Файл',
   text: 'Добавить файлы',
   variant: 'secondary',
   run: chooseFiles,
@@ -149,19 +155,16 @@ const createAction = computed<TableCreateAction | undefined>(() => canManage.val
     @deleted="load"
     :rows="rows"
     :columns="columns"
+    :row-menu="fileMenu"
     caption="Файлы договора"
     :loading="loading"
     :error="!!error"
     empty-text="Файлы пока не прикреплены."
   >
     <template #cell="{ row, column }">
-      <a
-        v-if="column.key === 'name'"
-        :href="'/api/contract-files/' + row.id"
-        @click.prevent="download(row)"
-      >
+      <template v-if="column.key === 'name'">
         {{ row.name }}
-      </a>
+      </template>
       <template v-else>
         {{ row.sizeLabel }}
       </template>

@@ -1,6 +1,7 @@
 <script setup lang="ts" generic="T extends string">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { CSSProperties } from 'vue';
+import { IconDotsVertical } from '@tabler/icons-vue';
 import type { ActionMenuProps } from '../../types/components/ui/ActionMenu';
 
 const props = defineProps<ActionMenuProps<T>>();
@@ -10,7 +11,8 @@ const trigger = ref<HTMLButtonElement | null>(null);
 const open = ref(false);
 const menu = ref<HTMLElement | null>(null);
 const menuStyle = ref<CSSProperties>();
-const triggerClass = computed(() => 'btn-' + props.variant);
+const menuTarget = ref<HTMLElement | string>('body');
+const triggerClass = computed(() => ['btn-' + props.variant, props.iconOnly ? 'btn-icon' : 'dropdown-toggle']);
 const menuItems = computed(() =>
   props.items.map((item) => ({
     ...item,
@@ -18,37 +20,62 @@ const menuItems = computed(() =>
   })),
 );
 const enabledMenuItem = '[role="menuitem"]:not(:disabled)';
+const inactive = computed(() => props.disabled || !props.items.some((item) => !item.disabled));
+
+watch(inactive, (value) => {
+  if (value) open.value = false;
+});
+
+function floatingPosition(anchor: DOMRect, bounds: DOMRect): CSSProperties {
+  const edge = 8;
+  const base = { position: 'fixed', bottom: 'auto', zIndex: 1080 } as const;
+
+  if (props.anchorBelow) {
+    const width = Math.max(0, anchor.right - edge);
+    const height = Math.max(0, document.documentElement.clientHeight - anchor.bottom);
+
+    return {
+      ...base,
+      top: anchor.bottom + 'px',
+      left: 'auto',
+      right: document.documentElement.clientWidth - anchor.right + 'px',
+      margin: 0,
+      minWidth: `min(var(--tblr-dropdown-min-width), ${width}px)`,
+      maxWidth: width + 'px',
+      maxHeight: height + 'px',
+      overflow: 'auto',
+    };
+  }
+
+  const gap = 4;
+  const top =
+    anchor.bottom + bounds.height + gap <= window.innerHeight
+      ? anchor.bottom + gap
+      : Math.max(edge, anchor.top - bounds.height - gap);
+
+  return {
+    ...base,
+    top: top + 'px',
+    left: Math.max(edge, Math.min(anchor.right - bounds.width, window.innerWidth - bounds.width - edge)) + 'px',
+    right: 'auto',
+  };
+}
 
 async function toggle() {
-  if (props.disabled) return;
+  if (inactive.value) return;
 
   open.value = !open.value;
 
   if (open.value) {
+    if (props.floating) menuTarget.value = root.value?.closest('dialog') ?? 'body';
+
     await nextTick();
 
     if (props.floating && trigger.value && menu.value) {
-      const anchor = trigger.value.getBoundingClientRect();
-      const bounds = menu.value.getBoundingClientRect();
-      const gap = 4;
-      const edge = 8;
-      const top =
-        anchor.bottom + bounds.height + gap <= window.innerHeight
-          ? anchor.bottom + gap
-          : Math.max(edge, anchor.top - bounds.height - gap);
-
-      menuStyle.value = {
-        position: 'fixed',
-        top: top + 'px',
-        left:
-          Math.max(
-            edge,
-            Math.min(anchor.right - bounds.width, window.innerWidth - bounds.width - edge),
-          ) + 'px',
-        right: 'auto',
-        bottom: 'auto',
-        zIndex: 1080,
-      };
+      menuStyle.value = floatingPosition(
+        trigger.value.getBoundingClientRect(),
+        menu.value.getBoundingClientRect(),
+      );
 
       await nextTick();
     }
@@ -69,7 +96,7 @@ function closeOutside(event: PointerEvent) {
 function select(value: T) {
   const item = props.items.find((candidate) => candidate.value === value);
 
-  if (props.disabled || !item || item.disabled) return;
+  if (inactive.value || !item || item.disabled) return;
 
   open.value = false;
   trigger.value?.focus();
@@ -116,11 +143,15 @@ function closeOnMove(event: Event) {
 }
 
 onMounted(() => {
+  if (typeof window === 'undefined') return;
+
   document.addEventListener('pointerdown', closeOutside);
   window.addEventListener('scroll', closeOnMove, true);
   window.addEventListener('resize', closeOnMove);
 });
 onBeforeUnmount(() => {
+  if (typeof window === 'undefined') return;
+
   document.removeEventListener('pointerdown', closeOutside);
   window.removeEventListener('scroll', closeOnMove, true);
   window.removeEventListener('resize', closeOnMove);
@@ -136,24 +167,34 @@ onBeforeUnmount(() => {
     <button
       ref="trigger"
       type="button"
-      class="btn dropdown-toggle"
+      class="btn"
       :class="triggerClass"
       :title="title ?? label"
-      :disabled="disabled"
+      :aria-label="label"
+      :disabled="inactive"
       :aria-expanded="open"
       aria-haspopup="menu"
       @click="toggle"
     >
-      {{ label }}
+      <IconDotsVertical
+        v-if="iconOnly"
+        :size="28"
+        :stroke-width="2.5"
+        aria-hidden="true"
+      />
+      <template v-else>
+        {{ label }}
+      </template>
     </button>
     <Teleport
-      to="body"
+      v-if="open"
+      :to="menuTarget"
       :disabled="!floating"
     >
       <div
         ref="menu"
-        v-if="open"
         class="dropdown-menu dropdown-menu-end show"
+        :class="{ 'dropdown-menu-anchored': anchorBelow }"
         :style="menuStyle"
         role="menu"
         :aria-label="label"
@@ -190,3 +231,14 @@ onBeforeUnmount(() => {
     </Teleport>
   </div>
 </template>
+
+<style scoped>
+.dropdown-menu-anchored .dropdown-item {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.btn-icon {
+  min-block-size: 3rem;
+}
+</style>

@@ -1,19 +1,18 @@
 <script setup lang="ts">
 import { providerContractExpiry } from '../use/providerContractExpiry';
-import { computed, ref } from 'vue';
+import { computed } from 'vue';
 import Badge from './ui/Badge.vue';
 import DetailsGrid from './ui/DetailsGrid.vue';
-import MeterDetailsModal from './MeterDetailsModal.vue';
+import EntityPreviewBadge from './ui/EntityPreviewBadge.vue';
 import {
   unityProviderContractStatusLabels,
   unityProviderContractStatusColors,
 } from '../store/unityProviderContracts';
-import { meterReadingDate } from '../use/meterReading';
+import { formatDate } from '../use/dateFormat';
 import type { UnityProviderContractDetailsProps } from '../types/components/ContractDetails';
 import type { DetailField } from '../types/components/ui/DetailsGrid';
 
 const props = defineProps<UnityProviderContractDetailsProps>();
-const meterId = ref<number | null>(null);
 const status = computed(() => unityProviderContractStatusLabels[props.contract.status]);
 const statusColor = computed(() => unityProviderContractStatusColors[props.contract.status]);
 const fields = computed<DetailField[]>(() => [
@@ -30,7 +29,7 @@ const fields = computed<DetailField[]>(() => [
   { label: 'Номер', value: props.contract.contractNum ?? '—' },
   {
     label: 'Дата договора',
-    value: props.contract.contractDate ? meterReadingDate(props.contract.contractDate) : '—',
+    value: props.contract.contractDate ? formatDate(props.contract.contractDate) : '—',
   },
   { label: 'Дата окончания', value: providerContractExpiry(props.contract.expiryDate) },
   {
@@ -52,15 +51,14 @@ const fields = computed<DetailField[]>(() => [
     Счетчики
   </h3>
   <div class="d-flex flex-wrap gap-2">
-    <Badge
+    <EntityPreviewBadge
       v-for="meter in contract.meters"
       :key="meter.id"
-      action
+      :to="'/meters/' + meter.id"
       wrap
-      @click="meterId = meter.id"
     >
       {{ meter.name }}
-    </Badge>
+    </EntityPreviewBadge>
     <p
       v-if="!contract.meters.length"
       class="text-secondary mb-0"
@@ -68,9 +66,4 @@ const fields = computed<DetailField[]>(() => [
       Нет счетчиков
     </p>
   </div>
-  <MeterDetailsModal
-    v-if="meterId !== null"
-    :meter-id="meterId"
-    @close="meterId = null"
-  />
 </template>

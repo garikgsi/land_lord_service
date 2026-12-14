@@ -3,16 +3,16 @@ import ReportNotice from '../components/ui/ReportNotice.vue';
 import { useServerTableSort } from '../use/tableSort';
 import useCreateNavigation from '../use/createNavigation';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import EntityPreviewBadge from './ui/EntityPreviewBadge.vue';
 import Badge from './ui/Badge.vue';
 import DataTable from './ui/DataTable.vue';
 import ActionMenu from './ui/ActionMenu.vue';
 import MeterDetachModal from './MeterDetachModal.vue';
-import MeterDetailsModal from './MeterDetailsModal.vue';
 import MeterReadingCreateModal from './MeterReadingCreateModal.vue';
 import { useAuthStore } from '../store/auth';
 import { useServiceSettingsStore } from '../store/serviceSettings';
 import useApi from '../use/api';
-import { meterReadingDate } from '../use/meterReading';
+import { formatDate } from '../use/dateFormat';
 import type {
   ContractMetersProps,
   ContractMeterRow,
@@ -35,7 +35,6 @@ const page = ref(1);
 const { sortQuery, changeSort } = useServerTableSort(() => changePage(1));
 const loading = ref(false);
 const error = ref('');
-const selectedMeterId = ref<number | null>(null);
 const readingMeter = ref<Meter | null>(null);
 const readingModal = ref<Pick<FormState, 'saving'> | null>(null);
 const detachMeter = ref<Meter | null>(null);
@@ -48,8 +47,8 @@ const actions = computed<ActionMenuItem<ContractMeterAction>[]>(() => [
 const rows = computed<ContractMeterRow[]>(() =>
   items.value.map((meter) => ({
     ...meter,
-    verificationLabel: meterReadingDate(meter.nextVerificationDate),
-    readingLabel: meter.nextReadingDueDate ? meterReadingDate(meter.nextReadingDueDate) : '—',
+    verificationLabel: formatDate(meter.nextVerificationDate),
+    readingLabel: meter.nextReadingDueDate ? formatDate(meter.nextReadingDueDate) : '—',
     badgeColor:
       meter.verificationExpired || (settings.meterReadingsEnabled && meter.readingAttention)
         ? 'orange'
@@ -144,7 +143,9 @@ onBeforeUnmount(() => controller?.abort());
 defineExpose({ saving });
 
 const createAction = computed<TableCreateAction | undefined>(() => auth.canInstallMeters ? {
-  label: 'Добавить счётчик к договору',
+  label: 'Добавить счетчик',
+  mobileText: 'Счетчик',
+  text: 'Счетчик',
   to: createRoute.value,
   variant: 'secondary',
 } : undefined);
@@ -159,6 +160,7 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canInsta
     @action="load"
   />
   <DataTable
+    mobile-list
     :create-action="createAction"
     :rows="rows"
     :columns="columns"
@@ -172,14 +174,52 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canInsta
     @page-change="changePage"
     @sort-change="changeSort"
   >
-    <template
-      v-if="actions.length"
-      #rowActions="{ row }"
-    >
+    <template #mobileTitle="{ row }">
+      <EntityPreviewBadge
+        class="mb-1"
+        :to="'/meters/' + row.id"
+        :color="row.badgeColor"
+        wrap
+      >
+        {{ row.name }}
+      </EntityPreviewBadge>
+    </template>
+    <template #mobileMeta="{ row }">
+      <Badge
+        v-if="row.utility.unit"
+        size="small"
+        class="list-item-meta-badge flex-shrink-0"
+        wrap
+      >
+        {{ row.utility.unit }}
+      </Badge>
+    </template>
+    <template #mobileDetails="{ row }">
+      <div>
+        {{ row.utility.name }}<template v-if="row.serialNumber">
+          · № {{ row.serialNumber }}
+        </template>
+      </div>
+      <div>
+        <span :class="{ 'text-danger': row.verificationExpired }">
+          Очередная поверка:
+        </span>
+        <span class="fw-bold text-blue text-nowrap">
+          {{ row.verificationLabel }}<template v-if="row.verificationLabel !== '—'">
+            г.
+          </template>
+        </span>
+      </div>
+      <div v-if="settings.meterReadingsEnabled && row.nextReadingDueDate">
+        Снять показания до {{ row.readingLabel }}
+      </div>
+    </template>
+    <template #rowActions="{ row }">
       <ActionMenu
         label="Действия"
         title="Открыть действия с этим счётчиком"
-        variant="outline-secondary"
+        variant="ghost-secondary"
+        icon-only
         :items="actions"
         floating
         :disabled="saving || loading"
@@ -191,25 +231,19 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canInsta
         v-if="column.key === 'name'"
         class="d-flex align-items-center flex-wrap gap-1"
       >
-        <Badge
-          action
+        <EntityPreviewBadge
+          :to="'/meters/' + row.id"
           :color="row.badgeColor"
           wrap
-          @click="selectedMeterId = row.id"
         >
           {{ row.name }}
-        </Badge>
+        </EntityPreviewBadge>
       </div>
       <template v-else>
         {{ column.value?.(row) }}
       </template>
     </template>
   </DataTable>
-  <MeterDetailsModal
-    v-if="selectedMeterId !== null"
-    :meter-id="selectedMeterId"
-    @close="selectedMeterId = null"
-  />
   <MeterReadingCreateModal
     v-if="auth.canEditMeterReadings && readingMeter"
     ref="readingModal"

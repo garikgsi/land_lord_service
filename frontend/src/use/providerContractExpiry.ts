@@ -1,5 +1,5 @@
-import { meterReadingDate } from './meterReading.ts';
+import { formatDate } from './dateFormat.ts';
 
 export function providerContractExpiry(date: string | null): string {
-  return date ? meterReadingDate(date) : 'Бессрочный';
+  return date ? formatDate(date) : 'Бессрочный';
 }

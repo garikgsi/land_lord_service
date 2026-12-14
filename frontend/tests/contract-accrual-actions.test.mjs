@@ -239,7 +239,7 @@ test('accrual modals show the expected colors, amounts and bulk payment confirma
   }
 });
 
-test('payments list shows authors and amounts by date and offers trash only for authorized payments', async () => {
+test('payments list shows authors and amounts by date and disables unauthorized payment menus', async () => {
   const server = await createServer({ server: { middlewareMode: true }, logLevel: 'error' });
 
   try {
@@ -271,8 +271,11 @@ test('payments list shows authors and amounts by date and offers trash only for 
     assert.match(items[0], /list-group-item-description">\s*1\u00a0000,05(?:&nbsp;|\u00a0)руб\.\s*<\/div>/);
     assert.match(items[1], /Внес Анна Петрова\s*<time class="text-nowrap" datetime="2026-12-01">/);
     assert.match(items[1], /list-group-item-description">\s*2\u00a0500,25(?:&nbsp;|\u00a0)руб\.\s*<\/div>/);
-    assert.doesNotMatch(items[0], /Удалить оплату/);
-    assert.match(items[1], /aria-label="Удалить оплату от 01\.12\.2026/);
+    assert.match(items[0], /aria-label="Действия с оплатой от 02\.12\.2026[^"]*" disabled/);
+    assert.match(items[0], /tabler-icon-dots-vertical/);
+    assert.doesNotMatch(items[1], /<button[^>]*\sdisabled(?=\s|>)/);
+    assert.match(items[1], /aria-label="Действия с оплатой от 01\.12\.2026/);
+    assert.match(items[1], /tabler-icon-dots-vertical/);
   } finally {
     await server.close();
   }

@@ -119,8 +119,10 @@ final class ContractInterventionTest extends WebTestCase
             $xml->registerNamespace('s', 'http://schemas.openxmlformats.org/spreadsheetml/2006/main');
             self::assertSame(24.0, $xml->evaluate('count(//s:row)'));
             self::assertSame('Дата вмешательства', $xml->evaluate('string(//s:c[@r="A1"]//s:t)'));
-            self::assertSame($today->format('d.m.Y'), $xml->evaluate('string(//s:c[@r="A2"]//s:t)'));
-            self::assertSame($today->modify('+45 days')->format('d.m.Y'), $xml->evaluate('string(//s:c[@r="A24"]//s:t)'));
+            $epoch = new \DateTimeImmutable('1899-12-30', $today->getTimezone());
+            self::assertSame('n', $xml->evaluate('string(//s:c[@r="A2"]/@t)'));
+            self::assertSame($epoch->diff($today)->format('%a'), $xml->evaluate('string(//s:c[@r="A2"]/s:v)'));
+            self::assertSame($epoch->diff($today->modify('+45 days'))->format('%a'), $xml->evaluate('string(//s:c[@r="A24"]/s:v)'));
             self::assertSame("=45\nКоммуналка", $xml->evaluate('string(//s:c[@r="C24"]//s:t)'));
             self::assertSame('Поставщик & партнёры', $xml->evaluate('string(//s:c[@r="F24"]//s:t)'));
             self::assertSame(0.0, $xml->evaluate('count(//s:f)'));
@@ -142,7 +144,8 @@ final class ContractInterventionTest extends WebTestCase
             self::assertSame(24.0, $xml->evaluate('count(//s:row)'));
             self::assertSame(2.0, $xml->evaluate('count(//s:row[@r="1"]/s:c)'));
             self::assertSame('Арендатор / поставщик', $xml->evaluate('string(//s:c[@r="B1"]//s:t)'));
-            self::assertSame($today->modify('+45 days')->format('d.m.Y'), $xml->evaluate('string(//s:c[@r="A2"]//s:t)'));
+            self::assertSame('n', $xml->evaluate('string(//s:c[@r="A2"]/@t)'));
+            self::assertSame($epoch->diff($today->modify('+45 days'))->format('%a'), $xml->evaluate('string(//s:c[@r="A2"]/s:v)'));
         } finally {
             unlink($file);
         }

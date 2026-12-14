@@ -3,7 +3,9 @@ import type { Contract } from '../models/Contract';
 
 export interface ContractTableProps {
   items: Contract[];
+  mobileList?: boolean;
   createAction?: TableCreateAction;
+  showFilterReset?: boolean;
   total?: number;
   page?: number;
   loading?: boolean;

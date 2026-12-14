@@ -32,6 +32,7 @@ final class ContractAccrualController extends AbstractController
         description: 'По умолчанию показаны начисления за все месяцы от новых к старым. Фильтры применяются до пагинации. Ответ содержит непогашенный остаток и активные платежи. Для черновика доступны начисления по договорным каникулам. Итог начисления учитывает последнюю корректировку. Доступные операции возвращаются для текущего пользователя.',
         summary: 'Начисления по договору аренды',
     )]
+    #[OA\Parameter(name: 'accrualId', description: 'Показать одно начисление указанного договора', in: 'query', schema: new OA\Schema(type: 'integer', minimum: 1))]
     #[OA\Parameter(name: 'periodMonth', description: 'Первое число выбранного месяца начисления. Без параметра доступны все периоды.', in: 'query', schema: new OA\Schema(type: 'string', format: 'date'))]
     #[OA\Parameter(name: 'accrualType', description: 'Показать начисления выбранного типа', in: 'query', schema: new OA\Schema(ref: '#/components/schemas/ContractAccrualType'))]
     #[OA\Parameter(name: 'sort', description: 'Столбец сортировки с необязательным префиксом «-» для убывания. Для сортировки по типу используйте accrualType, по долгу — remainingAmount. Коммунальные начисления при сортировке по долгу идут после денежных.', in: 'query', schema: new OA\Schema(type: 'string'))]

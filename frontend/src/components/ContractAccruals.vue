@@ -1,20 +1,26 @@
 <script setup lang="ts">
+import { formatDate } from '../use/dateFormat';
 import ReportNotice from '../components/ui/ReportNotice.vue';
 import { showNotice } from '../use/notice';
 import { useServerTableSort } from '../use/tableSort';
+import useCreateNavigation from '../use/createNavigation';
 import { IconAlertTriangle, IconCircleCheck, IconPlus } from '@tabler/icons-vue';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import ActionMenu from './ui/ActionMenu.vue';
 import Badge from './ui/Badge.vue';
+import EntityPreviewBadge from './ui/EntityPreviewBadge.vue';
 import { contractAccrualTypeLabels } from '../store/contracts';
 import ContractAccrualActionModal from './ContractAccrualActionModal.vue';
 import ContractAccrualPaymentsModal from './ContractAccrualPaymentsModal.vue';
 import ConfirmModal from './ui/ConfirmModal.vue';
+import DataListItem from './ui/DataListItem.vue';
 import DataTable from './ui/DataTable.vue';
+import MobileReportTotals from './ui/MobileReportTotals.vue';
 import TableMoney from './ui/TableMoney.vue';
 import TableMoneyWithDetails from './ui/TableMoneyWithDetails.vue';
 import FormModal from './ui/FormModal.vue';
 import ContractAccrualFilters from './ContractAccrualFilters.vue';
+import ContractAccrualListItem from './ContractAccrualListItem.vue';
 import useApi, { ApiError } from '../use/api';
 import useEvent from '../use/event';
 import { contractAccrualMenuItems } from '../use/contractAccrualActions';
@@ -33,6 +39,8 @@ import { DATA_SAVED_MESSAGE } from '../messages';
 
 const props = defineProps<{
   contractId?: number;
+  accrualId?: string;
+  mobileList?: boolean;
   monthlyPayment?: string;
   draft?: boolean;
   caption?: string;
@@ -46,6 +54,7 @@ const emit = defineEmits<{
   summaryFiltersChange: [query: string];
 }>();
 const { api, errorText } = useApi();
+const { fromTable } = useCreateNavigation();
 const events = useEvent();
 const eventSource = Symbol();
 const rows = ref<ContractAccrual[]>([]);
@@ -100,6 +109,8 @@ const path = computed(() => {
 const caption = computed(() => {
   if (props.accrualReport) return 'Отчет по начислениям';
 
+  if (props.accrualId) return 'Начисление';
+
   return props.caption ?? (registry.value ? 'Начисления' : 'Начисления и оплата');
 });
 const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Moscow' }).format(new Date());
@@ -128,10 +139,13 @@ const filtersChanged = computed(() =>
   objectId.value !== null,
 );
 
-const emptyText = computed(() => contract.value && filtersChanged.value
-  ? 'По выбранным фильтрам начислений нет.'
-  : 'Начислений пока нет.',
-);
+const emptyText = computed(() => {
+  if (props.accrualId) return 'Начисление не найдено.';
+
+  return contract.value && filtersChanged.value
+    ? 'По выбранным фильтрам начислений нет.'
+    : 'Начислений пока нет.';
+});
 
 function resetFilters() {
   activeOnly.value = true;
@@ -146,6 +160,12 @@ function resetFilters() {
 
 const filterParams = computed(() => {
   const params = new URLSearchParams();
+
+  if (props.accrualId) {
+    params.set('accrualId', props.accrualId);
+
+    return params;
+  }
 
   if (periodMonth.value) params.set('periodMonth', periodMonth.value);
 
@@ -184,7 +204,9 @@ const exportEndpoint = computed(() => {
 
   if (visibleExportColumns.value) params.set('columns', visibleExportColumns.value.join(','));
 
-  return '/api/accruals/export?' + params;
+  const path = props.debtReport ? '/api/accruals/debts/export' : '/api/accruals/export';
+
+  return path + '?' + params;
 });
 
 function updateExportColumns(keys: string[]) {
@@ -197,12 +219,6 @@ const monthlyPaymentLabel = computed(
   () => 'Ежемесячный платёж ' + rate.format((props.monthlyPayment ?? '0') as `${number}`) + ' руб.',
 );
 const month = new Intl.DateTimeFormat('ru-RU', { month: 'long', timeZone: 'UTC' });
-const date = new Intl.DateTimeFormat('ru-RU', {
-  day: '2-digit',
-  month: '2-digit',
-  year: 'numeric',
-  timeZone: 'UTC',
-});
 const percent = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 });
 const utilityDebt = {
   unpaid: { label: 'Да', color: 'red' },
@@ -252,16 +268,26 @@ const reportColumns: TableColumn<ContractAccrualReportRow>[] = [
 
 type ReportAction = ContractAccrualAction | 'add';
 const utilityAccrualBadges = {
-  accrued: { text: 'Да', color: 'green' },
-  missing: { text: 'нет', color: 'red' },
-  notRequired: { text: 'не требуется', color: 'secondary' },
-  cancelled: { text: 'не начислять', color: 'blue' },
+  accrued: { text: 'Да', mobileText: 'Начислено', color: 'green' },
+  missing: { text: 'нет', mobileText: 'Не начислено', color: 'red' },
+  notRequired: { text: 'не требуется', mobileText: 'Не требуется', color: 'secondary' },
+  cancelled: { text: 'не начислять', mobileText: 'Не начислять', color: 'blue' },
 } as const;
-const reportTableRows = computed(() => reportRows.value.map((row) => ({
-  ...row,
-  actions: reportMenuItems(row),
-  utilityBadge: reportUtilityBadge(row),
-})));
+const reportTableRows = computed(() => reportRows.value.map((row) => {
+  const rentMatchesContract = !!row.rent && compareDecimal(row.rent.amount, row.contractAmount) === 0;
+  const rentAmountClass = row.rent && row.rentBelowMonthlyPayment && compareDecimal(row.rent.amount, '0') >= 0
+    ? 'text-orange fw-semibold'
+    : undefined;
+
+  return {
+    ...row,
+    actions: reportMenuItems(row),
+    utilityBadge: reportUtilityBadge(row),
+    rentMatchesContract,
+    rentAmountClass,
+    mobileRentAmountClass: rentMatchesContract ? 'text-green' : rentAmountClass,
+  };
+}));
 const reportSummary = computed(() => {
   const totals = reportTotals.value;
 
@@ -313,7 +339,7 @@ function discountDetails(discount: ContractAccrual['discount']): string {
 function paymentDetails(row: ContractAccrual): string {
   if (row.payment?.fullyPaid) return 'Полностью';
 
-  return [...new Set(row.payments.map((payment) => date.format(new Date(payment.date))))].join(', ');
+  return [...new Set(row.payments.map((payment) => formatDate(payment.date)))].join(', ');
 }
 
 function refreshPaymentPermissions() {
@@ -344,6 +370,10 @@ function menuItems(row: ContractAccrual) {
   );
 }
 
+function accrualRowMenu(row: ContractAccrual) {
+  return hasActions.value ? menuItems(row) : [];
+}
+
 function reportUtilityBadge(row: ContractAccrualReportRow) {
   if (!row.utility) {
     return row.utilityRequired ? utilityAccrualBadges.missing : utilityAccrualBadges.notRequired;
@@ -352,6 +382,12 @@ function reportUtilityBadge(row: ContractAccrualReportRow) {
   return row.utility.utility.status === 'cancelled'
     ? utilityAccrualBadges.cancelled
     : utilityAccrualBadges.accrued;
+}
+
+function listAccrualRoute(row: ContractAccrual) {
+  return props.debtReport
+    ? fromTable('/contracts/' + row.contract.id + '/accruals/' + row.id)
+    : undefined;
 }
 
 function reportContractRoute(row: ContractAccrualReportRow) {
@@ -672,8 +708,9 @@ onBeforeUnmount(() => {
   clearTimeout(expiryTimer);
 });
 
-const createAction = computed<TableCreateAction | undefined>(() => !registry.value && canAddAccrual.value ? {
+const createAction = computed<TableCreateAction | undefined>(() => !props.accrualId && !registry.value && canAddAccrual.value ? {
   label: 'Добавить начисление',
+  mobileText: 'Начисление',
   text: 'Добавить начисление',
   variant: 'secondary',
   run: openAddAccrual,
@@ -684,7 +721,9 @@ const tableActions = computed<TableAction[]>(() => registry.value ? [
     id: 'excel',
     type: 'export',
     endpoint: exportEndpoint.value,
-    filename: 'accruals.xlsx',
+    filename: props.debtReport ? 'debts.xlsx' : 'accruals.xlsx',
+    label: props.mobileList && !props.debtReport ? 'Excel' : undefined,
+    mobileLabel: props.mobileList && props.debtReport ? 'Excel' : undefined,
     disabled: loading.value || visibleExportColumns.value?.length === 0,
   },
 ] : []);
@@ -712,6 +751,9 @@ const tableActions = computed<TableAction[]>(() => registry.value ? [
     :loading="loading"
     :error="!!error"
     :caption="caption"
+    :show-filter-reset="filtersChanged"
+    @reset-filters="resetFilters"
+    filter-reset-label="Очистить фильтры"
     empty-text=""
     server-sorting
     @page-change="load"
@@ -725,11 +767,9 @@ const tableActions = computed<TableAction[]>(() => registry.value ? [
         v-model:object-id="objectId"
         :periods="periods"
         :period-label="period"
-        :changed="filtersChanged"
         report
-        @reset="resetFilters"
       >
-        <div class="col-12 col-lg-3">
+        <div>
           <label class="form-check form-switch">
             <input
               v-model="noAccruals"
@@ -742,7 +782,7 @@ const tableActions = computed<TableAction[]>(() => registry.value ? [
             </span>
           </label>
         </div>
-        <div class="col-12 col-lg-3">
+        <div>
           <label class="form-check form-switch">
             <input
               v-model="discountOnly"
@@ -757,14 +797,111 @@ const tableActions = computed<TableAction[]>(() => registry.value ? [
         </div>
       </ContractAccrualFilters>
     </template>
+    <template
+      v-if="mobileList"
+      #mobile="{ rows: items }"
+    >
+      <ul
+        class="list-group list-group-flush list-group-sm"
+        :aria-label="caption"
+        :aria-busy="loading"
+      >
+        <DataListItem
+          v-for="row in items"
+          :key="row.id"
+          :title="row.renterName"
+          :to="reportContractRoute(row)"
+        >
+          <template #meta>
+            <EntityPreviewBadge
+              :to="reportContractRoute(row)"
+              size="small"
+              class="list-item-meta-badge flex-shrink-0"
+              wrap
+            >
+              {{ row.contractNum }}
+            </EntityPreviewBadge>
+          </template>
+          <div class="small text-blue">
+            {{ period(row.periodMonth) }}
+          </div>
+          <div
+            v-if="row.rent"
+            class="small text-break"
+          >
+            <span class="text-secondary">
+              Аренда
+            </span>
+            <span :class="row.mobileRentAmountClass">
+              <TableMoney :amount="row.rent.amount" />
+              <template v-if="row.rentMatchesContract">
+                руб.
+              </template>
+            </span>
+            <template v-if="!row.rentMatchesContract">
+              из <TableMoney :amount="row.contractAmount" /> руб.
+            </template>
+          </div>
+          <div class="accrual-report-statuses small">
+            <template v-if="!row.rent">
+              <span class="text-secondary">
+                Аренда:
+              </span>
+              <Badge
+                size="small"
+                color="red"
+                wrap
+              >
+                Не начислена
+              </Badge>
+            </template>
+            <span class="text-secondary">
+              Коммуналка:
+            </span>
+            <Badge
+              size="small"
+              :color="row.utilityBadge.color"
+              wrap
+            >
+              {{ row.utilityBadge.mobileText }}
+            </Badge>
+          </div>
+          <template #actions>
+            <ActionMenu
+              label="Действия"
+              title="Открыть действия по начислениям для этого договора"
+              variant="ghost-secondary"
+              icon-only
+              :items="row.actions"
+              :disabled="loading || saving"
+              floating
+              @select="selectReportAction(row, $event)"
+            />
+          </template>
+        </DataListItem>
+      </ul>
+    </template>
+    <template
+      v-if="mobileList && reportSummary"
+      #mobileSummary
+    >
+      <MobileReportTotals
+        :label="reportSummary.label"
+        :fields="[
+          { label: 'По договорам', ...reportSummary.values.contractAmount },
+          { label: 'Начислено', ...reportSummary.values.rent },
+          reportSummary.action,
+        ]"
+      />
+    </template>
     <template #cell="{ row, column }">
-      <Badge
+      <EntityPreviewBadge
         v-if="column.key === 'contractNum'"
         :to="reportContractRoute(row)"
         wrap
       >
         {{ row.contractNum }}
-      </Badge>
+      </EntityPreviewBadge>
       <Badge
         v-else-if="column.key === 'utility'"
         :color="row.utilityBadge.color"
@@ -779,7 +916,7 @@ const tableActions = computed<TableAction[]>(() => registry.value ? [
         <TableMoney
           v-if="row.rent"
           :amount="row.rent.amount"
-          :class="{ 'text-orange fw-semibold': row.rentBelowMonthlyPayment && compareDecimal(row.rent.amount, '0') >= 0 }"
+          :class="row.rentAmountClass"
         />
         <template v-else>
           Не начислено
@@ -793,9 +930,10 @@ const tableActions = computed<TableAction[]>(() => registry.value ? [
       <ActionMenu
         label="Действие"
         title="Открыть действия по начислениям для этого договора"
-        variant="outline-secondary"
+        variant="ghost-secondary"
+        icon-only
         :items="row.actions"
-        :disabled="loading || saving || !row.actions.some((item) => !item.disabled)"
+        :disabled="loading || saving"
         floating
         @select="selectReportAction(row, $event)"
       />
@@ -814,20 +952,28 @@ const tableActions = computed<TableAction[]>(() => registry.value ? [
     :loading="loading"
     :error="!!error"
     :caption="caption"
+    :hide-heading="!!accrualId"
+    :hide-pagination="!!accrualId"
+    :show-filter-reset="filtersChanged"
+    @reset-filters="resetFilters"
+    filter-reset-label="Очистить фильтры"
     :empty-text="emptyText"
     @page-change="load"
     @sort-change="changeSort"
     @columns-change="updateExportColumns"
   >
     <template
-      v-if="!registry"
+      v-if="!registry && !accrualId"
       #header
     >
       <Badge wrap>
         {{ monthlyPaymentLabel }}
       </Badge>
     </template>
-    <template #filters>
+    <template
+      v-if="!accrualId"
+      #filters
+    >
       <ContractAccrualFilters
         v-if="registry"
         v-model:period-month="periodMonth"
@@ -836,10 +982,8 @@ const tableActions = computed<TableAction[]>(() => registry.value ? [
         v-model:object-id="objectId"
         :periods="periods"
         :period-label="period"
-        :changed="filtersChanged"
-        @reset="resetFilters"
       >
-        <div class="col-12 col-lg-3">
+        <div>
           <label class="form-check form-switch">
             <input
               v-model="activeOnly"
@@ -852,7 +996,7 @@ const tableActions = computed<TableAction[]>(() => registry.value ? [
             </span>
           </label>
         </div>
-        <div class="col-12 col-lg-3">
+        <div>
           <label class="form-check form-switch">
             <input
               v-model="unpaidOnly"
@@ -872,9 +1016,52 @@ const tableActions = computed<TableAction[]>(() => registry.value ? [
         v-model:accrual-type="accrualType"
         :periods="accruedPeriods"
         :period-label="period"
-        :changed="filtersChanged"
         contract
-        @reset="resetFilters"
+      />
+    </template>
+    <template
+      v-if="mobileList"
+      #mobile="{ rows: items }"
+    >
+      <ul
+        class="list-group list-group-flush list-group-sm"
+        :aria-label="caption"
+        :aria-busy="loading"
+      >
+        <ContractAccrualListItem
+          v-for="row in items"
+          :key="row.id"
+          :accrual="row"
+          :period="period(row.periodMonth)"
+          :to="listAccrualRoute(row)"
+          :within-contract="contract"
+        >
+          <template #actions>
+            <ActionMenu
+              label="Действия"
+              title="Открыть действия с начислением и его оплатой"
+              variant="ghost-secondary"
+              :items="accrualRowMenu(row)"
+              :disabled="loading || saving"
+              icon-only
+              floating
+              @select="selectAction(row, $event)"
+            />
+          </template>
+        </ContractAccrualListItem>
+      </ul>
+    </template>
+    <template
+      v-if="debtReport && mobileList && debtSummary"
+      #mobileSummary
+    >
+      <MobileReportTotals
+        :label="debtSummary.label"
+        :fields="[
+          { label: 'Начислено', ...debtSummary.values.amount },
+          { label: 'Оплачено', ...debtSummary.values.payment },
+          { label: 'Долг', ...debtSummary.values.remainingAmount },
+        ]"
       />
     </template>
     <template #cell="{ row, column }">
@@ -983,27 +1170,24 @@ const tableActions = computed<TableAction[]>(() => registry.value ? [
           :class="{ 'table-money-negative': debtReport && compareDecimal(row.remainingAmount, '0') > 0 }"
         />
       </template>
-      <Badge
+      <EntityPreviewBadge
         v-else-if="column.key === 'contract'"
         :to="{ path: '/contracts/' + row.contract.id, query: { tab: 'accruals' } }"
         wrap
       >
         {{ row.contract.contractNum }}
-      </Badge>
+      </EntityPreviewBadge>
       <template v-else>
         {{ column.value?.(row) }}
       </template>
     </template>
-    <template
-      v-if="hasActions"
-      #rowActions="{ row }"
-    >
+    <template #rowActions="{ row }">
       <ActionMenu
-        v-if="menuItems(row).length"
         label="Действия"
         title="Открыть действия с начислением и его оплатой"
-        variant="outline-secondary"
-        :items="menuItems(row)"
+        variant="ghost-secondary"
+        icon-only
+        :items="accrualRowMenu(row)"
         :disabled="loading || saving"
         floating
         @select="selectAction(row, $event)"
@@ -1093,3 +1277,14 @@ const tableActions = computed<TableAction[]>(() => registry.value ? [
     @close="paymentsAccrualId = null"
   />
 </template>
+
+<style scoped>
+.accrual-report-statuses {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: center;
+  justify-items: start;
+  gap: 4px 8px;
+  margin-block: 2px;
+}
+</style>

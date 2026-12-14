@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate } from '../use/dateFormat';
 import ReportNotice from '../components/ui/ReportNotice.vue';
 import { useServerTableSort } from '../use/tableSort';
 import useCreateNavigation from '../use/createNavigation';
@@ -7,7 +8,6 @@ import { computed, onMounted, ref } from 'vue';
 import DataTable from './ui/DataTable.vue';
 import useApi from '../use/api';
 import {
-  meterReadingDate,
   meterReadingMonth,
   meterReadingBadge,
   pendingMeterReadingBadge,
@@ -74,12 +74,12 @@ async function load() {
 
       return {
         id: row.id,
-        date: meterReadingDate(
+        date: formatDate(
           'meterReadingDate' in row ? row.meterReadingDate : row.verificationDate,
         ),
         nextVerification:
           'nextVerificationDate' in row && row.nextVerificationDate
-            ? meterReadingDate(row.nextVerificationDate)
+            ? formatDate(row.nextVerificationDate)
             : '—',
         previousValue: 'meterRead' in row ? (row.previousRead ?? '') : '',
         value: 'meterRead' in row ? row.meterRead : '',
@@ -88,7 +88,7 @@ async function load() {
         statusLabel: badge.label,
         statusColor: badge.color,
         deadlineLabel:
-          'meterRead' in row && row.readingDueDate ? meterReadingDate(row.readingDueDate) : '',
+          'meterRead' in row && row.readingDueDate ? formatDate(row.readingDueDate) : '',
       };
     });
     total.value = result.total;
@@ -110,8 +110,18 @@ const createAction = computed<TableCreateAction | undefined>(() => {
   if (!canAdd.value) return undefined;
 
   return isReadings.value
-    ? { label: 'Добавить показание счётчика', variant: 'secondary', run: () => emit('createReading') }
-    : { label: 'Добавить поверку счётчика', variant: 'secondary', to: fromTable(base.value + '/new') };
+    ? {
+        label: 'Добавить показание счётчика',
+        mobileText: 'Показание',
+        variant: 'secondary',
+        run: () => emit('createReading'),
+      }
+    : {
+        label: 'Добавить поверку счётчика',
+        mobileText: 'Поверка',
+        variant: 'secondary',
+        to: fromTable(base.value + '/new'),
+      };
 });
 </script>
 
@@ -124,6 +134,7 @@ const createAction = computed<TableCreateAction | undefined>(() => {
     @action="load"
   />
   <DataTable
+    :mobile-list="!isReadings"
     :create-action="createAction"
     :rows="rows"
     :columns="columns"
@@ -151,6 +162,12 @@ const createAction = computed<TableCreateAction | undefined>(() => {
       >
         {{ pendingBadge.label }}
       </Badge>
+    </template>
+    <template #mobileDetails="{ row }">
+      Следующая поверка:
+      <span :class="{ 'fw-bold text-blue': row.nextVerification !== '—' }">
+        {{ row.nextVerification }}
+      </span>
     </template>
     <template #cell="{ row, column }">
       <Badge

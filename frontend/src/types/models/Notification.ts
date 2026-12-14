@@ -17,5 +17,6 @@ export interface NotificationRow extends Notification {
   dateLabel: string;
   dueLabel: string;
   statusLabel: string;
+  statusColor: string;
   unread: boolean;
 }

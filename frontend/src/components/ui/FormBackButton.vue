@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { IconArrowLeft } from '@tabler/icons-vue';
 import { computed } from 'vue';
 import { RouterLink } from 'vue-router';
 import useCreateNavigation from '../../use/createNavigation';
@@ -13,8 +14,14 @@ const target = computed(() => returnTarget(props.to));
   <RouterLink
     :to="target"
     class="btn ms-auto"
+    :class="{ 'page-heading-back align-self-start flex-shrink-0 text-nowrap': header }"
     title="Вернуться к списку записей"
   >
+    <IconArrowLeft
+      v-if="header"
+      :size="18"
+      aria-hidden="true"
+    />
     К списку
   </RouterLink>
 </template>

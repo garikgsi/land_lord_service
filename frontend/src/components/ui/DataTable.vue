@@ -2,9 +2,13 @@
 import { computed, onMounted, shallowRef, ref } from 'vue';
 import { useAuthStore } from '../../store/auth';
 import { IconArrowsSort, IconPlus, IconRestore, IconSortAscending, IconSortDescending, IconTrash } from '@tabler/icons-vue';
+import ActionMenu from './ActionMenu.vue';
+import DataListItem from './DataListItem.vue';
 import Pagination from './Pagination.vue';
+import ReportNotice from './ReportNotice.vue';
 import DataTableColumns from './DataTableColumns.vue';
 import DataTableActions from './DataTableActions.vue';
+import DataTableFilterReset from './DataTableFilterReset.vue';
 import { sortTableRows } from '../../use/tableSort';
 import DeleteConfirmModal from './DeleteConfirmModal.vue';
 import useApi from '../../use/api';
@@ -15,6 +19,7 @@ import type {
   DataTableSlots,
   TableColumn,
   TableRecord,
+  TableRowAction,
   TableSort,
 } from '../../types/components/ui/DataTable';
 
@@ -24,11 +29,13 @@ const props = withDefaults(defineProps<DataTableProps<T>>(), {
   clientPagination: undefined,
   emptyText: 'Записи не найдены.',
   actions: () => [],
+  rowMenuLabel: 'Действия',
 });
 const showDeleted = defineModel<boolean>('showDeleted', { default: false });
 const auth = useAuthStore();
 const emit = defineEmits<{
   pageChange: [page: number];
+  resetFilters: [];
   deleted: [row: T];
   restored: [];
   visibilityChanged: [];
@@ -37,6 +44,8 @@ const emit = defineEmits<{
 }>();
 
 const slots = defineSlots<DataTableSlots<T>>();
+const usesMobileList = computed(() => props.mobileList || !!slots.mobile);
+const hasBuiltInRowMenu = computed(() => props.showRowMenu || !!props.deleteEndpoint || !!props.rowMenu);
 const router = useRouter();
 const { fromTable } = useCreateNavigation();
 const selected = shallowRef<T | null>(null);
@@ -48,14 +57,9 @@ const deletedRibbon = computed(() => showDeleted.value
   ? { color: 'bg-red', label: 'Скрыть удаленные' }
   : { color: 'bg-secondary', label: 'Показывать удаленные' },
 );
-const createButtonClass = computed(() => [
-  'btn-' + (props.createAction?.variant ?? 'primary'),
-  { 'list-add-button': !props.createAction?.text },
-]);
-const hasActions = computed(() => !!props.createAction || props.actions.length > 0);
+const createButtonClass = computed(() => 'btn-' + (props.createAction?.variant ?? 'primary'));
 const sort = ref<TableSort | null>(null);
 const hiddenColumns = ref<string[]>([...(props.initialHiddenColumns ?? [])]);
-const columnsHeadingKey = Symbol();
 const dataColumns = computed(() => props.columns.filter((column) => column.key !== 'actions'));
 const visibleColumns = computed(() => {
   const hidden = hiddenColumns.value;
@@ -109,6 +113,8 @@ const columnOptions = computed(() => {
     canHide: !visible.has(column.key) || visibleData > 1,
   }));
 });
+const hasPrimaryActions = computed(() => !!(props.showFilterReset || props.createAction || props.actions.length));
+const hasActions = computed(() => hasPrimaryActions.value || columnOptions.value.length > 0);
 const sortableColumns = computed(() => visibleColumns.value.filter(isSortable));
 const headers = computed(() => visibleColumns.value.map((column) => {
   const direction = sort.value?.key === column.key ? sort.value.direction : undefined;
@@ -123,11 +129,11 @@ const headers = computed(() => visibleColumns.value.map((column) => {
 }));
 
 function hasRowActions(): boolean {
-  return !!(props.deleteEndpoint || slots.rowActions);
+  return hasBuiltInRowMenu.value || !!slots.rowActions;
 }
 
 function headerCells() {
-  const cells = hasRowActions()
+  return hasRowActions()
     ? [...headers.value, {
         key: 'row-actions',
         column: { key: 'actions', label: 'Действия', class: 'w-1' },
@@ -136,12 +142,6 @@ function headerCells() {
         icon: undefined,
       } as const]
     : headers.value;
-
-  return cells.map((cell, index) => {
-    const showColumnMenu = index === cells.length - 1 && columnOptions.value.length > 0;
-
-    return { ...cell, key: showColumnMenu ? columnsHeadingKey : cell.key, showColumnMenu };
-  });
 }
 
 function columnCount(): number {
@@ -190,6 +190,7 @@ const visibleRows = computed(() => {
 
   return rows.slice((currentPage.value - 1) * props.pageSize, currentPage.value * props.pageSize);
 });
+const hasVisibleMobileList = computed(() => usesMobileList.value && visibleRows.value.length > 0);
 const selectedName = computed(() =>
   selected.value && 'name' in selected.value
     ? String(selected.value.name)
@@ -197,6 +198,43 @@ const selectedName = computed(() =>
       ? String(selected.value.contractNum)
       : String(selected.value?.id ?? ''),
 );
+
+function canDelete(row: T) {
+  return !row.isDeleted && !!props.deleteEndpoint && (!props.deleteAllowed || props.deleteAllowed(row));
+}
+
+function rowActions(row: T): TableRowAction[] {
+  const actions = [...(props.rowMenu?.(row) ?? [])];
+
+  if (row.isDeleted && canRestore.value) {
+    actions.push({
+      value: 'restore-record',
+      label: 'Восстановить',
+      icon: IconRestore,
+      disabled: restoring.value,
+      run: () => restore(row),
+    });
+  }
+
+  if (canDelete(row)) {
+    actions.push({
+      value: 'delete-record',
+      label: 'Удалить',
+      icon: IconTrash,
+      iconColor: 'danger',
+      disabled: deleting.value,
+      run: () => requestDelete(row),
+    });
+  }
+
+  return actions;
+}
+
+function selectRowAction(actions: readonly TableRowAction[], value: string) {
+  const action = actions.find((item) => item.value === value);
+
+  if (action && !props.loading && !action.disabled) void action.run();
+}
 
 function requestDelete(row: T) {
   selected.value = row;
@@ -234,6 +272,7 @@ const tableRows = computed(() =>
   visibleRows.value.map((record) => ({
     record,
     key: record.id,
+    actions: rowActions(record),
     clickable: !!(props.rowRoute || props.rowAction) && !props.loading && !record.isDeleted,
     tabIndex: (props.rowRoute || props.rowAction) && !props.loading && !record.isDeleted ? 0 : undefined,
     label:
@@ -242,6 +281,20 @@ const tableRows = computed(() =>
         : undefined,
   })),
 );
+
+const mobileRows = computed(() => {
+  const primaryColumn = dataColumns.value[0];
+
+  if (!props.mobileList || !primaryColumn) return [];
+
+  return tableRows.value.map((entry) => ({
+    ...entry,
+    title: props.mobileTitle?.(entry.record) ?? String(cellValue(entry.record, primaryColumn)),
+    titleClass: props.mobileTitleClass?.(entry.record),
+    to: entry.clickable && !props.rowAction && props.rowRoute ? fromTable(props.rowRoute(entry.record)) : undefined,
+    action: entry.clickable && props.rowAction ? () => openRow(entry.record) : undefined,
+  }));
+});
 
 function changePage(value: number) {
   if (props.loading || value < 1 || value > pages.value) return;
@@ -359,7 +412,10 @@ function rowKeydown(event: KeyboardEvent, row: T) {
   <div
     v-if="hasHeading() || $slots.filters || hasActions || canRestore"
     class="card-header data-table-header"
-    :class="{ 'data-table-header--restorable': canRestore }"
+    :class="{
+      'data-table-header--restorable': canRestore,
+      'd-none d-md-flex': usesMobileList && !hasPrimaryActions && !hasHeading() && !$slots.filters && !canRestore,
+    }"
   >
     <div
       v-if="hasHeading()"
@@ -385,51 +441,75 @@ function rowKeydown(event: KeyboardEvent, row: T) {
       <div
         v-if="hasActions"
         class="data-table-actions"
+        :class="{ 'd-none d-md-flex': usesMobileList && !hasPrimaryActions }"
       >
-        <RouterLink
-          v-if="createAction && 'to' in createAction"
-          :to="createAction.to"
-          class="btn"
-          :class="createButtonClass"
-          :aria-label="createAction.label"
-          :title="createAction.label"
-        >
-          <IconPlus
-            :size="18"
-            aria-hidden="true"
-          />
-          <span class="list-add-label">
-            Добавить
-          </span>
-        </RouterLink>
-        <button
-          v-else-if="createAction"
-          type="button"
-          class="btn"
-          :class="createButtonClass"
-          :aria-label="createAction.label"
-          :title="createAction.label"
-          :disabled="createAction.disabled"
-          @click="createAction.run()"
-        >
-          <IconPlus
-            :size="18"
-            aria-hidden="true"
-          />
-          <span v-if="createAction.text">
-            {{ createAction.text }}
-          </span>
-          <span
-            v-else
-            class="list-add-label"
+        <DataTableActions :actions="actions">
+          <template
+            v-if="showFilterReset || createAction"
+            #default
           >
-            Добавить
-          </span>
-        </button>
-        <DataTableActions
-          v-if="actions.length"
-          :actions="actions"
-        />
+            <DataTableFilterReset
+              v-if="showFilterReset"
+              :label="filterResetLabel"
+              @click="emit('resetFilters')"
+            />
+            <RouterLink
+              v-if="createAction && 'to' in createAction"
+              :to="createAction.to"
+              class="btn"
+              :class="createButtonClass"
+              :aria-label="createAction.label"
+              :title="createAction.label"
+            >
+              <IconPlus
+                :size="18"
+                aria-hidden="true"
+              />
+              <span class="d-md-none">
+                {{ createAction.mobileText }}
+              </span>
+              <span class="d-none d-md-inline">
+                {{ createAction.text ?? 'Добавить' }}
+              </span>
+            </RouterLink>
+            <button
+              v-else-if="createAction"
+              type="button"
+              class="btn"
+              :class="createButtonClass"
+              :aria-label="createAction.label"
+              :title="createAction.label"
+              :disabled="createAction.disabled"
+              @click="createAction.run()"
+            >
+              <IconPlus
+                :size="18"
+                aria-hidden="true"
+              />
+              <span class="d-md-none">
+                {{ createAction.mobileText }}
+              </span>
+              <span class="d-none d-md-inline">
+                {{ createAction.text ?? 'Добавить' }}
+              </span>
+            </button>
+          </template>
+          <template
+            v-if="columnOptions.length"
+            #columns
+          >
+            <DataTableColumns
+              :class="{ 'd-none d-md-block': usesMobileList }"
+              :columns="columnOptions"
+              :sortable-columns="sortableColumns"
+              :sort="sort"
+              :busy="loading"
+              @toggle="toggleColumn"
+              @reset="updateColumns([])"
+              @sort="updateSort"
+            />
+          </template>
+        </DataTableActions>
       </div>
     </div>
     <button
@@ -458,10 +538,95 @@ function rowKeydown(event: KeyboardEvent, row: T) {
     v-if="restoreError"
     :message="restoreError"
   />
-  <div class="table-responsive data-table-container">
+  <div
+    v-if="hasVisibleMobileList"
+    class="d-md-none"
+  >
+    <slot
+      v-if="$slots.mobile"
+      name="mobile"
+      :rows="visibleRows"
+    />
+    <template v-else>
+      <ul
+        class="list-group list-group-flush list-group-sm"
+        :aria-label="caption"
+        :aria-busy="loading"
+      >
+        <DataListItem
+          v-for="entry in mobileRows"
+          :key="entry.record.id"
+          :title="entry.title"
+          :title-class="entry.titleClass"
+          :to="entry.to"
+          :action="entry.action"
+          :action-label="entry.label"
+          :deleted="entry.record.isDeleted"
+        >
+          <template
+            v-if="$slots.mobileTitle"
+            #title
+          >
+            <slot
+              name="mobileTitle"
+              :row="entry.record"
+            />
+          </template>
+          <template
+            v-if="$slots.mobileMeta"
+            #meta
+          >
+            <slot
+              name="mobileMeta"
+              :row="entry.record"
+            />
+          </template>
+          <div
+            v-if="$slots.mobileDetails"
+            class="list-group-item-description small text-wrap text-break"
+          >
+            <slot
+              name="mobileDetails"
+              :row="entry.record"
+            />
+          </div>
+          <template
+            v-if="hasRowActions()"
+            #actions
+          >
+            <slot
+              v-if="!entry.record.isDeleted"
+              name="rowActions"
+              :row="entry.record"
+            />
+            <ActionMenu
+              v-if="hasBuiltInRowMenu || entry.record.isDeleted"
+              :label="rowMenuLabel"
+              variant="ghost-secondary"
+              :items="entry.actions"
+              :disabled="loading"
+              icon-only
+              floating
+              @select="selectRowAction(entry.actions, $event)"
+            />
+          </template>
+        </DataListItem>
+      </ul>
+      <div
+        v-if="loading"
+        class="text-center text-secondary py-4"
+        role="status"
+      >
+        Загрузка…
+      </div>
+    </template>
+  </div>
+  <div
+    class="table-responsive data-table-container"
+    :class="{ 'd-none d-md-block': hasVisibleMobileList }"
+  >
     <table
       class="table table-vcenter card-table data-table"
-      :class="{ 'data-table-with-column-options': columnOptions.length }"
       :aria-busy="loading"
       role="table"
     >
@@ -471,11 +636,11 @@ function rowKeydown(event: KeyboardEvent, row: T) {
       <thead role="rowgroup">
         <tr role="row">
           <th
-            v-for="{ key, column, sortable, ariaSort, icon, showColumnMenu } in headerCells()"
+            v-for="{ key, column, sortable, ariaSort, icon } in headerCells()"
             :key="key"
             scope="col"
             role="columnheader"
-            :class="[column.class, { 'data-table-options-heading': showColumnMenu }]"
+            :class="column.class"
             :aria-sort="ariaSort"
           >
             <div class="data-table-heading-cell">
@@ -497,16 +662,6 @@ function rowKeydown(event: KeyboardEvent, row: T) {
               <span :class="{ 'data-table-mobile-column-label': sortable }">
                 {{ column.label }}
               </span>
-              <DataTableColumns
-                v-if="showColumnMenu"
-                :columns="columnOptions"
-                :sortable-columns="sortableColumns"
-                :sort="sort"
-                :busy="loading"
-                @toggle="toggleColumn"
-                @reset="updateColumns([])"
-                @sort="updateSort"
-              />
             </div>
           </th>
         </tr>
@@ -527,6 +682,7 @@ function rowKeydown(event: KeyboardEvent, row: T) {
             :key="column.key"
             role="cell"
             :data-label="column.label"
+            :data-table-action="column.key === 'actions' || undefined"
             :class="[column.class, { 'data-table-primary': index === 0 }]"
           >
             <div class="data-table-cell">
@@ -548,42 +704,25 @@ function rowKeydown(event: KeyboardEvent, row: T) {
           <td
             v-if="hasRowActions()"
             data-label="Действия"
+            data-table-action
             class="text-end"
           >
             <div class="d-inline-flex align-items-center gap-1 text-nowrap">
-              <button
-                v-if="entry.record.isDeleted && canRestore"
-                type="button"
-                class="btn btn-outline-secondary btn-sm"
-                :disabled="loading || restoring"
-                title="Восстановить удалённую запись"
-                @click.stop="restore(entry.record)"
-              >
-                <IconRestore
-                  :size="16"
-                  aria-hidden="true"
-                />
-                Восстановить
-              </button>
               <slot
                 v-if="!entry.record.isDeleted"
                 name="rowActions"
                 :row="entry.record"
               />
-              <button
-                type="button"
-                class="btn btn-outline-secondary btn-sm btn-icon"
-                v-if="!entry.record.isDeleted && deleteEndpoint && (!deleteAllowed || deleteAllowed(entry.record))"
-                aria-label="Удалить запись"
-                title="Пометить запись как удалённую"
-                :disabled="loading || deleting"
-                @click.stop="requestDelete(entry.record)"
-              >
-                <IconTrash
-                  :size="18"
-                  aria-hidden="true"
-                />
-              </button>
+              <ActionMenu
+                v-if="hasBuiltInRowMenu || entry.record.isDeleted"
+                :label="rowMenuLabel"
+                variant="ghost-secondary"
+                :items="entry.actions"
+                :disabled="loading"
+                icon-only
+                floating
+                @select="selectRowAction(entry.actions, $event)"
+              />
             </div>
           </td>
         </tr>
@@ -610,6 +749,7 @@ function rowKeydown(event: KeyboardEvent, row: T) {
       <tfoot
         v-if="summary && summaryCells.length && !loading && !error"
         class="data-table-summary"
+        :class="{ 'data-table-desktop-summary': $slots.mobileSummary }"
         role="rowgroup"
       >
         <tr
@@ -655,7 +795,16 @@ function rowKeydown(event: KeyboardEvent, row: T) {
       </tfoot>
     </table>
   </div>
-  <div class="card-footer d-flex align-items-center justify-content-between flex-wrap gap-2">
+  <div
+    v-if="$slots.mobileSummary && !loading && !error"
+    class="d-md-none"
+  >
+    <slot name="mobileSummary" />
+  </div>
+  <div
+    v-if="!hidePagination"
+    class="card-footer d-flex align-items-center justify-content-between flex-wrap gap-2"
+  >
     <span class="text-secondary small">
       Всего: {{ totalCount }} · Страница {{ currentPage }} из {{ pages }}
     </span>

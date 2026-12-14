@@ -17,6 +17,7 @@
     "format:check": "eslint src tests public/theme.js *.ts *.mjs"
   },
   "dependencies": {
+    "@capacitor/android": "~8.6.2",
     "@capacitor/core": "~8.6.2",
     "@fullcalendar/vue3": "~7.1.5",
     "@tabler/core": "~1.7.5",

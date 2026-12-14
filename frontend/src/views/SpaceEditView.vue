@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import CardTabLabel from '../components/ui/CardTabLabel.vue';
 import ReportNotice from '../components/ui/ReportNotice.vue';
 import { showNotice } from '../use/notice';
 import { useServerTableSort } from '../use/tableSort';
@@ -255,7 +256,10 @@ onBeforeUnmount(() => controller?.abort());
             :tabindex="tab.tabIndex"
             @click="selectTab(tab.id)"
           >
-            {{ tab.label }}
+            <CardTabLabel
+              :icon="tab.id"
+              :label="tab.label"
+            />
           </button>
         </div>
       </div>

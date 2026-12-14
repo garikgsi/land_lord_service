@@ -2,7 +2,7 @@
 import ReportNotice from '../components/ui/ReportNotice.vue';
 import { useServerTableSort } from '../use/tableSort';
 import useCreateNavigation from '../use/createNavigation';
-import { computed, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import DataTable from '../components/ui/DataTable.vue';
 import DataTableFilters from '../components/ui/DataTableFilters.vue';
 import { useAuthStore } from '../store/auth';
@@ -23,6 +23,9 @@ const query = ref('');
 const loading = ref(false);
 const { sortQuery, changeSort } = useServerTableSort(() => void load());
 const error = ref('');
+const searchOnInput = computed(() => props.kind === 'unity-providers');
+let controller: AbortController | undefined;
+let timer: ReturnType<typeof setTimeout> | undefined;
 const title = computed(() =>
   props.kind === 'unities' ? 'Коммуникации' : 'Поставщики коммунальных услуг',
 );
@@ -48,6 +51,11 @@ function rowRoute(row: Unity | UnityProvider) {
 }
 
 async function load() {
+  clearTimeout(timer);
+  controller?.abort();
+  const current = new AbortController();
+
+  controller = current;
   loading.value = true;
   error.value = '';
 
@@ -58,20 +66,34 @@ async function load() {
         ...(showDeleted.value ? { showDeleted: '1' } : {}),
         query: query.value,
       }),
+      { signal: current.signal },
     );
 
-    items.value = result.items;
+    if (!current.signal.aborted) items.value = result.items;
   } catch (e) {
-    error.value = errorText(e);
+    if (!current.signal.aborted) error.value = errorText(e);
   } finally {
-    loading.value = false;
+    if (!current.signal.aborted) loading.value = false;
   }
 }
 
+function search() {
+  if (!searchOnInput.value) return;
+
+  controller?.abort();
+  clearTimeout(timer);
+  timer = setTimeout(load, 300);
+}
+
 onMounted(load);
+onBeforeUnmount(() => {
+  controller?.abort();
+  clearTimeout(timer);
+});
 
 const createAction = computed<TableCreateAction | undefined>(() => auth.canManageMeters ? {
   label: props.kind === 'unities' ? 'Добавить коммуникацию' : 'Добавить поставщика коммунальных услуг',
+  mobileText: props.kind === 'unities' ? 'Коммуникация' : 'Поставщик',
   to: fromTable(base.value + '/new'),
 } : undefined);
 </script>
@@ -94,11 +116,13 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canManag
   <section class="card">
     <DataTable
       :create-action="createAction"
+      mobile-list
       server-sorting
       @sort-change="changeSort"
       v-model:show-deleted="showDeleted"
       @visibility-changed="load()"
       @restored="load()"
+      show-row-menu
       :delete-endpoint="deleteEndpoint"
       @deleted="load"
       :rows="items"
@@ -114,7 +138,7 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canManag
           @submit.prevent="load"
         >
           <DataTableFilters>
-            <div class="col-12 col-lg-3">
+            <div>
               <label
                 for="utility-list-search"
                 class="form-label"
@@ -129,9 +153,13 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canManag
                 class="form-control"
                 placeholder="Наименование"
                 aria-label="Поиск"
+                @input="search"
               />
             </div>
-            <div class="col-auto">
+            <div
+              v-if="!searchOnInput"
+              class="col-auto w-auto"
+            >
               <button
                 class="btn btn-outline-secondary"
                 type="submit"
@@ -141,6 +169,12 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canManag
             </div>
           </DataTableFilters>
         </form>
+      </template>
+      <template
+        v-if="kind === 'unities'"
+        #mobileDetails="{ row }"
+      >
+        {{ detail(row) }}
       </template>
     </DataTable>
   </section>

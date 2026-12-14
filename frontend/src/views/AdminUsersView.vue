@@ -11,9 +11,10 @@ import { useAuthStore } from '../store/auth';
 import { useRolesStore } from '../store/roles';
 import DataTable from '../components/ui/DataTable.vue';
 import DataTableFilters from '../components/ui/DataTableFilters.vue';
-import type { TableCreateAction, TableColumn } from '../types/components/ui/DataTable';
+import type { TableCreateAction, TableColumn, TableRowAction } from '../types/components/ui/DataTable';
 import type { UserTableRow } from '../types/components/UserTableRow';
 import UserAvatar from '../components/UserAvatar.vue';
+import type { Role } from '../types/models/Role';
 import type { User } from '../types/models/User';
 import type { UserList } from '../types/api/User';
 import type { MessageResponse } from '../types/use/Api';
@@ -30,6 +31,7 @@ const { sortQuery, changeSort } = useServerTableSort(() => changePage(1));
 const pageSize = ref(20);
 const query = ref('');
 const state = ref('all');
+const role = ref<Role | ''>('');
 const loading = ref(false);
 const error = ref('');
 const mailingId = ref<number | null>(null);
@@ -47,15 +49,22 @@ const columns: TableColumn<UserTableRow>[] = [
   { key: 'email', label: 'Пользователь' },
   { key: 'roles', label: 'Роли' },
   { key: 'active', label: 'Статус', class: 'text-nowrap' },
-  { key: 'actions', label: 'Действия' },
 ];
 
 function rowRoute(user: UserTableRow) {
   return '/admin/users/' + user.id;
 }
 
+function userTitle(user: UserTableRow) {
+  return user.fullName || user.email;
+}
+
+function roleTextClass(role: Role) {
+  return role === 'ROLE_ADMIN' || role === 'ROLE_SUPER_ADMIN' ? 'text-red' : 'text-blue';
+}
+
 function rowLabel(user: UserTableRow) {
-  return 'Открыть карточку: ' + (user.fullName || user.email);
+  return 'Открыть карточку: ' + userTitle(user);
 }
 
 function canEdit(user: User) {
@@ -64,6 +73,26 @@ function canEdit(user: User) {
     !user.roles.some((role) => ['ROLE_ADMIN', 'ROLE_SUPER_ADMIN'].includes(role)) ||
     user.id === auth.user?.id
   );
+}
+
+function userMenu(user: UserTableRow): TableRowAction[] {
+  if (!user.active) {
+    return [{
+      value: 'invite',
+      label: user.invitationLabel,
+      disabled: user.blocked || mailingId.value !== null,
+      run: () => sendInvitation(user),
+    }];
+  }
+
+  if (!canEdit(user)) return [];
+
+  return [{
+    value: 'password-reset',
+    label: 'Отправить ссылку сброса пароля',
+    disabled: user.blocked,
+    run: () => sendReset(user),
+  }];
 }
 
 const pages = computed(() => Math.max(1, Math.ceil(total.value / pageSize.value)));
@@ -80,7 +109,13 @@ async function load() {
 
   try {
     const result = await api<UserList>(
-      `/api/admin/users?${new URLSearchParams({ ...sortQuery.value, page: String(page.value), query: query.value, state: state.value })}`,
+      `/api/admin/users?${new URLSearchParams({
+        ...sortQuery.value,
+        page: String(page.value),
+        query: query.value,
+        state: state.value,
+        ...(role.value ? { role: role.value } : {}),
+      })}`,
       { signal: current.signal },
     );
 
@@ -167,6 +202,7 @@ onBeforeUnmount(() => {
 
 const createAction = computed<TableCreateAction>(() => ({
   label: 'Добавить пользователя',
+  mobileText: 'Пользователь',
   to: fromTable('/admin/users/new'),
 }));
 </script>
@@ -194,9 +230,12 @@ const createAction = computed<TableCreateAction>(() => ({
     :aria-busy="loading"
   >
     <DataTable
+      mobile-list
+      :mobile-title="userTitle"
       :create-action="createAction"
       :rows="rows"
       :columns="columns"
+      :row-menu="userMenu"
       caption="Пользователи"
       :loading="loading"
       :error="!!error"
@@ -211,7 +250,7 @@ const createAction = computed<TableCreateAction>(() => ({
     >
       <template #filters>
         <DataTableFilters>
-          <div class="col-12 col-lg-3">
+          <div>
             <label
               for="admin-users-search"
               class="form-label"
@@ -230,11 +269,17 @@ const createAction = computed<TableCreateAction>(() => ({
               maxlength="120"
             />
           </div>
-          <div class="col-12 col-lg-3">
+          <div>
+            <label
+              for="admin-users-state"
+              class="form-label"
+            >
+              Статус
+            </label>
             <select
+              id="admin-users-state"
               v-model="state"
               class="form-select"
-              aria-label="Статус пользователя"
               @change="filtersChanged"
             >
               <option value="all">
@@ -251,7 +296,69 @@ const createAction = computed<TableCreateAction>(() => ({
               </option>
             </select>
           </div>
+          <div>
+            <label
+              for="admin-users-role"
+              class="form-label"
+            >
+              Роль
+            </label>
+            <select
+              id="admin-users-role"
+              v-model="role"
+              class="form-select"
+              @change="filtersChanged"
+            >
+              <option value="">
+                Все роли
+              </option>
+              <option
+                v-for="item in roles.items"
+                :key="item.code"
+                :value="item.code"
+              >
+                {{ item.label }}
+              </option>
+            </select>
+          </div>
         </DataTableFilters>
+      </template>
+      <template #mobileMeta="{ row: user }">
+        <Badge
+          :color="user.statusColor"
+          class="list-item-meta-badge flex-shrink-0"
+          size="small"
+          wrap
+        >
+          {{ user.statusLabel }}
+        </Badge>
+      </template>
+      <template #mobileDetails="{ row: user }">
+        <div v-if="user.fullName && user.fullName !== user.email">
+          {{ user.email }}
+        </div>
+        <div
+          v-if="user.roles.length"
+          class="py-1"
+        >
+          <template
+            v-for="(userRole, index) in user.roles"
+            :key="userRole"
+          >
+            <template v-if="index > 0">
+              {{ ', ' }}
+            </template>
+            <span :class="roleTextClass(userRole)">
+              {{ roles.labels[userRole] ?? userRole }}
+            </span>
+          </template>
+        </div>
+        <div
+          v-else
+          class="py-1"
+        >
+          Роли не назначены
+        </div>
       </template>
       <template #cell="{ row: user, column }">
         <template v-if="column.key === 'email'">
@@ -298,28 +405,6 @@ const createAction = computed<TableCreateAction>(() => ({
           <Badge :color="user.statusColor">
             {{ user.statusLabel }}
           </Badge>
-        </template>
-        <template v-else>
-          <div class="user-actions">
-            <button
-              v-if="!user.active"
-              class="btn btn-outline-secondary btn-sm"
-              :disabled="loading || user.blocked || mailingId !== null"
-              @click.stop="sendInvitation(user)"
-              :title="user.invitationLabel"
-            >
-              {{ user.invitationLabel }}
-            </button>
-            <button
-              v-else-if="canEdit(user)"
-              class="btn btn-outline-secondary btn-sm"
-              :disabled="loading || user.blocked"
-              @click.stop="sendReset(user)"
-              title="Отправить ссылку для сброса пароля пользователя"
-            >
-              Ссылка сброса
-            </button>
-          </div>
         </template>
       </template>
     </DataTable>

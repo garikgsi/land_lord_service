@@ -95,6 +95,7 @@ const summaries = computed(() =>
     </template>
     <ContractAccruals
       debt-report
+      mobile-list
       emit-summary-filters
       :caption="accrualReportTitle"
       :initial-hidden-columns="accrualHiddenColumns"
@@ -117,6 +118,7 @@ const summaries = computed(() =>
     </template>
     <ContractAccruals
       accrual-report
+      mobile-list
       emit-summary-filters
       @summary-filters-change="accrualFilters = $event"
     />

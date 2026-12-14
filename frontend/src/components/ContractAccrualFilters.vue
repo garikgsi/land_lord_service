@@ -10,9 +10,7 @@ const props = defineProps<{
   contract?: boolean;
   periods: readonly string[];
   periodLabel: (period: string) => string;
-  changed: boolean;
 }>();
-const emit = defineEmits<{ reset: [] }>();
 
 const periodMonth = defineModel<string>('periodMonth', { required: true });
 const accrualType = defineModel<ContractAccrualType | ''>('accrualType', { required: true });
@@ -34,12 +32,8 @@ const accrualTypes = computed<ContractAccrualType[]>(() =>
 </script>
 
 <template>
-  <DataTableFilters
-    :reset="changed"
-    reset-label="Очистить фильтры"
-    @reset="emit('reset')"
-  >
-    <div class="col-12 col-lg-3">
+  <DataTableFilters>
+    <div>
       <label
         :for="periodId"
         class="form-label"
@@ -66,7 +60,7 @@ const accrualTypes = computed<ContractAccrualType[]>(() =>
         </option>
       </select>
     </div>
-    <div class="col-12 col-lg-3">
+    <div>
       <label
         :for="typeId"
         class="form-label"
@@ -92,7 +86,6 @@ const accrualTypes = computed<ContractAccrualType[]>(() =>
     </div>
     <div
       v-if="!contract"
-      class="col-12 col-lg-3"
     >
       <ReferenceSelect
         :id="renterFilterId"
@@ -106,7 +99,6 @@ const accrualTypes = computed<ContractAccrualType[]>(() =>
     </div>
     <div
       v-if="!contract"
-      class="col-12 col-lg-3"
     >
       <ReferenceSelect
         :id="objectFilterId"

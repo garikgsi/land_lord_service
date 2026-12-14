@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Dto;
 
+use App\Security\Role;
 use Symfony\Component\Validator\Constraints as Assert;
 
 final readonly class UserListQuery
@@ -18,6 +19,7 @@ final readonly class UserListQuery
         public string $state = 'all',
         #[Assert\Regex('/^-?[a-zA-Z][a-zA-Z0-9]{0,40}$/D')]
         public ?string $sort = null,
+        public ?Role $role = null,
     ) {
     }
 }

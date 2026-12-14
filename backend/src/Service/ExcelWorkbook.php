@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Service;
 
+use App\Dto\ExcelSheet;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\ResponseHeaderBag;
 
@@ -11,19 +12,12 @@ final class ExcelWorkbook
 {
     public const MEDIA_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
-    /**
-     * @param iterable<list<string>> $rows
-     * @param list<string>           $moneyHeaders
-     * @param iterable<list<string>> $notes
-     */
-    public function download(
-        string $filename,
-        string $sheet,
-        array $headers,
-        iterable $rows,
-        array $moneyHeaders = [],
-        iterable $notes = [],
-    ): BinaryFileResponse {
+    public const DATE_FORMAT = 'dd.mm.yyyy';
+    public const DATE_TIME_FORMAT = 'dd.mm.yyyy hh:mm:ss';
+    public const MONTH_FORMAT = '[$-419]mmmm yyyy';
+
+    public function download(string $filename, ExcelSheet ...$sheets): BinaryFileResponse
+    {
         $file = tempnam(sys_get_temp_dir(), 'landlord-xlsx-');
         if (false === $file) {
             throw new \RuntimeException('Не удалось подготовить файл Excel.');
@@ -41,6 +35,10 @@ final class ExcelWorkbook
                         return;
                     }
 
+                    if ($value instanceof \DateTimeInterface) {
+                        $value = $value->format('Y-m-d H:i:s');
+                    }
+
                     // Monetary columns in accrual exports can also contain utility statuses.
                     if ('n_numeric' === $num_format_type && !is_numeric($value)) {
                         $num_format_type = 'n_string';
@@ -49,9 +47,8 @@ final class ExcelWorkbook
                     parent::writeCell($file, $row_number, $column_number, $value, $num_format_type, $cell_style_idx);
                 }
             };
-            $this->writeSheet($writer, $sheet, $headers, $rows, $moneyHeaders);
-            if ([] !== $notes) {
-                $this->writeSheet($writer, 'Пояснения', $headers, $notes, []);
+            foreach ($sheets as $sheet) {
+                $this->writeSheet($writer, $sheet);
             }
             $writer->writeToFile($file);
             clearstatcache(true, $file);
@@ -75,23 +72,23 @@ final class ExcelWorkbook
         }
     }
 
-    private function writeSheet(\XLSXWriter $writer, string $sheet, array $headers, iterable $rows, array $moneyHeaders): void
+    private function writeSheet(\XLSXWriter $writer, ExcelSheet $sheet): void
     {
         $columnTypes = [];
         $headerStyle = [];
         $rowStyle = [];
-        foreach ($headers as $header) {
-            $isMoney = in_array($header, $moneyHeaders, true);
+        foreach ($sheet->headers as $header) {
+            $isMoney = in_array($header, $sheet->moneyHeaders, true);
             $alignment = $isMoney ? ['halign' => 'right'] : [];
-            $columnTypes[$header] = $isMoney ? '#,##0.00;[Red]-#,##0.00' : 'string';
+            $columnTypes[$header] = $sheet->dateFormats[$header] ?? ($isMoney ? '#,##0.00;[Red]-#,##0.00' : 'string');
             $headerStyle[] = ['font-style' => 'bold', ...$alignment];
             $rowStyle[] = ['wrap_text' => true, 'valign' => 'top', ...$alignment];
         }
-        $headerStyle['widths'] = array_map(static fn (string $header): int => max(24, mb_strlen($header) + 4), $headers);
+        $headerStyle['widths'] = array_map(static fn (string $header): int => max(24, mb_strlen($header) + 4), $sheet->headers);
         $headerStyle['freeze_rows'] = 1;
-        $writer->writeSheetHeader($sheet, $columnTypes, $headerStyle);
-        foreach ($rows as $row) {
-            $writer->writeSheetRow($sheet, $row, $rowStyle);
+        $writer->writeSheetHeader($sheet->name, $columnTypes, $headerStyle);
+        foreach ($sheet->rows as $row) {
+            $writer->writeSheetRow($sheet->name, $row, $rowStyle);
         }
     }
 }

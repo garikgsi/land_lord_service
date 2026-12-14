@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate, formatDateTime } from '../use/dateFormat';
 import ReportNotice from '../components/ui/ReportNotice.vue';
 import { useServerTableSort } from '../use/tableSort';
 import { contractUtilityPaymentLabels } from '../store/contracts';
@@ -46,19 +47,6 @@ const period = new Intl.DateTimeFormat('ru-RU', {
   year: 'numeric',
   timeZone: 'UTC',
 });
-const date = new Intl.DateTimeFormat('ru-RU', {
-  day: '2-digit',
-  month: '2-digit',
-  year: 'numeric',
-  timeZone: 'Europe/Moscow',
-});
-const time = new Intl.DateTimeFormat('ru-RU', {
-  hour: '2-digit',
-  minute: '2-digit',
-  second: '2-digit',
-  hourCycle: 'h23',
-  timeZone: 'Europe/Moscow',
-});
 const rubles = new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB' });
 const percent = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 6 });
 const columns = computed<TableColumn<ContractHistoryRow>[]>(() => [
@@ -91,19 +79,11 @@ const rows = computed<ContractHistoryRow[]>(() =>
   entries.value.map((entry) => ({
     ...entry,
     title: historyTitle(entry),
-    dateLabel: historyDate(entry.validFrom),
+    dateLabel: entry.validFrom ? formatDateTime(entry.validFrom, 'Europe/Moscow') : 'Дата неизвестна',
     changes: historyDetails(entry),
   })),
 );
 let controller: AbortController | undefined;
-
-function historyDate(value: string | null): string {
-  if (!value) return 'Дата неизвестна';
-
-  const timestamp = new Date(value);
-
-  return date.format(timestamp) + ' ' + time.format(timestamp);
-}
 
 function historyTitle(entry: ContractHistory): string {
   const title = titles[entry.type];
@@ -133,7 +113,7 @@ function historyDetails(entry: ContractHistory): string[] {
 
     return [
       periodLabel + ' · ' + change,
-      ...(paymentDate ? ['Дата оплаты ' + paymentDate.split('-').reverse().join('.')] : []),
+      ...(paymentDate ? ['Дата оплаты ' + formatDate(paymentDate)] : []),
     ];
   }
 
@@ -161,7 +141,7 @@ function display(
   if (typeof value === 'boolean') return value ? 'Да' : 'Нет';
 
   if (field.endsWith('Date') && typeof value === 'string')
-    return value.split('-').reverse().join('.');
+    return formatDate(value);
 
   return typeof value === 'object' ? value.name : String(value);
 }
@@ -206,6 +186,7 @@ defineExpose({ reload: () => load(1) });
     @action="load()"
   />
   <DataTable
+    mobile-list
     :rows="rows"
     :columns="columns"
     caption="История изменений"
@@ -217,6 +198,23 @@ defineExpose({ reload: () => load(1) });
     @page-change="load"
     @sort-change="changeSort"
   >
+    <template #mobileDetails="{ row }">
+      <div class="text-blue">
+        {{ row.dateLabel }}
+      </div>
+      <div v-if="row.actor">
+        <template v-if="row.actor.name !== row.actor.email">
+          {{ row.actor.name }} ·
+        </template>
+        {{ row.actor.email }}
+      </div>
+      <div
+        v-for="change in row.changes"
+        :key="change"
+      >
+        {{ change }}
+      </div>
+    </template>
     <template #cell="{ row, column }">
       <template v-if="column.key === 'changes'">
         <div

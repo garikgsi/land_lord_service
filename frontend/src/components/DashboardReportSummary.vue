@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate } from '../use/dateFormat';
 import ReportNotice from '../components/ui/ReportNotice.vue';
 import {
   IconAlertTriangle,
@@ -37,7 +38,6 @@ const data = ref<DashboardReportData>();
 const error = ref('');
 const attempt = ref(0);
 const count = new Intl.NumberFormat('ru-RU');
-const date = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 
 watch(() => [props.name, props.filters, attempt.value] as const, async ([name, filters], _, onCleanup) => {
   const controller = new AbortController();
@@ -65,18 +65,16 @@ watch(() => [props.name, props.filters, attempt.value] as const, async ([name, f
   }
 }, { immediate: true });
 
-function interval(start: string, end: string) {
-  return date.formatRange(new Date(start), new Date(end));
-}
-
 function contractCards(summary: DashboardContractSummary): Metric[] {
   function nextDate(value: string | null) {
-    return value ? 'Ближайшая дата · ' + date.format(new Date(value)) : 'Нет запланированных';
+    return value ? 'Ближайшая дата · ' + formatDate(value) : 'Нет запланированных';
   }
 
   const upcomingPeriod = 'Ближайшие 45 дней';
   const overdue = summary.overdue.expiry + summary.overdue.indexation;
-  const weeks = summary.weeks.map((week) => interval(week.start, week.end));
+  const weeks = summary.weeks.map(({ start, end }) =>
+    start === end ? formatDate(start) : formatDate(start) + ' — ' + formatDate(end),
+  );
 
   return [
     {

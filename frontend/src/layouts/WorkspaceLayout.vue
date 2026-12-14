@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import ReportNotice from '../components/ui/ReportNotice.vue';
 import Badge from '../components/ui/Badge.vue';
+import AndroidDownloadLink from '../components/ui/AndroidDownloadLink.vue';
 import useEvent from '../use/event';
 import useBrowserEvents from '../use/browserEvents';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
@@ -374,9 +375,6 @@ onBeforeUnmount(() => {
           </span>
         </span>
       </RouterLink>
-      <div class="sidebar-label">
-        Рабочее пространство
-      </div>
       <nav class="workspace-nav">
         <RouterLink
           v-for="section in primarySections"
@@ -704,7 +702,7 @@ onBeforeUnmount(() => {
             target="_blank"
             rel="noopener"
           >
-            Инструкция пользователя
+            Инструкция
           </a>
           ·
           <a
@@ -715,6 +713,7 @@ onBeforeUnmount(() => {
           >
             API v0.1
           </a>
+          <AndroidDownloadLink />
         </span>
       </footer>
     </div>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate } from '../use/dateFormat';
 import ReportNotice from './ui/ReportNotice.vue';
 import Badge from './ui/Badge.vue';
 import MeterConsumption from './MeterConsumption.vue';
@@ -33,7 +34,7 @@ const readingColor = computed(() =>
       ? 'green'
       : 'secondary',
 );
-const verificationDate = computed(() => date(props.meter.nextVerificationDate));
+const verificationDate = computed(() => formatDate(props.meter.nextVerificationDate));
 const settings = useServiceSettingsStore();
 const groups = computed<MeterDetailGroup[]>(() => {
   const meter = props.meter;
@@ -48,7 +49,7 @@ const groups = computed<MeterDetailGroup[]>(() => {
         { label: 'Модель', value: meter.model ?? 'Не указана' },
         { label: 'Заводской номер', value: meter.serialNumber ?? 'Не указан' },
         { label: 'Единица измерения', value: meter.utility.unit ?? 'Не указана' },
-        { label: 'Дата производства', value: date(meter.createDate) },
+        { label: 'Дата производства', value: formatDate(meter.createDate) },
         { label: 'Начальные показания', value: reading(meter.startRead) },
         { label: 'Комментарий', value: meter.comment ?? '—' },
       ],
@@ -85,7 +86,7 @@ const groups = computed<MeterDetailGroup[]>(() => {
         },
         {
           label: 'Дата снятия последних показаний',
-          value: date(meter.lastReading?.meterReadingDate),
+          value: formatDate(meter.lastReading?.meterReadingDate),
         },
         {
           label: 'График',
@@ -99,8 +100,8 @@ const groups = computed<MeterDetailGroup[]>(() => {
           value:
             meter.effectiveReadingDay === null ? 'Не требуется' : String(meter.effectiveReadingDay),
         },
-        { label: 'Срок в текущем месяце', value: date(meter.readingDueDate) },
-        { label: 'Следующий срок передачи', value: date(meter.nextReadingDueDate) },
+        { label: 'Срок в текущем месяце', value: formatDate(meter.readingDueDate) },
+        { label: 'Следующий срок передачи', value: formatDate(meter.nextReadingDueDate) },
       ],
     },
     {
@@ -109,19 +110,15 @@ const groups = computed<MeterDetailGroup[]>(() => {
       fields: [
         {
           label: 'Последняя поверка',
-          value: meter.verificationDate ? date(meter.verificationDate) : 'Не проводилась',
+          value: meter.verificationDate ? formatDate(meter.verificationDate) : 'Не проводилась',
         },
-        { label: 'Следующая поверка', value: date(meter.nextVerificationDate) },
+        { label: 'Следующая поверка', value: formatDate(meter.nextVerificationDate) },
       ],
     },
   ];
 
   return settings.meterReadingsEnabled ? sections : sections.filter(({ id }) => id !== 'readings');
 });
-
-function date(value: string | null | undefined) {
-  return value ? value.slice(0, 10).split('-').reverse().join('.') : '—';
-}
 
 function reading(value: number) {
   return (

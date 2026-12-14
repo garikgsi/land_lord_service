@@ -6,13 +6,12 @@ import Badge from '../components/ui/Badge.vue';
 import useCreateNavigation from '../use/createNavigation';
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import {
-  RouterLink,
   onBeforeRouteLeave,
   onBeforeRouteUpdate,
   useRoute,
   useRouter,
 } from 'vue-router';
-import { IconArrowLeft, IconTrash } from '@tabler/icons-vue';
+import { IconTrash } from '@tabler/icons-vue';
 import EmailInput from '../components/ui/EmailInput.vue';
 import PhoneInput from '../components/ui/PhoneInput.vue';
 import DeleteConfirmModal from '../components/ui/DeleteConfirmModal.vue';
@@ -322,13 +321,10 @@ onBeforeUnmount(() => {
         {{ selected?.email || 'Учётная запись, контакты и доступ' }}
       </p>
     </div>
-    <RouterLink
+    <FormBackButton
       to="/admin/users"
-      class="btn"
-    >
-      <IconArrowLeft :size="18" />
-      К списку пользователей
-    </RouterLink>
+      header
+    />
   </div>
   <div
     v-if="loading"
@@ -591,7 +587,6 @@ onBeforeUnmount(() => {
             >
               {{ saveLabel }}
             </button>
-            <FormBackButton to="/admin/users" />
           </div>
         </fieldset>
       </form>

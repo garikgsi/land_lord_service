@@ -1,7 +1,10 @@
 <script setup lang="ts">
+import { formatDate } from '../use/dateFormat';
 import useCreateNavigation from '../use/createNavigation';
 import { computed } from 'vue';
-import { RouterLink } from 'vue-router';
+import { useRouter } from 'vue-router';
+import { IconPencil } from '@tabler/icons-vue';
+import ActionMenu from './ui/ActionMenu.vue';
 import DataTable from './ui/DataTable.vue';
 import TableMoney from './ui/TableMoney.vue';
 import { entityColor } from '../store/colors';
@@ -17,6 +20,8 @@ import type {
 import type { TableColumn, TableSort } from '../types/components/ui/DataTable';
 
 const { fromTable } = useCreateNavigation();
+const router = useRouter();
+const editItems = [{ value: 'edit', label: 'Изменить', icon: IconPencil }] as const;
 const props = withDefaults(defineProps<RentalContractsTableProps>(), { showObject: true });
 const emit = defineEmits<{
   pageChange: [page: number]; sortChange: [value: TableSort | null];
@@ -38,9 +43,8 @@ const rows = computed<LegalContractRow[]>(() =>
     statusLabel: contractStatusLabels[item.status],
     statusColor: contractStatusColors[item.status],
     paymentLabel: item.monthlyPayment,
-    expiryLabel: item.effectiveEnd.split('-').reverse().join('.'),
-    indexationLabel:
-      (item.attentionDates?.indexation ?? item.increaseDate)?.split('-').reverse().join('.') ?? '—',
+    expiryLabel: formatDate(item.effectiveEnd),
+    indexationLabel: formatDate(item.attentionDates?.indexation ?? item.increaseDate),
     expiryAttention: !!item.attentionDates?.expiry,
     indexationAttention: !!item.attentionDates?.indexation,
     percentLabel:
@@ -56,18 +60,24 @@ const columns = computed<TableColumn<LegalContractRow>[]>(() => [
   { key: 'indexationLabel', label: 'Индексация' },
   { key: 'percentLabel', label: '% индексации' },
   { key: 'statusLabel', label: 'Статус', class: 'rental-contract-status' },
-  ...(props.showActions && auth.canManageRentalRegistry
-    ? [{ key: 'actions' as const, label: 'Действия' }]
-    : []),
 ]);
 
 function rowRoute(row: LegalContractRow) {
   return '/contracts/' + row.id;
 }
+
+function renterTitleClass(row: LegalContractRow) {
+  const color = row.isSigned && row.status === 'active' ? 'text-green' : 'text-red';
+
+  return 'list-group-item-status-title ' + color;
+}
 </script>
 
 <template>
   <DataTable
+    :mobile-list="mobileList"
+    :mobile-title="(row) => row.renterLabel"
+    :mobile-title-class="renterTitleClass"
     :create-action="createAction"
     :rows="rows"
     :columns="columns"
@@ -89,6 +99,43 @@ function rowRoute(row: LegalContractRow) {
     >
       <slot name="header">
       </slot>
+    </template>
+    <template
+      v-if="mobileList"
+      #mobileMeta="{ row }"
+    >
+      <Badge
+        color="blue"
+        class="list-item-meta-badge flex-shrink-0"
+        size="small"
+        wrap
+      >
+        {{ row.squareLabel.replace('.', ',') }}&nbsp;м²
+      </Badge>
+    </template>
+    <template
+      v-if="mobileList"
+      #mobileDetails="{ row }"
+    >
+      <div>
+        {{ row.contractType.name }}<template v-if="row.expiryLabel !== '—'">
+          · до
+          <span :class="{ 'text-orange': row.expiryAttention, 'text-blue': !row.expiryAttention }">
+            {{ row.expiryLabel }}
+          </span>
+        </template>
+      </div>
+      <div class="d-flex flex-wrap align-items-baseline gap-1 fs-5">
+        <span class="text-nowrap">
+          <TableMoney :amount="row.paymentLabel" />&nbsp;руб.
+        </span>
+        <span
+          v-if="row.indexationLabel !== '—' && row.increasePercent !== null"
+          class="ms-auto text-end text-green text-nowrap"
+        >
+          +{{ row.increasePercent.replace('.', ',') }}% {{ row.indexationLabel }}
+        </span>
+      </div>
     </template>
     <template #cell="{ row, column }">
       <Badge
@@ -122,23 +169,30 @@ function rowRoute(row: LegalContractRow) {
         v-else-if="column.key === 'paymentLabel'"
         :amount="row.paymentLabel"
       />
+      <template v-else>
+        {{ column.value?.(row) ?? row[column.key as keyof LegalContractRow] }}
+      </template>
+    </template>
+    <template
+      v-if="showActions"
+      #rowActions="{ row }"
+    >
       <ContractActions
-        v-else-if="column.key === 'actions' && row.isSigned"
+        v-if="row.isSigned && auth.canManageRentalRegistry"
         :contract="row"
         table
         @updated="emit('updated', $event)"
       />
-      <RouterLink
-        v-else-if="column.key === 'actions'"
-        :to="fromTable('/contracts/' + row.id)"
-        class="btn btn-outline-secondary"
-        title="Открыть договор для редактирования"
-      >
-        Изменить
-      </RouterLink>
-      <template v-else>
-        {{ column.value?.(row) ?? row[column.key as keyof LegalContractRow] }}
-      </template>
+      <ActionMenu
+        v-else
+        label="Действия"
+        variant="ghost-secondary"
+        :items="editItems"
+        :disabled="!auth.canManageRentalRegistry"
+        icon-only
+        floating
+        @select="router.push(fromTable(rowRoute(row)))"
+      />
     </template>
   </DataTable>
 </template>

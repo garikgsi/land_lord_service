@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Controller;
 
 use App\Dto\ContractInterventionListQuery;
+use App\Dto\ExcelSheet;
 use App\Service\ContractInterventionService;
 use App\Service\ContractReportRows;
 use App\Service\ExcelWorkbook;
@@ -44,7 +45,7 @@ final class ContractInterventionController extends AbstractController
     }
 
     #[Route('/api/contracts/interventions/export', methods: ['GET'])]
-    #[OA\Get(description: 'Те же фильтры и порядок, что у реестра договорных событий. Параметр page не ограничивает выгрузку.', summary: 'Скачать договоры в Excel')]
+    #[OA\Get(description: 'Те же фильтры и порядок, что у реестра договорных событий. Параметр page не ограничивает выгрузку. Даты вмешательства доступны для сортировки как даты Excel.', summary: 'Скачать договоры в Excel')]
     #[OA\Response(response: 200, description: 'Файл Excel', content: new OA\MediaType(mediaType: ExcelWorkbook::MEDIA_TYPE, schema: new OA\Schema(type: 'string', format: 'binary')))]
     public function export(
         ContractInterventionService $interventions,
@@ -58,6 +59,11 @@ final class ContractInterventionController extends AbstractController
 
         [$headers, $selectedRows] = $rows->select(ContractReportRows::INTERVENTION_HEADERS, $rows->interventions($items), $input->columns);
 
-        return $excel->download('contracts.xlsx', 'Договоры', $headers, $selectedRows);
+        return $excel->download('contracts.xlsx', new ExcelSheet(
+            'Договоры',
+            $headers,
+            $selectedRows,
+            dateFormats: [ContractReportRows::INTERVENTION_HEADERS['interventionDate'] => ExcelWorkbook::DATE_FORMAT],
+        ));
     }
 }

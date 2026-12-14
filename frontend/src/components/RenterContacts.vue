@@ -85,6 +85,7 @@ defineExpose({ reload: () => reload() });
 
 const createAction = computed<TableCreateAction | undefined>(() => auth.user ? {
   label: 'Добавить контакт арендатора',
+  mobileText: 'Контакт',
   to: fromTable(basePath.value + '/new'),
   variant: 'secondary',
 } : undefined);
@@ -100,6 +101,7 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.user ? {
   />
   <DataTable
     :create-action="createAction"
+    mobile-list
     :rows="rows"
     :columns="columns"
     caption="Контакты"
@@ -114,7 +116,7 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.user ? {
   >
     <template #filters>
       <DataTableFilters>
-        <div class="col-12 col-lg-3">
+        <div>
           <label
             for="contact-search"
             class="form-label"
@@ -133,6 +135,14 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.user ? {
           />
         </div>
       </DataTableFilters>
+    </template>
+    <template #mobileDetails="{ row }">
+      <div v-if="row.phone">
+        {{ row.phone }}
+      </div>
+      <div v-if="row.email">
+        {{ row.email }}
+      </div>
     </template>
   </DataTable>
 </template>

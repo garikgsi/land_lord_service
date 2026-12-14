@@ -1,9 +1,6 @@
+import { formatDate } from './dateFormat.ts';
 import type { Meter, MeterReadingSubmissionStatus } from '../types/models/Meter';
 import type { MeterReadingBadge, MeterSubmissionState } from '../types/use/MeterReading';
-
-export function meterReadingDate(value: string): string {
-  return value.slice(0, 10).split('-').reverse().join('.');
-}
 
 export function meterReadingMonth(value: string): string {
   const month = new Date(value.slice(0, 7) + '-01T00:00:00Z');
@@ -30,7 +27,7 @@ export function pendingMeterReadingBadge(
 ): MeterReadingBadge | null {
   if (!meter?.readingRequired || !meter.readingDueDate) return null;
 
-  const deadline = meterReadingDate(meter.readingDueDate);
+  const deadline = formatDate(meter.readingDueDate);
 
   return {
     label: meter.readingOverdue ? 'Не передан' : 'Передать до ' + deadline,

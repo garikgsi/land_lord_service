@@ -71,11 +71,6 @@ a:focus-visible {
 .brand-service {
   font-weight: 400;
 }
-.sidebar-label {
-  color: var(--tblr-secondary-color);
-  font-size: 0.875rem;
-  padding: 4px 25px 13px;
-}
 .workspace-nav {
   display: grid;
   gap: 6px;
@@ -271,7 +266,12 @@ a:focus-visible {
   gap: 10px;
   margin-bottom: 21px;
 }
-.page-heading > .btn {
+.page-heading:has(.page-heading-back) > :first-child {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.page-heading > .btn,
+.page-heading .page-heading-back {
   min-width: 42px;
   padding: 10px;
 }
@@ -314,13 +314,96 @@ a:focus-visible {
   padding-block: 0;
 }
 .nav-tabs.card-header-tabs {
+  flex-wrap: nowrap;
+  min-inline-size: 0;
   margin-block: 0;
+  --tblr-nav-link-padding-x: 2rem;
   --tblr-nav-link-font-size: calc(var(--tblr-body-font-size) + 2pt);
   --tblr-nav-link-color: var(--tblr-body-color);
   --tblr-nav-link-hover-color: var(--tblr-primary-text-emphasis);
 }
+.nav-tabs.card-header-tabs .nav-link {
+  display: inline-flex;
+  align-items: center;
+  gap: .375rem;
+  min-inline-size: 0;
+  white-space: nowrap;
+}
 .nav-tabs.card-header-tabs .nav-link.active {
   font-weight: 600;
+}
+.card-tab-icon {
+  flex-shrink: 0;
+}
+.card-tab-label {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (max-width: 767.98px) {
+  .card-header:has(> .nav-tabs.card-header-tabs) {
+    padding-inline: 0;
+  }
+  .nav-tabs.card-header-tabs {
+    --tblr-nav-link-padding-x: .875rem;
+    --tblr-nav-link-font-size: var(--tblr-font-size-h3);
+    margin-inline: 0;
+    padding-inline: 0;
+  }
+  .nav-tabs.card-header-tabs .nav-link {
+    min-block-size: 44px;
+  }
+  .nav-tabs.card-header-tabs .nav-link.active {
+    flex-shrink: 0;
+  }
+  .nav-tabs.card-header-tabs .nav-link:not(.active) {
+    flex: 0 1 calc(2.25rem + 2 * var(--tblr-nav-link-padding-x));
+    min-inline-size: 2rem;
+    justify-content: center;
+    padding-inline: 0;
+  }
+  .nav-tabs.card-header-tabs .nav-link:not(.active) .card-tab-label {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    clip-path: inset(50%);
+  }
+}
+@media (max-width: 389.98px) {
+  .nav-tabs.card-header-tabs {
+    --tblr-nav-link-padding-x: .375rem;
+  }
+  .nav-tabs.card-header-tabs .nav-link {
+    gap: .125rem;
+  }
+}
+@media (max-width: 359.98px) {
+  .nav-tabs.card-header-tabs .nav-link.active .card-tab-icon {
+    display: none;
+  }
+}
+@media (min-width: 360px) and (max-width: 459.98px) {
+  .nav-tabs.card-header-tabs:has(> .nav-link:nth-child(4)) .nav-link.active .card-tab-icon {
+    display: none;
+  }
+}
+@media (min-width: 768px) {
+  .nav-tabs.card-header-tabs .nav-link:not(.active) {
+    padding-inline: calc(var(--tblr-nav-link-padding-x) + .125rem);
+  }
+}
+@media (min-width: 768px) and (max-width: 1199.98px) {
+  .card-header:has(> .nav-tabs.card-header-tabs) {
+    padding-inline: 0;
+  }
+  .nav-tabs.card-header-tabs {
+    --tblr-nav-link-padding-x: clamp(1.5rem, calc((100% - 32rem) / 8), 2rem);
+    margin-inline: 0;
+    padding-inline: 0;
+  }
+  .card-tab-icon {
+    display: none;
+  }
 }
 .card-title {
   font-size: 1rem;
@@ -671,7 +754,8 @@ a:focus-visible {
   .page-heading h1 {
     font-size: 1.875rem;
   }
-  .page-heading > .btn {
+  .page-heading > .btn,
+  .page-heading .page-heading-back {
     font-size: 0.875rem;
     padding: 8px 14px;
   }
@@ -872,17 +956,23 @@ a:focus-visible {
   max-width: 100%;
   margin-inline-start: auto;
 }
+.data-table-primary-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: .5rem;
+}
 .data-table-extra-actions .btn {
   inline-size: 100%;
 }
-@media (min-width: 992px) {
+@media (min-width: 1200px) {
   .data-table-filter-area + .data-table-actions {
     min-inline-size: 9rem;
     padding-inline-start: 1rem;
     border-inline-start: var(--tblr-border-width) solid var(--tblr-border-color);
   }
 }
-@media (max-width: 991.98px) {
+@media (max-width: 1199.98px) {
   .data-table-toolbar {
     flex-direction: column;
     align-items: stretch;
@@ -903,6 +993,7 @@ a:focus-visible {
   --tblr-shadow-input: 0 1px 2px 0 color-mix(in oklab, var(--tblr-black) 12.5%, transparent);
   border-radius: var(--tblr-btn-border-radius);
 }
+.data-table-toolbar,
 .data-table-filters {
   --table-filter-height: calc(
     var(--tblr-btn-input-line-height) + var(--tblr-btn-input-padding-y) * 2 +
@@ -939,18 +1030,16 @@ a:focus-visible {
 .data-table-filter-actions > .btn {
   min-block-size: var(--table-filter-height);
 }
-.data-table-filter-reset-button {
-  inline-size: 100%;
+.data-table-export-button {
+  min-block-size: var(--table-filter-height);
 }
-.data-table-filter-reset-button.btn-icon {
+.data-table-filter-reset-button,
+.data-table-export-button.btn-icon,
+.data-table-columns > summary {
   inline-size: var(--table-filter-height);
+  block-size: var(--table-filter-height);
+  padding: 0;
   flex-shrink: 0;
-}
-@media (min-width: 992px) {
-  .data-table-filter-reset-button {
-    inline-size: var(--table-filter-height);
-    padding-inline: 0;
-  }
 }
 .data-table-container {
   flex: 1 0 auto;
@@ -1194,19 +1283,12 @@ a:focus-visible {
   color: #eebcb5;
 }
 @media (max-width: 767px) {
-  .list-add-button {
-    width: 40px;
-    min-width: 40px;
-    height: 40px;
-    padding: 0;
-    gap: 0;
-    flex-shrink: 0;
-  }
-  .list-add-button svg {
-    margin: 0;
-  }
-  .list-add-label {
+  .data-table > .data-table-summary.data-table-desktop-summary {
     display: none;
+  }
+  .data-table-export-button.data-table-export-mobile-label {
+    inline-size: auto;
+    padding-inline: var(--tblr-btn-padding-x);
   }
   .data-table-container {
     overflow: visible;
@@ -1248,6 +1330,7 @@ a:focus-visible {
     content: attr(data-label);
     color: var(--tblr-secondary-color);
     font-size: 0.75rem;
+    text-align: start;
   }
   .data-table > :is(tbody, .data-table-summary) > tr > td.data-table-primary,
   .data-table > tbody > tr > td[colspan] {
@@ -1356,9 +1439,30 @@ a:focus-visible {
   }
 }
 
-/* Keep the deleted state visible in both the table and mobile card layouts. */
+/* Keep the deleted state visible in tables and mobile lists. */
 .data-table tr.data-table-deleted,
-.data-table tr.data-table-deleted > td {
+.data-table tr.data-table-deleted > td,
+.list-group-item-content .entity-preview-badge {
+  position: relative;
+  z-index: 2;
+}
+.list-group-item-status-title {
+  display: flex;
+  align-items: center;
+  gap: .375rem;
+  overflow-wrap: anywhere;
+}
+.list-group-item-status-title::before {
+  content: '';
+  flex: 0 0 .5rem;
+  block-size: .5rem;
+  border-radius: 50%;
+  background-color: currentColor;
+}
+.list-item-meta-badge {
+  max-inline-size: 50%;
+}
+.list-group-item.data-table-deleted {
   background-color: var(--tblr-danger-bg-subtle, color-mix(in srgb, var(--tblr-danger) 12%, var(--tblr-bg-surface)));
 }
 
@@ -1376,13 +1480,8 @@ a:focus-visible {
   text-align: end;
 }
 
-.data-table th.text-end .data-table-columns {
-  margin-inline-start: 0;
-}
-
 .data-table-columns {
   flex-shrink: 0;
-  margin-inline-start: auto;
 }
 
 .data-table-columns > summary {
@@ -1433,34 +1532,6 @@ th[aria-sort] .data-table-sort {
 }
 
 @media (max-width: 767px) {
-  .data-table-with-column-options > thead {
-    position: static;
-    display: block;
-    width: auto;
-    height: auto;
-    overflow: visible;
-    clip-path: none;
-  }
-
-  .data-table-with-column-options > thead > tr {
-    display: flex;
-    justify-content: flex-end;
-  }
-
-  .data-table-with-column-options > thead th:not(.data-table-options-heading),
-  .data-table-options-heading .data-table-heading-cell > span {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-
-  .data-table-options-heading {
-    width: auto !important;
-  }
-
   .data-table-mobile-sort,
   .data-table-mobile-column-label {
     display: block;

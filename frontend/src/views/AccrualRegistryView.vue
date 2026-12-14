@@ -14,6 +14,6 @@ import ContractAccruals from '../components/ContractAccruals.vue';
     </div>
   </div>
   <section class="card">
-    <ContractAccruals />
+    <ContractAccruals mobile-list />
   </section>
 </template>

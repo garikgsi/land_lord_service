@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import CardTabLabel from '../components/ui/CardTabLabel.vue';
 import ReportNotice from '../components/ui/ReportNotice.vue';
 import useCreateNavigation from '../use/createNavigation';
 import { computed, nextTick, onMounted, ref } from 'vue';
@@ -143,7 +144,10 @@ onMounted(load);
           :tabindex="mainTabIndex"
           @click="selectTab('main')"
         >
-          Основное
+          <CardTabLabel
+            icon="main"
+            label="Основное"
+          />
         </button>
         <button
           id="renter-contacts-tab"
@@ -157,7 +161,10 @@ onMounted(load);
           :tabindex="contactsTabIndex"
           @click="selectTab('contacts')"
         >
-          Контакты
+          <CardTabLabel
+            icon="contacts"
+            label="Контакты"
+          />
         </button>
       </div>
     </div>

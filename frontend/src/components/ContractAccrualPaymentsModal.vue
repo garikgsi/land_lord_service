@@ -1,7 +1,9 @@
 <script setup lang="ts">
+import { formatDate } from '../use/dateFormat';
 import { IconReceipt, IconTrash } from '@tabler/icons-vue';
 import { computed } from 'vue';
 import FormModal from './ui/FormModal.vue';
+import ActionMenu from './ui/ActionMenu.vue';
 import type { ContractAccrual } from '../types/models/ContractAccrual';
 
 const props = defineProps<{
@@ -23,15 +25,10 @@ const title = computed(() =>
   props.securityDeposit ? 'Оплата обеспечительного платежа' : 'Платежи за ' + props.period,
 );
 const deletableIds = computed(() => new Set(props.deletablePayments.map(({ id }) => id)));
+const paymentActions = [{ value: 'delete', label: 'Удалить оплату', icon: IconTrash, iconColor: 'danger' }] as const;
 const amount = new Intl.NumberFormat('ru-RU', {
   minimumFractionDigits: 2,
   maximumFractionDigits: 2,
-});
-const date = new Intl.DateTimeFormat('ru-RU', {
-  day: '2-digit',
-  month: '2-digit',
-  year: 'numeric',
-  timeZone: 'UTC',
 });
 </script>
 
@@ -64,35 +61,23 @@ const date = new Intl.DateTimeFormat('ru-RU', {
               class="text-nowrap"
               :datetime="payment.date"
             >
-              {{ date.format(new Date(payment.date)) }}
+              {{ formatDate(payment.date) }}
             </time>
           </div>
           <div class="list-group-item-description">
             {{ amount.format(payment.amount) }}&nbsp;руб.
           </div>
         </div>
-        <div
-          v-if="deletableIds.has(payment.id)"
-          class="list-group-item-actions"
-        >
-          <button
-            type="button"
-            class="btn btn-outline-secondary btn-sm btn-icon"
-            :aria-label="
-              'Удалить оплату от ' +
-                date.format(new Date(payment.date)) +
-                ' на сумму ' +
-                amount.format(payment.amount) +
-                ' руб.'
-            "
-            title="Удалить оплату"
-            @click="emit('requestDelete', payment.id)"
-          >
-            <IconTrash
-              :size="18"
-              aria-hidden="true"
-            />
-          </button>
+        <div class="list-group-item-actions">
+          <ActionMenu
+            :label="'Действия с оплатой от ' + formatDate(payment.date) + ' на сумму ' + amount.format(payment.amount) + ' руб.'"
+            variant="ghost-secondary"
+            :items="paymentActions"
+            :disabled="!deletableIds.has(payment.id)"
+            icon-only
+            floating
+            @select="emit('requestDelete', payment.id)"
+          />
         </div>
       </li>
     </ul>

@@ -1,10 +1,12 @@
 <script setup lang="ts">
+import { formatDate } from '../use/dateFormat';
 import ReportNotice from '../components/ui/ReportNotice.vue';
 import { useServerTableSort } from '../use/tableSort';
 import useCreateNavigation from '../use/createNavigation';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import Badge from './ui/Badge.vue';
-import MeterDetachButton from './MeterDetachButton.vue';
+import { IconPlugOff } from '@tabler/icons-vue';
+import MeterDetachModal from './MeterDetachModal.vue';
 import DataTable from './ui/DataTable.vue';
 import DataTableFilters from './ui/DataTableFilters.vue';
 import ReferenceSelect from './ui/ReferenceSelect.vue';
@@ -17,7 +19,7 @@ import { meterSubmissionBadge } from '../use/meterReading';
 import type { MeterTableRow } from '../types/components/MeterTable';
 import type { Meter } from '../types/models/Meter';
 import type { RegistryList } from '../types/api/Registry';
-import type { TableColumn, TableCreateAction } from '../types/components/ui/DataTable';
+import type { TableColumn, TableCreateAction, TableRowAction } from '../types/components/ui/DataTable';
 import type { MeterTableProps } from '../types/forms/Meter';
 
 const { fromTable } = useCreateNavigation();
@@ -54,9 +56,9 @@ const effectiveSpaceId = computed(
   () => props.spaceId ?? (spaceId.value === objectOnlyOption.id ? null : spaceId.value),
 );
 const installationOptions: SelectOption[] = [
-  { value: 'all', label: 'Все приборы' },
-  { value: 'installed', label: 'Установлены' },
-  { value: 'uninstalled', label: 'Не установлены' },
+  { value: 'installed', label: 'Да' },
+  { value: 'uninstalled', label: 'Нет' },
+  { value: 'all', label: 'Не выбрано' },
 ];
 const showObjectFilter = computed(() => !props.objectId && !props.spaceId);
 const spaceEndpoint = computed(() => '/api/objects/' + (effectiveObjectId.value ?? 0) + '/spaces');
@@ -72,6 +74,7 @@ const filtered = computed(() =>
 );
 const loading = ref(false);
 const error = ref('');
+const detachMeter = ref<Meter>();
 const createButtonVariant = computed(() => props.objectId || props.spaceId ? 'secondary' : 'primary');
 const createRoute = computed(() =>
   fromTable({
@@ -96,6 +99,28 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 
 function rowRoute(row: Meter) {
   return '/meters/' + row.id;
+}
+
+function nextVerificationLabel(date: string) {
+  const formatted = formatDate(date);
+
+  return formatted === '—' ? formatted : formatted + ' г.';
+}
+
+function meterMenu(row: MeterTableRow): TableRowAction[] {
+  if (!auth.canInstallMeters || !row.installation || row.isDeleted) return [];
+
+  return [{
+    value: 'detach',
+    label: 'Снять счётчик',
+    icon: IconPlugOff,
+    run: () => { detachMeter.value = row; },
+  }];
+}
+
+function detached() {
+  detachMeter.value = undefined;
+  deleted();
 }
 
 function deleted() {
@@ -187,6 +212,7 @@ defineExpose({ reload: load });
 
 const createAction = computed<TableCreateAction | undefined>(() => auth.canInstallMeters ? {
   label: 'Добавить прибор учёта',
+  mobileText: 'Счетчик',
   to: createRoute.value,
   variant: createButtonVariant.value,
 } : undefined);
@@ -201,11 +227,15 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canInsta
     @action="load"
   />
   <DataTable
+    mobile-list
+    :show-filter-reset="filtered"
+    @reset-filters="resetFilters"
     :create-action="createAction"
     v-model:show-deleted="showDeleted"
     @visibility-changed="changePage(1)"
     @restored="load()"
     :delete-endpoint="deleteEndpoint"
+    :row-menu="meterMenu"
     @deleted="deleted"
     :rows="rows"
     :columns="columns"
@@ -219,60 +249,8 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canInsta
     @sort-change="changeSort"
   >
     <template #filters>
-      <DataTableFilters
-        :reset="filtered"
-        @reset="resetFilters"
-      >
-        <div
-          v-if="showObjectFilter"
-          class="col-12 col-lg-3"
-        >
-          <ReferenceSelect
-            id="meters-object-filter"
-            v-model="objectId"
-            label="Объект"
-            endpoint="/api/objects"
-            placeholder="Все объекты"
-            :extra-options="extraObjectOptions"
-            :required="false"
-            :allow-create="false"
-            :validate-on-blur="false"
-            @update:model-value="objectChanged"
-          />
-        </div>
-        <div
-          v-if="!props.spaceId"
-          class="col-12 col-lg-3"
-        >
-          <ReferenceSelect
-            :key="spaceEndpoint"
-            id="meters-space-filter"
-            v-model="spaceId"
-            label="Помещение"
-            :endpoint="spaceEndpoint"
-            :extra-options="extraSpaceOptions"
-            :placeholder="spacePlaceholder"
-            :disabled="!effectiveObjectId"
-            :required="false"
-            :allow-create="false"
-            :validate-on-blur="false"
-            @update:model-value="filterChanged"
-          />
-        </div>
-        <div class="col-12 col-lg-3">
-          <ReferenceSelect
-            id="meters-utility-filter"
-            v-model="utilityId"
-            label="Коммуникация"
-            endpoint="/api/unities"
-            placeholder="Все коммуникации"
-            :required="false"
-            :allow-create="false"
-            :validate-on-blur="false"
-            @update:model-value="filterChanged"
-          />
-        </div>
-        <div class="col-12 col-lg-3">
+      <DataTableFilters>
+        <div>
           <label
             for="meters-search"
             class="form-label"
@@ -290,11 +268,64 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canInsta
             @input="search"
           />
         </div>
-        <div class="col-12 col-lg-3">
+        <div
+          v-if="showObjectFilter"
+        >
+          <ReferenceSelect
+            id="meters-object-filter"
+            v-model="objectId"
+            label="Объект"
+            endpoint="/api/objects"
+            placeholder="Все объекты"
+            :extra-options="extraObjectOptions"
+            :required="false"
+            :allow-create="false"
+            :validate-on-blur="false"
+            @update:model-value="objectChanged"
+          />
+        </div>
+        <div
+          v-if="!props.spaceId"
+        >
+          <ReferenceSelect
+            :key="spaceEndpoint"
+            id="meters-space-filter"
+            v-model="spaceId"
+            label="Помещение"
+            :endpoint="spaceEndpoint"
+            :extra-options="extraSpaceOptions"
+            :placeholder="spacePlaceholder"
+            :disabled="!effectiveObjectId"
+            :required="false"
+            :allow-create="false"
+            :validate-on-blur="false"
+            @update:model-value="filterChanged"
+          />
+        </div>
+        <div>
+          <ReferenceSelect
+            id="meters-utility-filter"
+            v-model="utilityId"
+            label="Коммуникация"
+            endpoint="/api/unities"
+            placeholder="Все коммуникации"
+            :required="false"
+            :allow-create="false"
+            :validate-on-blur="false"
+            @update:model-value="filterChanged"
+          />
+        </div>
+        <div>
+          <label
+            for="meters-installation-filter"
+            class="form-label"
+          >
+            Установлен
+          </label>
           <SelectInput
             id="meters-installation-filter"
             v-model="state"
-            label="Установка прибора"
+            label="Установлен"
             :options="installationOptions"
             :disabled="uninstalledOnly"
             @update:model-value="filterChanged"
@@ -302,15 +333,28 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canInsta
         </div>
       </DataTableFilters>
     </template>
-    <template
-      v-if="auth.canInstallMeters"
-      #rowActions="{ row }"
-    >
-      <MeterDetachButton
-        :meter="row"
-        icon-only
-        @updated="deleted"
-      />
+    <template #mobileMeta="{ row }">
+      <Badge
+        v-if="row.utility.unit"
+        size="small"
+        class="list-item-meta-badge flex-shrink-0"
+        wrap
+      >
+        {{ row.utility.unit }}
+      </Badge>
+    </template>
+    <template #mobileDetails="{ row }">
+      <div>
+        {{ row.installation?.name ?? 'Не установлен' }}
+      </div>
+      <div>
+        <span :class="{ 'text-danger': row.verificationExpired }">
+          Очередная поверка:
+        </span>
+        <span class="fw-bold text-blue">
+          {{ nextVerificationLabel(row.nextVerificationDate) }}
+        </span>
+      </div>
     </template>
     <template #cell="{ row, column }">
       <template v-if="column.key === 'name'">
@@ -342,8 +386,8 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canInsta
         {{ row.lastReading?.meterRead ?? row.startRead }}
       </template>
       <template v-else-if="column.key === 'nextVerificationDate'">
-        <span :class="{ 'text-danger': row.verificationExpired }">
-          {{ row.nextVerificationDate }}
+        <span class="fw-bold text-blue">
+          {{ formatDate(row.nextVerificationDate) }}
         </span>
         <div
           v-if="row.verificationExpired"
@@ -362,4 +406,10 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canInsta
       </template>
     </template>
   </DataTable>
+  <MeterDetachModal
+    v-if="detachMeter"
+    :meter="detachMeter"
+    @close="detachMeter = undefined"
+    @updated="detached"
+  />
 </template>

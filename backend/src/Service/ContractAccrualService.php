@@ -436,6 +436,11 @@ final readonly class ContractAccrualService
             }
         }
 
+        if ($filters instanceof ContractAccrualListQuery && null !== $filters->accrualId) {
+            $filter .= ' AND a.id = ?';
+            $params[] = $filters->accrualId;
+            $paramTypes[] = ParameterType::INTEGER;
+        }
         if ($filters instanceof ContractAccrualListQuery && null !== $filters->periodMonth) {
             $filter .= ' AND a.period_month = ?';
             $params[] = $filters->periodMonth;

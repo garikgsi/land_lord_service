@@ -1,3 +1,4 @@
+import type { RouteLocationRaw } from 'vue-router';
 import type { Contract } from '../models/Contract';
 import type { UnityProviderContract } from '../models/UnityProviderContract';
 
@@ -12,4 +13,5 @@ export interface UnityProviderContractDetailsProps {
 export interface ContractDetailsModalProps {
   kind: 'rental' | 'utility';
   contractId: number;
+  cardTo?: RouteLocationRaw;
 }

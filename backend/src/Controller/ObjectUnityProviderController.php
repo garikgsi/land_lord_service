@@ -41,7 +41,7 @@ final class ObjectUnityProviderController extends AbstractController
 
     #[Route('/table', methods: ['GET'])]
     #[OA\Get(summary: 'Договоры поставщиков и счётчики объекта с фильтрами и сортировкой')]
-    #[OA\Response(response: 200, description: 'Строки коммуналки объекта')]
+    #[OA\Response(response: 200, description: 'Строки коммуналки объекта. Поле expiryAttention означает, что дата окончания попадает в действующее окно предупреждения о продлении договора поставщика.')]
     public function table(
         #[MapEntity(id: 'objectId')]
         RentalObject $object,

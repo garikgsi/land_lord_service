@@ -1,12 +1,14 @@
 <script setup lang="ts">
+import CardTabLabel from '../components/ui/CardTabLabel.vue';
 import ReportNotice from '../components/ui/ReportNotice.vue';
 import { showNotice } from '../use/notice';
 import { entityColor } from '../store/colors';
 import FormBackButton from '../components/ui/FormBackButton.vue';
 import Badge from '../components/ui/Badge.vue';
+import EntityPreviewBadge from '../components/ui/EntityPreviewBadge.vue';
 import useCreateNavigation from '../use/createNavigation';
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
-import { RouterLink, onBeforeRouteLeave, useRoute, useRouter } from 'vue-router';
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router';
 import TextInput from '../components/ui/TextInput.vue';
 import ConfirmModal from '../components/ui/ConfirmModal.vue';
 import type { ContractSigningPreview } from '../types/api/ContractSigningPreview';
@@ -32,7 +34,7 @@ import type { RegistryList } from '../types/api/Registry';
 import type { ApiErrors } from '../types/use/Api';
 import { DATA_SAVED_MESSAGE } from '../messages';
 
-const { returnTarget, returnAfterCreate, returnAfterSave } = useCreateNavigation();
+const { returnAfterCreate, returnAfterSave } = useCreateNavigation();
 const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
@@ -43,7 +45,6 @@ const fixedObject = computed(() => creating.value && Number(route.query.objectId
 const partyColumnClass = computed(() =>
   fixedObject.value ? 'col-12 col-lg-6' : 'col-12 col-lg-4',
 );
-const backRoute = computed(() => returnTarget('/contracts'));
 const record = ref<Contract>();
 const previous = ref<Contract>();
 const initialObject = ref<NamedRecord>();
@@ -533,8 +534,8 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="page-heading d-block d-md-flex">
-    <div>
+  <div class="page-heading">
+    <div class="contract-heading-title">
       <h1>
         {{ title }}
       </h1>
@@ -542,19 +543,17 @@ onBeforeUnmount(() => {
         Условия аренды, начисления и документы по договору.
       </p>
     </div>
-    <div class="d-flex flex-wrap gap-2">
+    <div class="contract-heading-controls d-flex flex-column flex-md-row-reverse align-items-end align-items-md-start align-self-start flex-shrink-0 gap-2">
+      <FormBackButton
+        to="/contracts"
+        header
+      />
       <ContractActions
         v-if="record?.isSigned && auth.canManageRentalRegistry"
         ref="actions"
         :contract="record"
         @updated="updated"
       />
-      <RouterLink
-        :to="backRoute"
-        class="btn"
-      >
-        К списку
-      </RouterLink>
     </div>
   </div>
   <p
@@ -595,7 +594,10 @@ onBeforeUnmount(() => {
             aria-controls="contract-main-panel"
             @click="selectTab('main')"
           >
-            Основное
+            <CardTabLabel
+              icon="main"
+              label="Основное"
+            />
           </button>
           <button
             id="contract-accruals-tab"
@@ -607,7 +609,10 @@ onBeforeUnmount(() => {
             aria-controls="contract-accruals-panel"
             @click="selectTab('accruals')"
           >
-            Начисления и оплата
+            <CardTabLabel
+              icon="accruals"
+              label="Начисления и оплата"
+            />
           </button>
           <button
             id="contract-meters-tab"
@@ -619,7 +624,10 @@ onBeforeUnmount(() => {
             aria-controls="contract-meters-panel"
             @click="selectTab('meters')"
           >
-            Счетчики
+            <CardTabLabel
+              icon="meters"
+              label="Счетчики"
+            />
           </button>
           <button
             v-if="record.isSigned"
@@ -632,7 +640,10 @@ onBeforeUnmount(() => {
             aria-controls="contract-history-panel"
             @click="selectTab('history')"
           >
-            История изменений
+            <CardTabLabel
+              icon="history"
+              label="История изменений"
+            />
           </button>
         </div>
       </div>
@@ -657,20 +668,20 @@ onBeforeUnmount(() => {
                 <Badge :color="statusColor">
                   {{ statusLabel }}
                 </Badge>
-                <Badge
+                <EntityPreviewBadge
                   :to="objectRoute"
                   :entity-color="spaceBadgeColor"
                   wrap
                 >
                   {{ objectCaption }}
-                </Badge>
-                <Badge
+                </EntityPreviewBadge>
+                <EntityPreviewBadge
                   :to="spaceRoute"
                   :entity-color="spaceBadgeColor"
                   wrap
                 >
                   {{ spaceCaption }}
-                </Badge>
+                </EntityPreviewBadge>
                 <Badge
                   v-if="securityBadge"
                   :color="securityBadge.color"
@@ -980,7 +991,6 @@ onBeforeUnmount(() => {
                 >
                   {{ saveLabel }}
                 </button>
-                <FormBackButton :to="backRoute" />
               </div>
             </div>
           </form>
@@ -995,6 +1005,7 @@ onBeforeUnmount(() => {
             ref="accruals"
             :key="record.id"
             :contract-id="record.id"
+            mobile-list
             :monthly-payment="record.monthlyPayment"
             :draft="!record.isSigned"
             @balance-change="updateSecurityBalance"
@@ -1048,6 +1059,16 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.contract-heading-title {
+  flex: 1 1 0;
+}
+
+.contract-heading-controls :deep(.btn) {
+  inline-size: 7.5rem;
+  block-size: 2.625rem;
+  padding-block: .5rem;
+}
+
 .contract-divider {
   color: color-mix(in oklab, var(--tblr-blue) 36%, var(--tblr-secondary));
   --tblr-border-color: color-mix(in oklab, currentColor 55%, transparent);

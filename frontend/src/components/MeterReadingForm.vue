@@ -10,7 +10,8 @@ import TextInput from './ui/TextInput.vue';
 import IntInput from './ui/IntInput.vue';
 import useApi, { ApiError } from '../use/api';
 import { useAuthStore } from '../store/auth';
-import { meterReadingDate, meterReadingMonth } from '../use/meterReading';
+import { formatDate } from '../use/dateFormat';
+import { meterReadingMonth } from '../use/meterReading';
 import { dateError, integerError } from '../use/meterValidation';
 import type { MeterReadingFormProps } from '../types/components/MeterReadingForm';
 import type { MeterReadingPrevious } from '../types/api/MeterReadingPrevious';
@@ -48,7 +49,7 @@ const monthWarning = computed(() =>
     ? 'За ' +
       monthLabel.value +
       ' показания уже были переданы ' +
-      meterReadingDate(previous.value.monthReadingDate)
+      formatDate(previous.value.monthReadingDate)
     : '',
 );
 const valueValidation = computed(

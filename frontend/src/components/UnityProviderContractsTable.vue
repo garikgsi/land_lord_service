@@ -1,19 +1,21 @@
 <script setup lang="ts">
+import { formatDate } from '../use/dateFormat';
 import ReportNotice from '../components/ui/ReportNotice.vue';
 import { useServerTableSort } from '../use/tableSort';
 import { providerContractExpiry } from '../use/providerContractExpiry';
 import useCreateNavigation from '../use/createNavigation';
 import { entityColor } from '../store/colors';
 import Badge from './ui/Badge.vue';
+import EntityPreviewBadge from './ui/EntityPreviewBadge.vue';
 import {
   unityProviderContractStatusLabels,
   unityProviderContractStatusColors,
 } from '../store/unityProviderContracts';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import { RouterLink, onBeforeRouteLeave } from 'vue-router';
+import { onBeforeRouteLeave } from 'vue-router';
+import { IconPencilPlus } from '@tabler/icons-vue';
 import ReferenceSelect from './ui/ReferenceSelect.vue';
 import SelectInput from './ui/SelectInput.vue';
-import MeterDetailsModal from './MeterDetailsModal.vue';
 import MeterReadingCreateModal from './MeterReadingCreateModal.vue';
 import ContractDetailsModal from './ContractDetailsModal.vue';
 import type { SelectOption } from '../types/components/ui/SelectInput';
@@ -30,7 +32,7 @@ import type {
   UnityProviderContractRow,
   UnityProviderContractsTableProps,
 } from '../types/components/LegalDashboard';
-import type { TableColumn, TableCreateAction } from '../types/components/ui/DataTable';
+import type { TableColumn, TableCreateAction, TableRowAction } from '../types/components/ui/DataTable';
 
 const { fromTable } = useCreateNavigation();
 const props = defineProps<UnityProviderContractsTableProps>();
@@ -52,7 +54,6 @@ const unityId = ref<number | null>(null);
 const status = ref('all');
 const withMeters = ref(false);
 const selectedContractId = ref<number | null>(null);
-const selectedMeterId = ref<number | null>(null);
 const readingMeter = ref<Meter | null>(null);
 const readingModal = ref<Pick<FormState, 'saving'> | null>(null);
 const filtered = computed(
@@ -98,7 +99,7 @@ const rows = computed<UnityProviderContractRow[]>(() =>
     verificationLabels: Object.fromEntries(
       item.meters.map((meter) => [
         meter.id,
-        meter.nextVerificationDate.split('-').reverse().join('.'),
+        formatDate(meter.nextVerificationDate),
       ]),
     ),
     statusLabel: unityProviderContractStatusLabels[item.status],
@@ -134,6 +135,19 @@ const columns = computed<TableColumn<UnityProviderContractRow>[]>(() =>
         { key: 'unities', label: 'Следующая поверка' },
       ],
 );
+
+function readingMenu(row: UnityProviderContractRow): TableRowAction[] {
+  if (!props.dashboard || !auth.canEditMeterReadings || row.isDeleted) return [];
+
+  return row.meters.map((meter) => ({
+    value: 'reading-' + meter.id,
+    label: 'Внести показания',
+    description: meter.name,
+    icon: IconPencilPlus,
+    disabled: readingModal.value?.saving,
+    run: () => { readingMeter.value = meter; },
+  }));
+}
 
 function rowRoute(row: UnityProviderContractRow) {
   return '/unity-provider-contracts/' + row.id;
@@ -207,6 +221,7 @@ onBeforeRouteLeave(() => !auth.user || !readingModal.value?.saving);
 
 const createAction = computed<TableCreateAction | undefined>(() => auth.canManageRentalRegistry && !props.dashboard ? {
   label: 'Добавить договор поставщика',
+  mobileText: 'Договор',
   to: createRoute.value,
 } : undefined);
 </script>
@@ -220,6 +235,8 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canManag
     @action="load()"
   />
   <DataTable
+    :show-filter-reset="dashboard && filtered"
+    @reset-filters="resetFilters"
     :create-action="createAction"
     v-model:show-deleted="showDeleted"
     @visibility-changed="load(1)"
@@ -228,6 +245,7 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canManag
     @deleted="deleted"
     :rows="rows"
     :columns="columns"
+    :row-menu="readingMenu"
     caption="Договоры коммунальных поставщиков"
     hide-heading
     :loading="loading"
@@ -252,11 +270,8 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canManag
       v-if="dashboard"
       #filters
     >
-      <DataTableFilters
-        :reset="filtered"
-        @reset="resetFilters"
-      >
-        <div class="col-12 col-lg-3">
+      <DataTableFilters>
+        <div>
           <ReferenceSelect
             id="dashboard-provider-filter"
             v-model="providerId"
@@ -269,7 +284,7 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canManag
             @update:model-value="load(1)"
           />
         </div>
-        <div class="col-12 col-lg-3">
+        <div>
           <ReferenceSelect
             id="dashboard-unity-filter"
             v-model="unityId"
@@ -282,7 +297,7 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canManag
             @update:model-value="load(1)"
           />
         </div>
-        <div class="col-12 col-lg-3">
+        <div>
           <label
             for="dashboard-status-filter"
             class="form-label"
@@ -297,7 +312,7 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canManag
             @update:model-value="load(1)"
           />
         </div>
-        <div class="col-12 col-lg-3">
+        <div>
           <label class="form-check form-switch">
             <input
               v-model="withMeters"
@@ -357,31 +372,13 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canManag
           :key="meter.id"
           class="d-flex align-items-center flex-wrap gap-1"
         >
-          <Badge
-            v-if="dashboard"
-            action
-            :color="row.meterColors[meter.id]"
-            wrap
-            @click.stop="selectedMeterId = meter.id"
-          >
-            {{ meter.name }}
-          </Badge>
-          <Badge
-            v-else
+          <EntityPreviewBadge
             :to="'/meters/' + meter.id"
+            :color="(dashboard && row.meterColors[meter.id]) || undefined"
             wrap
           >
             {{ meter.name }}
-          </Badge>
-          <button
-            v-if="dashboard && auth.canEditMeterReadings"
-            type="button"
-            class="btn btn-outline-secondary btn-sm"
-            title="Внести показания этого счётчика"
-            @click.stop="readingMeter = meter"
-          >
-            Показания
-          </button>
+          </EntityPreviewBadge>
         </div>
         <span
           v-if="!row.meters.length"
@@ -415,11 +412,6 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canManag
     kind="utility"
     :contract-id="selectedContractId"
     @close="selectedContractId = null"
-  />
-  <MeterDetailsModal
-    v-if="selectedMeterId !== null"
-    :meter-id="selectedMeterId"
-    @close="selectedMeterId = null"
   />
   <MeterReadingCreateModal
     v-if="auth.canEditMeterReadings && readingMeter"

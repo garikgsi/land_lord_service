@@ -140,6 +140,7 @@ onBeforeUnmount(() => {
 
 const createAction = computed<TableCreateAction | undefined>(() => auth.canManageRentalRegistry ? {
   label: 'Добавить договор',
+  mobileText: 'Договор',
   to: createRoute.value,
 } : undefined);
 </script>
@@ -164,11 +165,15 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canManag
   />
   <section class="card">
     <ContractTable
+      mobile-list
       :create-action="createAction"
+      :show-filter-reset="filtered"
+      @reset-filters="resetFilters"
       v-model:show-deleted="showDeleted"
       @visibility-changed="changePage(1)"
       @restored="load()"
       @deleted="load"
+      @updated="load"
       :items="items"
       :total="total"
       :page="page"
@@ -178,11 +183,8 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canManag
       @sort-change="changeSort"
     >
       <template #filters>
-        <DataTableFilters
-          :reset="filtered"
-          @reset="resetFilters"
-        >
-          <div class="col-12 col-lg-3">
+        <DataTableFilters>
+          <div>
             <label
               for="contracts-search"
               class="form-label"
@@ -201,7 +203,7 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canManag
               @input="searchChanged"
             />
           </div>
-          <div class="col-12 col-lg-3">
+          <div>
             <ReferenceSelect
               id="contracts-object-filter"
               v-model="objectId"
@@ -214,7 +216,7 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canManag
               @update:model-value="filterChanged"
             />
           </div>
-          <div class="col-12 col-lg-3">
+          <div>
             <label
               for="contracts-status"
               class="form-label"
@@ -244,7 +246,7 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canManag
               </option>
             </select>
           </div>
-          <div class="col-12 col-lg-3">
+          <div>
             <DateRangeInput
               id="contracts-period"
               v-model:from="expiryFrom"
@@ -255,7 +257,7 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canManag
           </div>
           <div
             v-if="filterError"
-            class="col-12 text-danger"
+            class="w-100 text-danger"
             role="alert"
           >
             {{ filterError }}

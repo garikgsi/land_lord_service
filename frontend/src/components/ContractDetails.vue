@@ -4,7 +4,7 @@ import { computed } from 'vue';
 import Badge from './ui/Badge.vue';
 import DetailsGrid from './ui/DetailsGrid.vue';
 import { contractStatusColors, contractStatusLabels, contractUtilityPaymentLabels } from '../store/contracts';
-import { meterReadingDate } from '../use/meterReading';
+import { formatDate } from '../use/dateFormat';
 import type { ContractDetailsProps } from '../types/components/ContractDetails';
 import type { DetailField } from '../types/components/ui/DetailsGrid';
 
@@ -35,11 +35,11 @@ const fields = computed<DetailField[]>(() => {
       entityColor: landLordColor,
     },
     { label: 'Арендатор', value: contract.renter.name, to: '/renters/' + contract.renter.id },
-    { label: 'Начало аренды', value: meterReadingDate(contract.contractDate) },
-    { label: 'Окончание аренды', value: meterReadingDate(contract.expiryDate) },
+    { label: 'Начало аренды', value: formatDate(contract.contractDate) },
+    { label: 'Окончание аренды', value: formatDate(contract.expiryDate) },
     {
       label: 'Дата аннулирования',
-      value: contract.annulmentDate ? meterReadingDate(contract.annulmentDate) : '—',
+      value: contract.annulmentDate ? formatDate(contract.annulmentDate) : '—',
     },
     { label: 'Оплата коммуналки', value: contractUtilityPaymentLabels[contract.utilityPayment] },
     { label: 'Ежемесячный платёж', value: contract.monthlyPayment.replace('.', ',') + ' ₽' },
@@ -47,7 +47,7 @@ const fields = computed<DetailField[]>(() => {
     { label: 'Обеспечительный платёж', value: contract.securityPayment.replace('.', ',') + ' ₽' },
     {
       label: 'Дата индексации',
-      value: contract.increaseDate ? meterReadingDate(contract.increaseDate) : '—',
+      value: contract.increaseDate ? formatDate(contract.increaseDate) : '—',
     },
     {
       label: 'Процент индексации',
@@ -56,7 +56,7 @@ const fields = computed<DetailField[]>(() => {
     },
     {
       label: 'Последняя индексация',
-      value: contract.lastIndexationDate ? meterReadingDate(contract.lastIndexationDate) : '—',
+      value: contract.lastIndexationDate ? formatDate(contract.lastIndexationDate) : '—',
     },
     {
       label: 'Период напоминания об индексации',
@@ -67,7 +67,7 @@ const fields = computed<DetailField[]>(() => {
     {
       label: 'Следующее напоминание',
       value: contract.nextIndexationReminderDate
-        ? meterReadingDate(contract.nextIndexationReminderDate)
+        ? formatDate(contract.nextIndexationReminderDate)
         : '—',
     },
   ];

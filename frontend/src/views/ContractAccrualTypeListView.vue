@@ -25,6 +25,7 @@ const columns: TableColumn<(typeof rows)[number]>[] = [{ key: 'name', label: 'Н
       :columns="columns"
       :caption="title"
       hide-heading
+      mobile-list
     />
   </section>
 </template>

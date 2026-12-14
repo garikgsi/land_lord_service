@@ -1,12 +1,17 @@
 <script setup lang="ts">
+import { formatDate } from '../use/dateFormat';
 import Badge from './ui/Badge.vue';
-import { computed } from 'vue';
+import { computed, nextTick, ref, shallowRef } from 'vue';
+import ContractActions from './ContractActions.vue';
+import { showNotice } from '../use/notice';
+import { DATA_SAVED_MESSAGE } from '../messages';
 import { useAuthStore } from '../store/auth';
 import DataTable from './ui/DataTable.vue';
 import TableMoney from './ui/TableMoney.vue';
-import { contractStatusColors, contractStatusLabels } from '../store/contracts';
+import { contractActionItems, contractStatusColors, contractStatusLabels } from '../store/contracts';
+import type { ContractAction } from '../types/components/ContractActions';
 import type { ContractTableProps, ContractTableRow } from '../types/components/ContractTable';
-import type { TableColumn, TableSort } from '../types/components/ui/DataTable';
+import type { TableColumn, TableRowAction, TableSort } from '../types/components/ui/DataTable';
 
 const auth = useAuthStore();
 const deleteEndpoint = computed(() =>
@@ -14,11 +19,14 @@ const deleteEndpoint = computed(() =>
 );
 const props = defineProps<ContractTableProps>();
 const showDeleted = defineModel<boolean>('showDeleted', { default: false });
-const emit = defineEmits<{ pageChange: [page: number]; sortChange: [value: TableSort | null]; deleted: []; restored: []; visibilityChanged: [] }>();
+const emit = defineEmits<{ pageChange: [page: number]; resetFilters: []; sortChange: [value: TableSort | null]; deleted: []; restored: []; visibilityChanged: []; updated: [] }>();
+const selectedContract = shallowRef<ContractTableRow>();
+const actions = ref<InstanceType<typeof ContractActions> | null>(null);
+const showContractMenu = computed(() => props.mobileList && auth.canManageRentalRegistry);
 const rows = computed<ContractTableRow[]>(() =>
   props.items.map((record) => ({
     ...record,
-    period: record.contractDate + ' — ' + record.effectiveEnd,
+    period: formatDate(record.contractDate) + ' — ' + formatDate(record.effectiveEnd),
     payment: record.monthlyPayment,
     statusLabel: contractStatusLabels[record.status],
     statusColor: contractStatusColors[record.status],
@@ -37,6 +45,33 @@ function deletable(row: ContractTableRow) {
   return !row.isSigned;
 }
 
+function canAct(row: ContractTableRow) {
+  return showContractMenu.value && row.isSigned && !row.isDeleted;
+}
+
+function contractMenu(row: ContractTableRow): TableRowAction[] {
+  if (!canAct(row)) return [];
+
+  return contractActionItems.map((item) => ({
+    ...item,
+    run: () => openAction(row, item.value),
+  }));
+}
+
+async function openAction(row: ContractTableRow, action: ContractAction) {
+  if (props.loading || !canAct(row) || actions.value?.busy) return;
+
+  selectedContract.value = row;
+  await nextTick();
+  actions.value?.open(action);
+}
+
+function actionUpdated() {
+  selectedContract.value = undefined;
+  showNotice(DATA_SAVED_MESSAGE);
+  emit('updated');
+}
+
 function rowRoute(row: ContractTableRow) {
   return '/contracts/' + row.id;
 }
@@ -49,11 +84,16 @@ function rowLabel(row: ContractTableRow) {
 <template>
   <DataTable
     :create-action="createAction"
+    :mobile-list="mobileList"
+    :show-filter-reset="showFilterReset"
+    @reset-filters="emit('resetFilters')"
     v-model:show-deleted="showDeleted"
     @visibility-changed="emit('visibilityChanged')"
     @restored="emit('restored')"
     :delete-endpoint="deleteEndpoint"
     :delete-allowed="deletable"
+    :row-menu="contractMenu"
+    row-menu-label="Действия с договором"
     @deleted="emit('deleted')"
     :rows="rows"
     :columns="columns"
@@ -75,6 +115,39 @@ function rowLabel(row: ContractTableRow) {
     >
       <slot name="filters">
       </slot>
+    </template>
+    <template
+      v-if="mobileList"
+      #mobileMeta="{ row }"
+    >
+      <Badge
+        :color="row.statusColor"
+        class="contract-list-status flex-shrink-0"
+        size="small"
+        wrap
+      >
+        {{ row.statusLabel }}
+      </Badge>
+    </template>
+    <template
+      v-if="mobileList"
+      #mobileDetails="{ row }"
+    >
+      <div>
+        {{ row.space.object.name }} · {{ row.renter.name }} · {{ row.contractType.name }}
+      </div>
+      <div class="d-flex column-gap-2">
+        <span class="contract-list-value">
+          <TableMoney :amount="row.payment" />
+          руб.
+        </span>
+        <span
+          v-if="row.status !== 'cancelled'"
+          class="contract-list-value ms-auto text-end text-blue"
+        >
+          {{ row.period }}
+        </span>
+      </div>
     </template>
     <template #cell="{ row, column }">
       <template v-if="column.key === 'contractNum'">
@@ -111,4 +184,20 @@ function rowLabel(row: ContractTableRow) {
       </Badge>
     </template>
   </DataTable>
+  <ContractActions
+    v-if="selectedContract"
+    ref="actions"
+    :contract="selectedContract"
+    hide-menu
+    @updated="actionUpdated"
+  />
 </template>
+
+<style scoped>
+.contract-list-status {
+  max-inline-size: 50%;
+}
+.contract-list-value {
+  min-inline-size: 0;
+}
+</style>

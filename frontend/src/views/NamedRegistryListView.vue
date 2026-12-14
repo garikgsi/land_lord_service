@@ -78,6 +78,7 @@ onBeforeUnmount(() => {
 
 const createAction = computed<TableCreateAction | undefined>(() => auth.canManageRentalRegistry ? {
   label: props.kind === 'ownerships' ? 'Добавить форму собственности' : 'Добавить тип договора',
+  mobileText: props.kind === 'ownerships' ? 'Форма собственности' : 'Тип договора',
   to: fromTable(basePath.value + '/new'),
 } : undefined);
 </script>
@@ -103,11 +104,13 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canManag
   <section class="card">
     <DataTable
       :create-action="createAction"
+      mobile-list
       server-sorting
       @sort-change="changeSort"
       v-model:show-deleted="showDeleted"
       @visibility-changed="load()"
       @restored="load()"
+      show-row-menu
       :delete-endpoint="deleteEndpoint"
       @deleted="load"
       :rows="items"
@@ -119,7 +122,7 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canManag
     >
       <template #filters>
         <DataTableFilters>
-          <div class="col-12 col-lg-3">
+          <div>
             <label
               for="catalogue-search"
               class="form-label"

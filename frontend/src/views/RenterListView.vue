@@ -89,6 +89,7 @@ onBeforeUnmount(() => {
 
 const createAction = computed<TableCreateAction | undefined>(() => auth.canManageRentalRegistry ? {
   label: 'Добавить арендатора',
+  mobileText: 'Арендатор',
   to: fromTable('/renters/new'),
 } : undefined);
 </script>
@@ -114,9 +115,11 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canManag
   <section class="card">
     <DataTable
       :create-action="createAction"
+      mobile-list
       v-model:show-deleted="showDeleted"
       @visibility-changed="changePage(1)"
       @restored="load()"
+      show-row-menu
       :delete-endpoint="deleteEndpoint"
       @deleted="deleted"
       :rows="items"
@@ -132,7 +135,7 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canManag
     >
       <template #filters>
         <DataTableFilters>
-          <div class="col-12 col-lg-3">
+          <div>
             <label
               for="renters-search"
               class="form-label"
@@ -152,6 +155,11 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canManag
             />
           </div>
         </DataTableFilters>
+      </template>
+      <template #mobileDetails="{ row }">
+        {{ row.ownership.name }}<template v-if="row.inn">
+          · ИНН {{ row.inn }}
+        </template>
       </template>
     </DataTable>
   </section>

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { IconBuildingEstate } from '@tabler/icons-vue';
+import AndroidDownloadLink from './ui/AndroidDownloadLink.vue';
 import type { AuthCardProps } from '../types/components/AuthCard';
 defineProps<AuthCardProps>();
 </script>
@@ -40,7 +41,7 @@ defineProps<AuthCardProps>();
           target="_blank"
           rel="noopener"
         >
-          Инструкция пользователя
+          Инструкция
         </a>
         <a
           class="text-success ms-2"
@@ -50,6 +51,7 @@ defineProps<AuthCardProps>();
         >
           API v0.1
         </a>
+        <AndroidDownloadLink />
       </p>
     </div>
   </main>

@@ -51,3 +51,33 @@ test('the Basic badge supports links and buttons with the same shared shell', as
     await server.close();
   }
 });
+
+test('entity links use preview buttons while other links keep their destination', async () => {
+  const server = await createServer({ server: { middlewareMode: true }, logLevel: 'error' });
+
+  try {
+    const { default: EntityPreviewBadge } = await server.ssrLoadModule('/src/components/ui/EntityPreviewBadge.vue');
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: '/:pathMatch(.*)*', component: { render: () => null } }],
+    });
+    const app = createSSRApp({
+      render: () => h('div', [
+        h(EntityPreviewBadge, {
+          to: { path: '/contracts/7', query: { tab: 'accruals' } },
+          class: 'list-item-meta-badge',
+          entityColor: '#c6cdf6',
+        }, () => 'Договор № 7'),
+        h(EntityPreviewBadge, { to: '/notifications/8' }, () => 'Оповещение'),
+      ]),
+    });
+
+    app.use(router);
+    const html = (await renderToString(app)).replaceAll(/<!--.*?-->/g, '');
+
+    assert.match(html, /<button(?=[^>]*aria-haspopup="dialog")(?=[^>]*list-item-meta-badge)[^>]*>\s*Договор № 7\s*<\/button>/);
+    assert.match(html, /<a[^>]*href="\/notifications\/8"[^>]*>\s*Оповещение\s*<\/a>/);
+  } finally {
+    await server.close();
+  }
+});

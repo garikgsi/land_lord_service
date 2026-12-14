@@ -67,6 +67,7 @@ defineExpose({ reload });
 
 const createAction = computed<TableCreateAction | undefined>(() => auth.canManageRentalRegistry ? {
   label: 'Добавить договор на объекте',
+  mobileText: 'Договор',
   to: createRoute.value,
   variant: 'secondary',
 } : undefined);
@@ -81,6 +82,7 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canManag
     @action="reload()"
   />
   <RentalContractsTable
+    mobile-list
     :create-action="createAction"
     :items="items"
     :total="total"

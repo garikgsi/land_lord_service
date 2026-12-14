@@ -30,7 +30,7 @@ const title = computed(
     (props.kind === 'rental' ? 'Договор аренды' : 'Договор коммунального поставщика') +
     (record.value?.contractNum ? ' № ' + record.value.contractNum : ''),
 );
-const cardRoute = computed(() => fromTable(basePath.value + props.contractId));
+const cardRoute = computed(() => fromTable(props.cardTo ?? basePath.value + props.contractId));
 let controller: AbortController | undefined;
 
 async function load() {

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate, formatDateTime } from '../use/dateFormat';
 import ReportNotice from '../components/ui/ReportNotice.vue';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { IconCheck, IconPlus } from '@tabler/icons-vue';
@@ -16,6 +17,7 @@ import '@fullcalendar/vue3/skeleton.css';
 import '@fullcalendar/vue3/themes/classic/theme.css';
 import '@fullcalendar/vue3/themes/classic/palette.css';
 import Badge from '../components/ui/Badge.vue';
+import EntityPreviewBadge from '../components/ui/EntityPreviewBadge.vue';
 import ColorInput from '../components/ui/ColorInput.vue';
 import DataTableFilters from '../components/ui/DataTableFilters.vue';
 import FormModal from '../components/ui/FormModal.vue';
@@ -84,7 +86,7 @@ const error = ref('');
 const actionError = ref('');
 const saving = ref(false);
 const dueLabel = computed(() =>
-  selected.value ? new Date(selected.value.start + 'T00:00:00').toLocaleDateString('ru-RU') : '',
+  selected.value ? formatDate(selected.value.start) : '',
 );
 const completionPath = computed(() => {
   const item = selected.value;
@@ -105,7 +107,7 @@ const completionLabel = computed(() => {
 
   const actor = completion.userName ?? 'Пользователь № ' + completion.userId;
 
-  return actor + ' · ' + new Date(completion.completedAt).toLocaleString('ru-RU');
+  return actor + ' · ' + formatDateTime(completion.completedAt);
 });
 const legend = computed(() => {
   const scope = activeScope.value;
@@ -348,6 +350,8 @@ onBeforeUnmount(() => {
   employeesController?.abort();
 });
 
+const calendarDateFormat: CalendarOptions['popoverFormat'] = ({ date }) =>
+  formatDate(date.marker.toISOString());
 const calendarOptions: CalendarOptions = {
   plugins: [themePlugin, dayGridPlugin, listPlugin, interactionPlugin],
   locale: ruLocale,
@@ -359,6 +363,8 @@ const calendarOptions: CalendarOptions = {
     right: 'dayGridMonth,listMonth',
   },
   listText: 'Список',
+  listDayAltFormat: calendarDateFormat,
+  popoverFormat: calendarDateFormat,
   noEventsText: 'Событий пока нет',
   dayMaxEvents: 3,
   eventDisplay: 'block',
@@ -430,7 +436,7 @@ const calendarOptions: CalendarOptions = {
         :reset="filtered && !saving"
         @reset="resetFilters"
       >
-        <div class="col-12 col-lg-3">
+        <div>
           <label
             for="calendar-scope"
             class="form-label"
@@ -452,7 +458,7 @@ const calendarOptions: CalendarOptions = {
             </option>
           </select>
         </div>
-        <div class="col-12 col-lg-3">
+        <div>
           <label
             for="calendar-completion"
             class="form-label"
@@ -480,13 +486,14 @@ const calendarOptions: CalendarOptions = {
           <button
             type="button"
             class="btn btn-primary"
+            aria-label="Добавить событие"
             @click="openPersonal()"
           >
             <IconPlus
               :size="16"
               aria-hidden="true"
             />
-            Добавить событие
+            Событие
           </button>
         </template>
       </DataTableFilters>
@@ -583,14 +590,14 @@ const calendarOptions: CalendarOptions = {
         v-if="selected.links.length"
         class="d-flex flex-wrap gap-2"
       >
-        <Badge
+        <EntityPreviewBadge
           v-for="link in selected.links"
           :key="link.path"
           :to="link.path"
           wrap
         >
           {{ link.label }}
-        </Badge>
+        </EntityPreviewBadge>
       </div>
       <ReportNotice
         v-if="actionError"

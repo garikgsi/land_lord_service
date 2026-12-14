@@ -86,7 +86,7 @@ function escape() {
   >
     <summary
       ref="trigger"
-      class="btn btn-outline-secondary btn-icon btn-sm"
+      class="btn btn-outline-secondary btn-icon"
       aria-label="Выбрать столбцы"
       title="Выбрать видимые столбцы таблицы"
     >

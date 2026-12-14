@@ -9,6 +9,7 @@ export interface ObjectUtilityData {
   unityProvider: UnityProvider;
   meters: Meter[];
   contract: UnityProviderContract | null;
+  expiryAttention: boolean;
 }
 
 export interface ObjectUtilityRow extends ObjectUtilityData {

@@ -185,6 +185,12 @@ export const router = createRouter({
           meta: { rentalRegistry: true, rentalRegistryEdit: true },
         },
         {
+          path: 'contracts/:contractId(\\d+)/accruals/:accrualId(\\d+)',
+          component: () => import('./views/AccrualDetailsView.vue'),
+          props: true,
+          meta: { rentalRegistry: true },
+        },
+        {
           path: 'contracts/:id(\\d+)',
           component: () => import('./views/ContractEditView.vue'),
           meta: { rentalRegistry: true },

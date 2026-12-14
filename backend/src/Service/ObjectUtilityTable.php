@@ -9,6 +9,7 @@ use App\Dto\ObjectUnityProviderListQuery;
 use App\Dto\ObjectUtilityTableQuery;
 use App\Dto\UnityProviderContractListQuery;
 use App\Entity\RentalObject;
+use App\Notification\NotificationKind;
 
 final readonly class ObjectUtilityTable
 {
@@ -16,6 +17,7 @@ final readonly class ObjectUtilityTable
         private ObjectUnityProviderService $providers,
         private MeterService $meters,
         private UnityProviderContractService $contracts,
+        private NotificationTypeService $notificationTypes,
     ) {
     }
 
@@ -41,7 +43,18 @@ final readonly class ObjectUtilityTable
             'meters' => static fn (array $row) => [] === $row['meters'] ? null : implode(', ', array_column($row['meters'], 'name')),
         ]);
 
-        return ['items' => array_slice($rows, ($input->page - 1) * 20, 20), 'total' => count($rows), 'page' => $input->page, 'pageSize' => 20];
+        $warning = $this->notificationTypes->configuration(NotificationKind::SupplierContractExpiry);
+        $today = new \DateTimeImmutable('today', new \DateTimeZone('Europe/Moscow'));
+        $todayDate = $today->format('Y-m-d');
+        $throughDate = $warning?->isActive() ? $today->modify('+'.$warning->getDays().' days')->format('Y-m-d') : null;
+        $items = array_map(static function (array $row) use ($todayDate, $throughDate): array {
+            $expiry = $row['contract']['expiryDate'] ?? null;
+            $row['expiryAttention'] = null !== $expiry && null !== $throughDate && $expiry >= $todayDate && $expiry <= $throughDate;
+
+            return $row;
+        }, array_slice($rows, ($input->page - 1) * 20, 20));
+
+        return ['items' => $items, 'total' => count($rows), 'page' => $input->page, 'pageSize' => 20];
     }
 
     public static function assemble(array $associations, array $meters, array $contracts): array

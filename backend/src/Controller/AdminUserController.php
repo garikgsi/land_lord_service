@@ -8,6 +8,7 @@ use App\Dto\UserInput;
 use App\Dto\UserListQuery;
 use App\Entity\User;
 use App\Repository\UserRepository;
+use App\Security\Role;
 use App\Security\UserManagementAccess;
 use App\Service\PasswordResetService;
 use App\Service\UserAdministration;
@@ -36,6 +37,7 @@ final class AdminUserController extends AbstractController
 
     #[Route('', name: 'admin_users_list', methods: ['GET'])]
     #[OA\Get(description: 'ROLE_ADMIN. Поиск по имени, фамилии, email, должности или телефону без учёта регистра; email по возрастанию, 20 записей на страницу.', summary: 'Список пользователей')]
+    #[OA\Parameter(name: 'role', description: 'Показать пользователей, которым назначена эта роль', in: 'query', schema: new OA\Schema(type: 'string', enum: Role::class))]
     #[OA\Response(response: 200, description: 'Success', content: new OA\JsonContent(ref: '#/components/schemas/UserList'))]
     #[OA\Response(ref: '#/components/responses/Unauthorized', response: 401)]
     #[OA\Response(ref: '#/components/responses/Forbidden', response: 403)]
@@ -59,6 +61,10 @@ final class AdminUserController extends AbstractController
             $query->andWhere('u.active = true AND u.blocked = false');
         } elseif ('pending' === $input->state) {
             $query->andWhere('u.active = false AND u.blocked = false');
+        }
+        if (null !== $input->role) {
+            $query->andWhere("LOCATE(:assignedRole, CONCAT(u.roles, '')) > 0")
+                ->setParameter('assignedRole', json_encode($input->role->value, JSON_THROW_ON_ERROR));
         }
         $total = (int) (clone $query)->select('COUNT(u.id)')->getQuery()->getSingleScalarResult();
         \App\Service\ListSort::apply($query, $input->sort, [

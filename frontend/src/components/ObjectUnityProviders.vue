@@ -3,6 +3,7 @@ import ReportNotice from '../components/ui/ReportNotice.vue';
 import { useServerTableSort } from '../use/tableSort';
 import useCreateNavigation from '../use/createNavigation';
 import Badge from './ui/Badge.vue';
+import EntityPreviewBadge from './ui/EntityPreviewBadge.vue';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { onBeforeRouteLeave } from 'vue-router';
 import { IconPencilPlus } from '@tabler/icons-vue';
@@ -12,7 +13,6 @@ import type { Meter } from '../types/models/Meter';
 import type { FormState } from '../types/components/FormState';
 import DataTable from './ui/DataTable.vue';
 import DataTableFilters from './ui/DataTableFilters.vue';
-import MeterDetailsModal from './MeterDetailsModal.vue';
 import MeterReadingCreateModal from './MeterReadingCreateModal.vue';
 import ReferenceSelect from './ui/ReferenceSelect.vue';
 import SelectInput from './ui/SelectInput.vue';
@@ -23,7 +23,7 @@ import { useServiceSettingsStore } from '../store/serviceSettings';
 import useApi from '../use/api';
 import type { ObjectUnityProvidersProps } from '../types/forms/Meter';
 import type { RegistryList } from '../types/api/Registry';
-import type { TableColumn, TableCreateAction } from '../types/components/ui/DataTable';
+import type { TableColumn, TableCreateAction, TableRowAction } from '../types/components/ui/DataTable';
 
 const { fromTable } = useCreateNavigation();
 const props = defineProps<ObjectUnityProvidersProps>();
@@ -46,7 +46,6 @@ const rows = computed(() => items.value.map((row) => presentObjectUtilityRow(row
 const filtered = computed(
   () => !!(providerId.value || unityId.value || status.value !== 'all' || withMeters.value),
 );
-const selectedMeterId = ref<number | null>(null);
 const readingMeter = ref<Meter | null>(null);
 const readingModal = ref<Pick<FormState, 'saving'> | null>(null);
 const createRoute = computed(() =>
@@ -67,6 +66,19 @@ const columns: TableColumn<ObjectUtilityRow>[] = [
   { key: 'meters', label: 'Счетчик' },
 ];
 
+function readingMenu(row: ObjectUtilityRow): TableRowAction[] {
+  if (!auth.canEditMeterReadings) return [];
+
+  return row.meters.map((meter) => ({
+    value: 'reading-' + meter.id,
+    label: 'Внести показания',
+    description: meter.name,
+    icon: IconPencilPlus,
+    disabled: readingModal.value?.saving,
+    run: () => { readingMeter.value = meter; },
+  }));
+}
+
 function rowRoute(row: ObjectUtilityRow) {
   if (row.contract) return '/unity-provider-contracts/' + row.contract.id;
 
@@ -74,6 +86,18 @@ function rowRoute(row: ObjectUtilityRow) {
     path: '/unity-provider-contracts',
     query: { objectId: String(props.objectId), unityProviderId: String(row.unityProvider.id) },
   };
+}
+
+function providerTitleClass(row: ObjectUtilityRow) {
+  const color = row.contract?.status === 'active' ? 'text-green' : 'text-red';
+
+  return 'list-group-item-status-title ' + color;
+}
+
+function contractLabel(row: ObjectUtilityRow) {
+  if (!row.contract) return 'Без договора';
+
+  return row.contract.contractNum ? 'Договор № ' + row.contract.contractNum : 'Договор';
 }
 
 function resetFilters() {
@@ -137,6 +161,7 @@ onMounted(() => void load());
 
 const createAction = computed<TableCreateAction | undefined>(() => auth.canManageRentalRegistry ? {
   label: 'Добавить договор поставщика',
+  mobileText: 'Договор',
   to: createRoute.value,
   variant: 'secondary',
 } : undefined);
@@ -149,9 +174,15 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canManag
       :message="error"
     />
     <DataTable
+      mobile-list
+      :mobile-title="(row) => row.unityProvider.name"
+      :mobile-title-class="providerTitleClass"
+      :show-filter-reset="filtered"
+      @reset-filters="resetFilters"
       :create-action="createAction"
       :rows="rows"
       :columns="columns"
+      :row-menu="readingMenu"
       caption="Поставщики и счетчики"
       :row-route="rowRoute"
       :loading="loading"
@@ -162,11 +193,8 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canManag
       @sort-change="changeSort"
     >
       <template #filters>
-        <DataTableFilters
-          :reset="filtered"
-          @reset="resetFilters"
-        >
-          <div class="col-12 col-lg-3">
+        <DataTableFilters>
+          <div>
             <ReferenceSelect
               id="object-provider-filter"
               v-model="providerId"
@@ -178,7 +206,7 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canManag
               :validate-on-blur="false"
             />
           </div>
-          <div class="col-12 col-lg-3">
+          <div>
             <ReferenceSelect
               id="object-unity-filter"
               v-model="unityId"
@@ -190,7 +218,7 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canManag
               :validate-on-blur="false"
             />
           </div>
-          <div class="col-12 col-lg-3">
+          <div>
             <label
               for="object-contract-status-filter"
               class="form-label"
@@ -204,7 +232,7 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canManag
               :options="statusOptions"
             />
           </div>
-          <div class="col-12 col-lg-3">
+          <div>
             <label class="form-check form-switch">
               <input
                 v-model="withMeters"
@@ -219,6 +247,56 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canManag
           </div>
         </DataTableFilters>
       </template>
+      <template #mobileMeta="{ row }">
+        <Badge
+          v-if="row.unity"
+          color="blue"
+          class="list-item-meta-badge flex-shrink-0"
+          size="small"
+          wrap
+        >
+          {{ row.unity.name }}
+        </Badge>
+      </template>
+      <template #mobileDetails="{ row }">
+        <div
+          class="d-flex flex-wrap column-gap-2"
+          :class="{ 'object-utility-contract-spaced': row.unity }"
+        >
+          <span>
+            {{ contractLabel(row) }}
+          </span>
+          <span
+            v-if="row.contract"
+            class="ms-auto text-end text-nowrap"
+            :class="{ 'text-orange': row.expiryAttention, 'text-blue': row.contract.expiryDate && !row.expiryAttention }"
+          >
+            <template v-if="row.contract.expiryDate">
+              до
+            </template>
+            {{ row.expiryLabel }}
+          </span>
+        </div>
+        <div class="d-flex flex-wrap gap-1 py-1">
+          <EntityPreviewBadge
+            v-for="meter in row.meters"
+            :key="meter.id"
+            :to="'/meters/' + meter.id"
+            :color="meter.badgeColor"
+            size="small"
+            wrap
+          >
+            {{ meter.name }}
+          </EntityPreviewBadge>
+          <Badge
+            v-if="!row.meters.length"
+            color="secondary"
+            size="small"
+          >
+            Без счетчика
+          </Badge>
+        </div>
+      </template>
       <template #cell="{ row, column }">
         <div
           v-if="column.key === 'meters'"
@@ -229,31 +307,13 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canManag
             :key="meter.id"
             class="d-inline-flex align-items-center gap-1 mw-100"
           >
-            <Badge
-              action
-              @click.stop="selectedMeterId = meter.id"
+            <EntityPreviewBadge
+              :to="'/meters/' + meter.id"
               :color="meter.badgeColor"
               wrap
             >
               {{ meter.name }}
-            </Badge>
-            <button
-              v-if="auth.canEditMeterReadings"
-              type="button"
-              class="btn btn-outline-secondary btn-sm flex-shrink-0"
-              title="Внести показания"
-              aria-label="Внести показания"
-              @click.stop="readingMeter = meter"
-            >
-              <IconPencilPlus
-                :size="16"
-                class="d-md-none"
-                aria-hidden="true"
-              />
-              <span class="d-none d-md-inline">
-                Показания
-              </span>
-            </button>
+            </EntityPreviewBadge>
           </div>
           <span
             v-if="!row.meters.length"
@@ -294,9 +354,10 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canManag
     @close="readingMeter = null"
     @saved="readingCreated"
   />
-  <MeterDetailsModal
-    v-if="selectedMeterId !== null"
-    :meter-id="selectedMeterId"
-    @close="selectedMeterId = null"
-  />
 </template>
+
+<style scoped>
+.object-utility-contract-spaced {
+  padding-block-start: 3px;
+}
+</style>

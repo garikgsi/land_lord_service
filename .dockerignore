@@ -7,6 +7,14 @@
 **/var
 **/node_modules
 **/dist
+**/dist-mobile
+frontend/android/.gradle
+frontend/android/**/build
+frontend/android/local.properties
+frontend/android/**/google-services.json
+frontend/android/**/*.jks
+frontend/android/**/*.keystore
+frontend/android/**/keystore.properties
 .DS_Store
 var
 .idea

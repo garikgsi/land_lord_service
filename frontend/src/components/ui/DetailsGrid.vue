@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import Badge from './Badge.vue';
+import EntityPreviewBadge from './EntityPreviewBadge.vue';
 import type { DetailsGridProps } from '../../types/components/ui/DetailsGrid';
 
 defineProps<DetailsGridProps>();
@@ -16,14 +16,14 @@ defineProps<DetailsGridProps>();
         {{ field.label }}
       </dt>
       <dd class="datagrid-content text-break mb-0">
-        <Badge
+        <EntityPreviewBadge
           v-if="field.to"
           :to="field.to"
           :entity-color="field.entityColor"
           wrap
         >
           {{ field.value }}
-        </Badge>
+        </EntityPreviewBadge>
         <template v-else>
           {{ field.value }}
         </template>

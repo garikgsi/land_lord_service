@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate, formatDateTime } from '../use/dateFormat';
 import ReportNotice from '../components/ui/ReportNotice.vue';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { RouterLink, useRoute } from 'vue-router';
@@ -15,12 +16,10 @@ const error = ref('');
 const completionError = ref('');
 const title = computed(() => record.value?.title ?? 'Уведомление');
 const createdLabel = computed(() =>
-  record.value ? new Date(record.value.createdAt).toLocaleString('ru-RU') : '',
+  record.value ? formatDateTime(record.value.createdAt) : '',
 );
 const dueLabel = computed(() =>
-  record.value?.dueDate
-    ? new Date(record.value.dueDate + 'T00:00:00').toLocaleDateString('ru-RU')
-    : '',
+  record.value?.dueDate ? formatDate(record.value.dueDate) : '',
 );
 const saving = ref(false);
 let controller: AbortController | undefined;

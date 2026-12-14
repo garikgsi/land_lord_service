@@ -1,4 +1,5 @@
 import type { RouteLocationRaw } from 'vue-router';
+import type { ActionMenuItem } from './ActionMenu';
 
 export interface TableRecord {
   id: number | string;
@@ -32,16 +33,22 @@ export interface TableColumn<T extends TableRecord> {
 
 export type TableCreateAction = {
   label: string;
+  mobileText: string;
+  text?: string;
   variant?: 'primary' | 'secondary';
-} & ({ to: RouteLocationRaw; text?: never } | { run: () => void; disabled?: boolean; text?: string });
+} & ({ to: RouteLocationRaw } | { run: () => void; disabled?: boolean });
 
 export type TableAction = {
   id: string;
   disabled?: boolean;
 } & (
-  | { type: 'export'; endpoint: string; filename: string }
+  | { type: 'export'; endpoint: string; filename: string; label?: string; mobileLabel?: string }
   | { type: 'button'; label: string; title: string; variant: 'primary' | 'outline-secondary'; run: () => void }
 );
+
+export interface TableRowAction extends ActionMenuItem<string> {
+  run: () => void | Promise<void>;
+}
 
 interface TableSummaryValue {
   value: string;
@@ -59,7 +66,13 @@ export interface DataTableProps<T extends TableRecord> {
   };
   caption: string;
   hideHeading?: boolean;
+  hidePagination?: boolean;
+  mobileList?: boolean;
+  mobileTitle?: (row: T) => string;
+  mobileTitleClass?: (row: T) => string | undefined;
   createAction?: TableCreateAction;
+  showFilterReset?: boolean;
+  filterResetLabel?: string;
   actions?: readonly TableAction[];
   loading?: boolean;
   error?: boolean;
@@ -74,6 +87,9 @@ export interface DataTableProps<T extends TableRecord> {
   serverSorting?: boolean;
   deleteEndpoint?: string;
   deleteAllowed?: (row: T) => boolean;
+  showRowMenu?: boolean;
+  rowMenu?: (row: T) => readonly TableRowAction[];
+  rowMenuLabel?: string;
 }
 
 export interface DataTableSlots<T extends TableRecord> {
@@ -81,5 +97,10 @@ export interface DataTableSlots<T extends TableRecord> {
   filters?: () => unknown;
   cell?: (props: { row: T; column: TableColumn<T> }) => unknown;
   empty?: () => unknown;
+  mobile?: (props: { rows: readonly T[] }) => unknown;
+  mobileSummary?: () => unknown;
+  mobileTitle?: (props: { row: T }) => unknown;
+  mobileMeta?: (props: { row: T }) => unknown;
+  mobileDetails?: (props: { row: T }) => unknown;
   rowActions?: (props: { row: T }) => unknown;
 }
