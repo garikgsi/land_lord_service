@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Entity;
 
+use App\Calendar\CalendarScope;
 use Doctrine\DBAL\Types\Types;
 use Doctrine\ORM\Mapping as ORM;
 
@@ -81,6 +82,16 @@ class Notification
     public function getReadAt(): ?\DateTimeImmutable
     {
         return $this->readAt;
+    }
+
+    public function getTaskPath(): ?string
+    {
+        if (null === $this->dueDate || !preg_match('/^personal:([1-9][0-9]*)$/D', $this->deduplicationKey ?? '', $matches)
+            || !CalendarScope::Lawyer->allows($this->user)) {
+            return null;
+        }
+
+        return '/calendar?event='.$matches[1].'&date='.$this->dueDate->format('Y-m-d');
     }
 
     public function getSourcePath(): ?string

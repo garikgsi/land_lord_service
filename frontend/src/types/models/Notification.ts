@@ -3,6 +3,7 @@ export interface Notification {
   kind: string;
   title: string;
   message: string;
+  taskPath?: string | null;
   sourcePath: string | null;
   dueDate: string | null;
   createdAt: string;

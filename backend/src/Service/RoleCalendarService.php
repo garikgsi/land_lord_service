@@ -25,14 +25,21 @@ final readonly class RoleCalendarService
 
     public function publish(CalendarScope $scope, string $key, string $kind, string $subjectType, int $subjectId, array $event): int
     {
-        return $this->db->executeStatement(
+        return null === $this->publishNew($scope, $key, $kind, $subjectType, $subjectId, $event) ? 0 : 1;
+    }
+
+    public function publishNew(CalendarScope $scope, string $key, string $kind, string $subjectType, int $subjectId, array $event): ?int
+    {
+        $id = $this->db->fetchOne(
             <<<'SQL'
                 INSERT INTO role_calendar_events (calendar, event_key, kind, subject_type, subject_id, due_date, payload, created_at)
                 VALUES (?, ?, ?, ?, ?, ?, CAST(? AS jsonb), clock_timestamp())
-                ON CONFLICT (event_key) DO NOTHING
+                ON CONFLICT (event_key) DO NOTHING RETURNING id
                 SQL,
             [$scope->value, $key, $kind, $subjectType, $subjectId, $event['start'], json_encode($event, JSON_THROW_ON_ERROR)],
         );
+
+        return false === $id ? null : (int) $id;
     }
 
     public function list(CalendarScope $scope, User $user, ContractCalendarQuery $range): array

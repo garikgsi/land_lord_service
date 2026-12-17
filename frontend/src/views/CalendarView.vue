@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useRoute } from 'vue-router';
 import { formatDate, formatDateTime } from '../use/dateFormat';
 import ReportNotice from '../components/ui/ReportNotice.vue';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
@@ -69,6 +70,11 @@ const { colorStyle } = useColor();
 const browserEvents = useEvent();
 const calendar = ref<InstanceType<typeof FullCalendar> | null>(null);
 const selected = ref<CalendarEvent>();
+const route = useRoute();
+const linkedDate = typeof route.query.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(route.query.date)
+  && Number.isFinite(Date.parse(route.query.date)) ? route.query.date : undefined;
+let linkedEvent = linkedDate && typeof route.query.event === 'string' && /^[1-9]\d*$/.test(route.query.event)
+  ? Number(route.query.event) : undefined;
 const personalForm = ref<PersonalCalendarForm>();
 const scopes = ref<CalendarScope[]>([]);
 const activeScope = ref<CalendarScopeId>();
@@ -172,6 +178,13 @@ async function events(info: EventSourceFuncInfo): Promise<EventInput[]> {
     );
 
     if (current.signal.aborted || scope !== activeScope.value) return [];
+
+    if (linkedEvent && linkedDate && query.get('start')! <= linkedDate && linkedDate < query.get('end')!) {
+      selected.value = items.find((item) => item.roleEventId === linkedEvent && item.start === linkedDate);
+      linkedEvent = undefined;
+
+      if (!selected.value) error.value = 'Задача не найдена или недоступна.';
+    }
 
     if (selected.value && !saving.value) {
       const updated = items.find((item) => item.id === selected.value?.id);
@@ -356,6 +369,7 @@ const calendarOptions: CalendarOptions = {
   plugins: [themePlugin, dayGridPlugin, listPlugin, interactionPlugin],
   locale: ruLocale,
   initialView: 'dayGridMonth',
+  initialDate: linkedDate,
   height: 'auto',
   headerToolbar: {
     left: 'prev,next today',

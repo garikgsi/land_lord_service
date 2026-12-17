@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+"""Build a signed Android artifact locally and activate it after server health checks."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+from urllib.parse import urlsplit
+
+ROOT = Path(__file__).resolve().parents[1]
+APP = ROOT / 'frontend/android/app'
+REPO = 'garikgsi/land_lord_service'
+APK = 'land-lord-service.apk'
+MANIFEST = ROOT / 'var/production/mobile/latest.json'
+
+
+def require(valid, reason):
+    if not valid:
+        raise SystemExit(reason)
+
+
+def output(*args):
+    return subprocess.check_output(args, cwd=ROOT, text=True).strip()
+
+
+def checksum(path):
+    digest = hashlib.sha256()
+    with path.open('rb') as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def build(directory, notes):
+    keys = ('LLS_VERSION_CODE', 'LLS_VERSION_NAME', 'LLS_KEYSTORE', 'LLS_STORE_PASSWORD',
+            'LLS_KEY_ALIAS', 'LLS_KEY_PASSWORD', 'ANDROID_HOME', 'VITE_API_BASE_URL')
+    for key in keys:
+        require(os.getenv(key), 'Missing ' + key)
+    env = os.environ
+    api = urlsplit(env['VITE_API_BASE_URL'])
+    require(api.scheme == 'https' and api.hostname and not api.username and not api.password
+            and api.path in ('', '/') and not api.query and not api.fragment, 'Expected HTTPS origin')
+    code = int(env['LLS_VERSION_CODE'])
+    version = env['LLS_VERSION_NAME']
+    require(0 < code <= 2100000000 and re.fullmatch(r'[0-9][0-9A-Za-z._-]*', version), 'Invalid version')
+    require(Path(env['LLS_KEYSTORE']).is_absolute() and Path(env['LLS_KEYSTORE']).is_file(), 'Missing keystore')
+    require((APP / 'google-services.json').is_file(), 'Missing Android Firebase config')
+    require(not directory.exists(), 'Choose a new release directory')
+    require(not output('git', 'status', '--porcelain', '--', 'frontend'), 'Uncommitted frontend changes')
+    revision = output('git', 'rev-parse', 'HEAD')
+    subprocess.run(['docker', 'compose', 'run', '--rm', '--no-deps', '-e', 'VITE_API_BASE_URL',
+                    'node', 'npm', 'run', 'mobile:sync'], check=True, cwd=ROOT)
+    subprocess.run(['./gradlew', '--no-daemon', ':app:assembleRelease'], check=True, cwd=APP.parent)
+    apk = APP / 'build/outputs/apk/release/app-release.apk'
+    tools = Path(env['ANDROID_HOME']) / 'build-tools/36.0.0'
+    signature = output(tools / 'apksigner', 'verify', '--print-certs', apk)
+    require('Android Debug' not in signature, 'Debug certificate')
+    cert = re.search(r'Signer #1 certificate SHA-256 digest: ([a-f0-9]{64})', signature)
+    require(cert, 'Missing signer')
+    package = output(tools / 'aapt', 'dump', 'badging', apk)
+    expected = f"package: name='io.tcu.landlordservice' versionCode='{code}' versionName='{version}'"
+    require(package.startswith(expected) and 'application-debuggable' not in package, 'Wrong APK identity')
+    directory.mkdir(parents=True)
+    shutil.copyfile(apk, directory / APK)
+    metadata = dict(versionCode=code, versionName=version, sha256=checksum(apk),
+                    sizeBytes=apk.stat().st_size, releaseNotes=notes, commit=revision,
+                    certificate=cert.group(1), api=env['VITE_API_BASE_URL'].rstrip('/'))
+    print('LLS_SIGNER_SHA256=' + cert.group(1))
+    print('LLS_APK_SHA256=' + metadata['sha256'])
+    (directory / 'release.json').write_text(json.dumps(metadata, ensure_ascii=False) + '\n')
+
+
+def validate(directory):
+    data = json.loads((directory / 'release.json').read_text())
+    apk = directory / APK
+    code = data['versionCode']
+    require(type(code) is int and code > 0 and data['versionName'].strip(), 'Invalid build')
+    require(data['commit'] == output('git', 'rev-parse', 'HEAD'), 'Different server revision')
+    require(apk.stat().st_size == data['sizeBytes'] > 0 and checksum(apk) == data['sha256'], 'APK mismatch')
+    require(data['sha256'] == os.environ.get('LLS_APK_SHA256'), 'Untrusted APK checksum')
+    require(data['api'] == os.environ.get('APP_FRONTEND_URL', '').rstrip('/'), 'Wrong API origin')
+    require(re.fullmatch(r'[a-f0-9]{64}', data['certificate']) and
+            data['certificate'] == os.environ.get('LLS_SIGNER_SHA256'), 'Untrusted signer')
+    if MANIFEST.exists():
+        previous = json.loads(MANIFEST.read_text())
+        require(code > previous['versionCode'] or
+                (code == previous['versionCode'] and data['sha256'] == previous['sha256']),
+                'Version code already used or older than published APK')
+    return data
+
+
+def publish(directory, data):
+    tag = 'android-' + str(data['versionCode'])
+    url = f'https://github.com/{REPO}/releases/download/{tag}/{APK}'
+    gh = ['gh', 'release']
+    if subprocess.run(gh + ['view', tag, '--repo', REPO], stdout=subprocess.DEVNULL).returncode:
+        subprocess.run(gh + ['create', tag, str(directory / APK), '--repo', REPO, '--target', data['commit'],
+                             '--title', 'Android ' + data['versionName'], '--notes', data['releaseNotes']], check=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        download = Path(tmp) / APK
+        subprocess.run(['curl', '-q', '--proto', '=https', '--fail', '--location', '--retry', '3',
+                        '--max-time', '180', '--output', download, url], check=True)
+        require(checksum(download) == data['sha256'], 'Public APK mismatch')
+    manifest = {k: data[k] for k in ('versionCode', 'versionName', 'sha256', 'sizeBytes', 'releaseNotes')}
+    manifest['apkUrl'] = url
+    MANIFEST.parent.mkdir(parents=True, exist_ok=True)
+    # The deploy script uses umask 077. Nginx needs search permission on the public mount.
+    MANIFEST.parent.chmod(0o711)
+    with tempfile.NamedTemporaryFile('w', dir=MANIFEST.parent, delete=False) as file:
+        json.dump(manifest, file, ensure_ascii=False)
+        file.write('\n')
+    os.chmod(file.name, 0o644)
+    os.replace(file.name, MANIFEST)
+    print(url)
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('action', choices=['build', 'check', 'publish'])
+    parser.add_argument('directory', type=Path)
+    parser.add_argument('--notes', default='')
+    args = parser.parse_args()
+    directory = args.directory.resolve()
+    if args.action == 'build':
+        build(directory, args.notes)
+    else:
+        data = validate(directory)
+        if args.action == 'publish':
+            publish(directory, data)

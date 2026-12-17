@@ -1,0 +1,10 @@
+[Unit]
+Description=Restrict CRM HTTP origin to Synology
+Before=docker.service
+After=nftables.service
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/nft -f /etc/lls-crm-port.nft
+RemainAfterExit=yes
+[Install]
+WantedBy=multi-user.target

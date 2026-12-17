@@ -1,0 +1,26 @@
+#!/bin/bash
+# Add only the dedicated NAS pull key after the locked llsbackup account is installed.
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C
+umask 077
+[[ $EUID -eq 0 && $(hostname -s) = lls && $(cat /sys/class/net/enp1s0/address) = 00:55:7b:b5:7d:f7 ]]
+[[ $# == 1 && -f $1 && ! -L $1 ]]
+[[ $(getent passwd llsbackup | cut -d: -f6-7) == /var/lib/llsbackup:/bin/dash ]]
+passwd -S llsbackup | grep '^llsbackup L ' >/dev/null
+home=/var/lib/llsbackup
+dest=$home/.ssh/authorized_keys
+[[ ! -e $dest && ! -L $dest && -x /usr/bin/rrsync ]]
+[[ $(stat -c '%U:%G:%a' "$home/.ssh") == root:llsbackup:750 ]]
+[[ $(wc -c < "$1") -lt 256 ]]
+read -r algo key label < "$1"
+[[ $algo == ssh-ed25519 && $key =~ ^[A-Za-z0-9+/]{68}$ && $label == LLS-NAS ]]
+tmp=$(mktemp "$home/.ssh/authorized_keys.XXXXXXXX")
+trap 'unlink "$tmp"' EXIT
+printf 'from="192.168.88.36",restrict,command="/usr/bin/rrsync -ro /var/backups/lls/ready" ssh-ed25519 %s LLS-NAS\n' "$key" > "$tmp"
+ssh-keygen -lf "$tmp"
+sshd -t
+sshd -T -C user=llsbackup,host=nas,addr=192.168.88.36,laddr=192.168.88.243,lport=22 | grep -Fx 'pubkeyauthentication yes' >/dev/null
+chown root:llsbackup "$tmp"
+chmod 640 "$tmp"
+ln "$tmp" "$dest"
+echo 'NAS key registered for read-only rsync from 192.168.88.36.'

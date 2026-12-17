@@ -1,0 +1,12 @@
+[Unit]
+Description=Verified LLS backup
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+UMask=0077
+ExecStart=/usr/local/sbin/lls-backup nightly
+ExecStopPost=/usr/local/sbin/lls-backup resume
+TimeoutStartSec=50min
+TimeoutStopSec=180

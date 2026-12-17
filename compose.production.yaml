@@ -40,7 +40,11 @@ services:
     init: true
     command: [sh, bin/scheduler-cron]
     restart: unless-stopped
-    environment: *application_environment
+    environment:
+      <<: *application_environment
+      FCM_CREDENTIALS: /run/lls/fcm.json
+    volumes:
+      - ./var/production/secrets:/run/lls:ro
     depends_on:
       database:
         condition: service_healthy

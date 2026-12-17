@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { formatDate, formatDateTime } from '../use/dateFormat';
 import ReportNotice from '../components/ui/ReportNotice.vue';
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { RouterLink, useRoute } from 'vue-router';
 import useApi from '../use/api';
 import { useNotificationsStore } from '../store/notifications';
@@ -13,7 +13,8 @@ const notifications = useNotificationsStore();
 const record = ref<Notification>();
 const loading = ref(true);
 const error = ref('');
-const completionError = ref('');
+const readError = ref('');
+const sourceLabel = computed(() => record.value?.sourcePath?.startsWith('/contracts/') ? 'Открыть договор' : 'Перейти к записи');
 const title = computed(() => record.value?.title ?? 'Уведомление');
 const createdLabel = computed(() =>
   record.value ? formatDateTime(record.value.createdAt) : '',
@@ -24,16 +25,16 @@ const dueLabel = computed(() =>
 const saving = ref(false);
 let controller: AbortController | undefined;
 
-async function complete() {
+async function readNotification() {
   if (!record.value || record.value.readAt || saving.value) return;
 
-  completionError.value = '';
+  readError.value = '';
   saving.value = true;
 
   try {
-    record.value = await notifications.markCompleted(record.value.id);
+    record.value = await notifications.markRead(record.value.id);
   } catch (e) {
-    completionError.value = errorText(e);
+    readError.value = errorText(e);
   } finally {
     saving.value = false;
   }
@@ -62,7 +63,7 @@ async function load() {
   }
 }
 
-onMounted(load);
+watch(() => route.params.id, load, { immediate: true });
 onBeforeUnmount(() => controller?.abort());
 </script>
 
@@ -102,14 +103,14 @@ onBeforeUnmount(() => controller?.abort());
   >
     <div class="card-body">
       <ReportNotice
-        v-if="completionError"
-        :message="completionError"
+        v-if="readError"
+        :message="readError"
       />
       <p class="text-secondary">
         Получено: {{ createdLabel }}
       </p>
       <p v-if="dueLabel">
-        Дата исполнения: {{ dueLabel }}
+        Дата события: {{ dueLabel }}
       </p>
       <p class="notification-message">
         {{ record.message }}
@@ -120,16 +121,16 @@ onBeforeUnmount(() => controller?.abort());
           type="button"
           class="btn btn-primary"
           :disabled="saving"
-          @click="complete"
+          @click="readNotification"
         >
-          Отметить выполненным
+          Отметить прочитанным
         </button>
         <span
           v-else
           class="text-success"
           role="status"
         >
-          Выполнено
+          Прочитано
         </span>
         <RouterLink
           v-if="record.sourcePath"
@@ -137,7 +138,12 @@ onBeforeUnmount(() => controller?.abort());
           class="btn"
           title="Открыть связанную с уведомлением запись"
         >
-          Перейти к записи
+          {{ sourceLabel }}
+        </RouterLink>
+        <RouterLink v-if="record.taskPath"
+                    :to="record.taskPath"
+                    class="btn">
+          Открыть задачу
         </RouterLink>
       </div>
     </div>

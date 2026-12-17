@@ -1,5 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="lls_blue">#206BC4</color>
-    <item type="mipmap" name="lls_launcher">@drawable/lls_splash_mark</item>
 </resources>

@@ -35,18 +35,14 @@ final readonly class ContractNotificationService
     public function generate(?\DateTimeImmutable $today = null, ?RoleCalendarService $calendar = null): int
     {
         $today = ($today ?? new \DateTimeImmutable('today'))->setTime(0, 0);
-        $channels = null === $calendar
-            ? array_map(static fn (string $channel): NotificationChannel => NotificationChannel::from(trim($channel)), $this->channels)
-            : [];
+        $channels = [NotificationChannel::Db, ...array_map(static fn (string $channel): NotificationChannel => NotificationChannel::from(trim($channel)), $this->channels)];
         $settings = [];
         $recipients = [];
         foreach ([NotificationKind::ContractExpiry, NotificationKind::ContractIndexation, NotificationKind::UnsignedContract] as $kind) {
             $type = $this->types->configuration($kind);
             if (null !== $type && $type->isActive()) {
                 $settings[$kind->code()] = $type;
-                if (null === $calendar) {
-                    $recipients[$kind->code()] = $this->types->recipients($type);
-                }
+                $recipients[$kind->code()] = $this->types->recipients($type);
             }
         }
         if ([] === $settings) {
@@ -105,14 +101,27 @@ final readonly class ContractNotificationService
                     if (NotificationKind::UnsignedContract->code() !== $event['kind']) {
                         $payload['calendarLabel'] = $this->contracts->calendarActionLabel($record, $payload['category']);
                     }
-                    $created += $calendar->publish(
-                        CalendarScope::Lawyer,
-                        $key,
-                        'contract-termination' === $payload['category'] ? 'contract.termination' : $event['kind'],
-                        'contract',
-                        $record->getId(),
-                        $payload,
-                    );
+                    // A retry must neither miss recipients nor notify everyone about old calendar entries.
+                    $created += $this->em->getConnection()->transactional(function () use ($calendar, $key, $event, $record, $payload, $recipients, $message, $path, $channels): int {
+                        $termination = 'contract-termination' === $payload['category'];
+                        $id = $calendar->publishNew(
+                            CalendarScope::Lawyer, $key, $termination ? 'contract.termination' : $event['kind'],
+                            'contract', $record->getId(), $payload,
+                        );
+                        if (null === $id) {
+                            return 0;
+                        }
+                        if (!$termination) {
+                            foreach ($recipients[$event['kind']] as $recipient) {
+                                $this->notifications->notify(
+                                    $recipient, $event['kind'], $event['title'], $message,
+                                    $event['date'], $path, $channels, 'personal:'.$id,
+                                );
+                            }
+                        }
+
+                        return 1;
+                    });
                     continue;
                 }
 

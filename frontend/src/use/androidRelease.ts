@@ -41,3 +41,14 @@ export async function fetchAndroidRelease(signal?: AbortSignal): Promise<Android
     return null;
   }
 }
+
+export function newerAndroidRelease(release: AndroidRelease | null, installed: string): AndroidRelease | null {
+  const code = Number(installed);
+
+  if (!release || !Number.isSafeInteger(code) || code < 1 || release.versionCode <= code) return null;
+
+  const url = new URL(release.apkUrl);
+
+  return url.origin === 'https://github.com' &&
+    url.pathname.startsWith('/garikgsi/land_lord_service/releases/download/') ? release : null;
+}

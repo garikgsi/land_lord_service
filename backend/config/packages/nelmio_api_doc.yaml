@@ -599,6 +599,10 @@ nelmio_api_doc:
               type: string
               nullable: true
               description: 'Внутренний путь приложения, например /contracts/1.'
+            taskPath:
+              type: string
+              nullable: true
+              description: 'Ссылка на конкретное событие календаря при наличии задачи и доступа к ней.'
             dueDate:
               type: string
               format: date

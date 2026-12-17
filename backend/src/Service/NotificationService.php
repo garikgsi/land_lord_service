@@ -62,7 +62,7 @@ final readonly class NotificationService
             if (false === $id) {
                 $id = $this->em->getConnection()->fetchOne('SELECT id FROM notifications WHERE user_id = ? AND deduplication_key = ?', [$recipient->getId(), $deduplicationKey]);
             } else {
-                $this->deliveries->enqueue((int) $id, $channels, $now);
+                $this->deliveries->enqueue((int) $id, $channels, $now, str_starts_with($deduplicationKey ?? '', 'personal:'));
             }
 
             return $this->em->find(Notification::class, (int) $id);
@@ -74,7 +74,7 @@ final readonly class NotificationService
         return [
             'id' => $record->getId(), 'kind' => $record->getKind(),
             'title' => $record->getTitle(), 'message' => $record->getMessage(),
-            'sourcePath' => $record->getSourcePath(), 'dueDate' => $record->getDueDate()?->format('Y-m-d'),
+            'sourcePath' => $record->getSourcePath(), 'taskPath' => $record->getTaskPath(), 'dueDate' => $record->getDueDate()?->format('Y-m-d'),
             'createdAt' => $record->getCreatedAt()->format('Y-m-d\TH:i:s.u\Z'),
             'readAt' => $record->getReadAt()?->format('Y-m-d\TH:i:s.u\Z'),
         ];
@@ -134,7 +134,7 @@ final readonly class NotificationService
         }
         if ($this->roleCalendar->isAvailable()) {
             $kinds = NotificationKind::codes();
-            $sql .= ' AND kind NOT IN ('.implode(', ', array_fill(0, count($kinds), '?')).')';
+            $sql .= " AND (deduplication_key LIKE 'personal:%' OR kind NOT IN (".implode(', ', array_fill(0, count($kinds), '?')).'))';
             $parameters = [...$parameters, ...$kinds];
         }
         $this->em->getConnection()->executeStatement($sql, $parameters);
@@ -237,7 +237,7 @@ final readonly class NotificationService
         $query = $this->em->getRepository(Notification::class)->createQueryBuilder('n')
             ->andWhere('n.user = :user')->setParameter('user', $user);
         if ($this->roleCalendar->isAvailable()) {
-            $query->andWhere('n.kind NOT IN (:roleKinds)')->setParameter('roleKinds', NotificationKind::codes());
+            $query->andWhere("(n.deduplicationKey LIKE 'personal:%' OR n.kind NOT IN (:roleKinds))")->setParameter('roleKinds', NotificationKind::codes());
         }
         if (!$this->settings->meterReadingsEnabled()) {
             $query->andWhere('n.kind <> :readingKind')->setParameter('readingKind', NotificationKind::MeterReading->code());

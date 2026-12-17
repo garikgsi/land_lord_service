@@ -10,7 +10,7 @@ use Symfony\Component\Console\Attribute\Option;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Style\SymfonyStyle;
 
-#[AsCommand(name: 'app:notifications:deliver', description: 'Доставить очередь уведомлений; push ожидает настройки провайдера.')]
+#[AsCommand(name: 'app:notifications:deliver', description: 'Доставить очередь уведомлений через FCM и email.')]
 final readonly class DeliverNotificationsCommand
 {
     public function __construct(private NotificationDeliveryService $deliveries)

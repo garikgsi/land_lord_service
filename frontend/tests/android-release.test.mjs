@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { fetchAndroidRelease } from '../src/use/androidRelease.ts';
+import { fetchAndroidRelease, newerAndroidRelease } from '../src/use/androidRelease.ts';
 
 const release = {
   versionCode: 2,
@@ -41,4 +41,14 @@ test('the footer has no Android download when there is no usable release', async
     throw new TypeError('Network unavailable');
   });
   assert.equal(await fetchAndroidRelease(), null);
+});
+
+test('Android offers only a newer build from the LLS release repository', () => {
+  const apk = { ...release, apkUrl: 'https://github.com/garikgsi/land_lord_service/releases/download/android-2/lls.apk' };
+
+  assert.equal(newerAndroidRelease(apk, '1'), apk);
+
+  for (const code of ['2', '3', 'invalid', '']) assert.equal(newerAndroidRelease(apk, code), null);
+  assert.equal(newerAndroidRelease(release, '1'), null);
+  assert.equal(newerAndroidRelease(null, '1'), null);
 });

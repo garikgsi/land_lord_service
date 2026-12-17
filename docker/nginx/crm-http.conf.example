@@ -1,0 +1,14 @@
+# Host Nginx. Use the same ACME webroot for issuance and renewal.
+server {
+    listen 80;
+    server_name crm.borkaborka.ru;
+
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/letsencrypt;
+        try_files $uri =404;
+    }
+
+    location / {
+        return 301 https://crm.borkaborka.ru$request_uri;
+    }
+}

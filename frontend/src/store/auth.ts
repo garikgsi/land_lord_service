@@ -1,6 +1,7 @@
 import { computed, onScopeDispose, ref } from 'vue';
 import { defineStore } from 'pinia';
 import useApi, { usesBrowserSession } from '../use/api.ts';
+import { androidSession } from '../use/androidSession.ts';
 import useEvent from '../use/event.ts';
 import { useRolesStore } from './roles.ts';
 import { useServiceSettingsStore } from './serviceSettings.ts';
@@ -51,7 +52,10 @@ export const useAuthStore = defineStore('auth', () => {
     sessionVersion++;
     token = null;
     user.value = null;
-    sessionStorage.removeItem(storageKey);
+
+    if (androidSession) void androidSession.clear().catch(() => undefined);
+    else sessionStorage.removeItem(storageKey);
+
     setToken(null);
     useRolesStore().reset();
     useNotificationsStore().reset();
@@ -95,10 +99,10 @@ export const useAuthStore = defineStore('auth', () => {
     token = session.accessToken;
     user.value = session.user;
     setToken(token);
-    sessionStorage.setItem(
-      storageKey,
-      JSON.stringify({ accessToken: token, expiresAt: session.expiresAt }),
-    );
+    const value = JSON.stringify({ accessToken: token, expiresAt: session.expiresAt });
+
+    if (androidSession) void androidSession.save({ value }).catch(() => undefined);
+    else sessionStorage.setItem(storageKey, value);
   }
 
   async function initialize() {
@@ -112,7 +116,11 @@ export const useAuthStore = defineStore('auth', () => {
       let saved: StoredSession | null = null;
 
       try {
-        saved = JSON.parse(sessionStorage.getItem(storageKey) ?? 'null');
+        const value = androidSession
+          ? (await androidSession.read()).value
+          : sessionStorage.getItem(storageKey);
+
+        saved = JSON.parse(value ?? 'null');
       } catch {
         clear();
       }

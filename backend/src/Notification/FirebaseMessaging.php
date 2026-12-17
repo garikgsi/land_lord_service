@@ -1,0 +1,72 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Notification;
+
+use Google\Auth\Credentials\ServiceAccountCredentials;
+use Google\Auth\HttpHandler\Guzzle7HttpHandler;
+use GuzzleHttp\Client;
+use Symfony\Component\DependencyInjection\Attribute\Autowire;
+
+final class FirebaseMessaging
+{
+    private string $bearer = '';
+    private int $expires = 0;
+    private string $endpoint = '';
+
+    public function __construct(
+        #[Autowire('%env(FCM_CREDENTIALS)%')]
+        private readonly string $credentials,
+        private readonly Client $client = new Client(['connect_timeout' => 3, 'timeout' => 10, 'allow_redirects' => false]),
+    ) {
+    }
+
+    public function configured(): bool
+    {
+        return is_file($this->credentials) && is_readable($this->credentials);
+    }
+
+    /** False means the registration is no longer valid. */
+    public function send(#[\SensitiveParameter] string $token, \App\Entity\Notification $notification): bool
+    {
+        if (time() >= $this->expires) {
+            $key = json_decode(file_get_contents($this->credentials), true, flags: JSON_THROW_ON_ERROR);
+            $account = new ServiceAccountCredentials('https://www.googleapis.com/auth/firebase.messaging', $key);
+            $auth = $account->fetchAuthToken(new Guzzle7HttpHandler($this->client));
+            $this->endpoint = 'https://fcm.googleapis.com/v1/projects/'.rawurlencode($key['project_id']).'/messages:send';
+            $this->bearer = $auth['access_token'];
+            $this->expires = time() + $auth['expires_in'] - 60;
+        }
+
+        $notificationId = $notification->getId();
+        $response = $this->client->post($this->endpoint, [
+            'headers' => ['Authorization' => 'Bearer '.$this->bearer],
+            'http_errors' => false,
+            'json' => ['message' => [
+                'token' => $token,
+                'notification' => ['title' => 'Land Lord Service', 'body' => 'Откройте напоминание по договору.'],
+                'data' => array_filter([
+                    'notificationId' => (string) $notificationId,
+                    'sourcePath' => $notification->getSourcePath(),
+                    'taskPath' => $notification->getTaskPath(),
+                ]),
+                'android' => ['notification' => ['tag' => 'lls-'.$notificationId]],
+            ]],
+        ]);
+        $body = json_decode((string) $response->getBody(), true, flags: JSON_THROW_ON_ERROR);
+        if (200 === $response->getStatusCode() && !empty($body['name'])) {
+            return true;
+        }
+        if (401 === $response->getStatusCode()) {
+            $this->expires = 0;
+        }
+        foreach ($body['error']['details'] ?? [] as $detail) {
+            if ('UNREGISTERED' === ($detail['errorCode'] ?? null)) {
+                return false;
+            }
+        }
+
+        throw new \RuntimeException('FCM request failed.');
+    }
+}

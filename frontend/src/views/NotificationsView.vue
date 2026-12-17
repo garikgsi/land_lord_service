@@ -29,7 +29,7 @@ const error = ref('');
 const columns: TableColumn<NotificationRow>[] = [
   { key: 'title', label: 'Сообщение' },
   { key: 'dateLabel', label: 'Получено' },
-  { key: 'dueLabel', label: 'Дата исполнения' },
+  { key: 'dueLabel', label: 'Дата события' },
   { key: 'readAt', label: 'Статус' },
 ];
 const rows = computed<NotificationRow[]>(() =>
@@ -37,12 +37,12 @@ const rows = computed<NotificationRow[]>(() =>
     ...item,
     dateLabel: formatDateTime(item.createdAt),
     dueLabel: formatDate(item.dueDate),
-    statusLabel: item.readAt ? 'Выполнено' : 'Ожидает выполнения',
+    statusLabel: item.readAt ? 'Прочитано' : 'Не прочитано',
     statusColor: item.readAt ? 'green' : 'blue',
     unread: !item.readAt,
   })),
 );
-const allCompletedDisabled = computed(() => saving.value || notifications.unreadCount === 0);
+const allReadDisabled = computed(() => saving.value || notifications.unreadCount === 0);
 let controller: AbortController | undefined;
 let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -83,13 +83,13 @@ function search() {
   timer = setTimeout(() => load(1), 300);
 }
 
-async function complete(id: number) {
+async function readNotification(id: number) {
   if (saving.value) return;
 
   saving.value = true;
 
   try {
-    await notifications.markCompleted(id);
+    await notifications.markRead(id);
     await load();
   } catch (e) {
     error.value = errorText(e);
@@ -98,13 +98,13 @@ async function complete(id: number) {
   }
 }
 
-async function completeAll() {
-  if (allCompletedDisabled.value) return;
+async function readAll() {
+  if (allReadDisabled.value) return;
 
   saving.value = true;
 
   try {
-    await notifications.markAllCompleted();
+    await notifications.markAllRead();
     await load(1);
   } catch (e) {
     error.value = errorText(e);
@@ -126,21 +126,21 @@ function notificationMenu(row: NotificationRow): TableRowAction[] {
 
   return [{
     value: 'complete',
-    label: 'Отметить выполненным',
+    label: 'Отметить прочитанным',
     icon: IconCheck,
     disabled: saving.value,
-    run: () => complete(row.id),
+    run: () => readNotification(row.id),
   }];
 }
 
 const tableActions = computed<TableAction[]>(() => [{
   id: 'read-all',
   type: 'button',
-  label: 'Отметить все выполненными',
-  title: 'Отметить все уведомления выполненными',
+  label: 'Отметить все прочитанными',
+  title: 'Отметить все уведомления прочитанными',
   variant: 'primary',
-  disabled: allCompletedDisabled.value,
-  run: completeAll,
+  disabled: allReadDisabled.value,
+  run: readAll,
 }]);
 </script>
 
@@ -216,7 +216,7 @@ const tableActions = computed<TableAction[]>(() => [{
                 Все сообщения
               </option>
               <option value="unread">
-                Невыполненные
+                Непрочитанные
               </option>
             </select>
           </div>
@@ -252,7 +252,7 @@ const tableActions = computed<TableAction[]>(() => [{
           <span
             v-if="row.unread"
             class="status-dot bg-blue me-2"
-            aria-label="Ожидает выполнения"
+            aria-label="Не прочитано"
           >
           </span>
           {{ row.title }}

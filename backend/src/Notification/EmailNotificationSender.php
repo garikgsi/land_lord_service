@@ -35,9 +35,18 @@ final readonly class EmailNotificationSender implements NotificationSenderInterf
             throw new ChannelUnavailable('Канал email отключён или SMTP не настроен.');
         }
         $notification = $delivery->getNotification();
+        $base = rtrim($this->frontendUrl, '/');
+        $links = ['Уведомление — '.$base.'/notifications/'.$notification->getId()];
+        if (null !== $notification->getSourcePath()) {
+            $links[] = (str_starts_with($notification->getSourcePath(), '/contracts/') ? 'Договор' : 'Запись').' — '.$base.$notification->getSourcePath();
+        }
+        if (null !== $notification->getTaskPath()) {
+            $links[] = 'Задача — '.$base.$notification->getTaskPath();
+        }
+
         $this->mailer->send((new Email())
             ->from($this->mailFrom)->to($notification->getUser()->getEmail())
             ->subject($notification->getTitle())
-            ->text($notification->getMessage()."\n\n".rtrim($this->frontendUrl, '/').'/notifications/'.$notification->getId()));
+            ->text($notification->getMessage()."\n\n".implode("\n", $links)));
     }
 }

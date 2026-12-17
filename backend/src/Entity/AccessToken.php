@@ -32,6 +32,11 @@ class AccessToken
         $this->tokenHash = hash('sha256', $plainToken);
     }
 
+    public function getId(): ?int
+    {
+        return $this->id;
+    }
+
     public function getUser(): User
     {
         return $this->user;

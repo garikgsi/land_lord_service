@@ -3,7 +3,9 @@ FROM composer:2 AS composer
 FROM node:26.13.1-bookworm-slim AS frontend
 WORKDIR /build
 COPY frontend/package.json frontend/package-lock.json ./
-RUN npm ci --no-fund
+RUN --mount=type=cache,id=lls-npm-v1,target=/root/.npm,sharing=locked \
+    npm ci --prefer-offline --no-fund --no-audit --maxsockets=6 \
+      --fetch-retries=2 --fetch-retry-mintimeout=2000 --fetch-retry-maxtimeout=10000 --fetch-timeout=60000
 COPY frontend/ ./
 RUN npm run build
 

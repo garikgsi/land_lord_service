@@ -1,0 +1,10 @@
+table ip lls_crm_port {
+ chain nas_only {
+  type filter hook prerouting priority -110; policy accept;
+  ip daddr 192.168.88.243 tcp dport 18081 ip saddr != 192.168.88.36 counter drop
+ }
+ chain host_only {
+  type filter hook output priority -110; policy accept;
+  ip daddr 192.168.88.243 tcp dport 18081 ip saddr != 192.168.88.36 counter reject
+ }
+}

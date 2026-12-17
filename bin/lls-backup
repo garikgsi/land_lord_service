@@ -1,0 +1,570 @@
+#!/usr/bin/env python3
+"""Snapshot a single running LLS Compose project with a verified cold copy for production."""
+import argparse
+import datetime as dt
+import fcntl
+import grp
+import io
+import contextlib
+import hashlib
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess as sp
+import sys
+import tarfile
+import tempfile
+import time
+from pathlib import Path
+
+RELEASE = Path("/var/www/LandLordService")
+ROOT = Path("/var/backups/lls")
+PROJECTS = {"preview": "lls-preview", "production": "landlordservice-prod"}
+SERVICES = {"avatars": ("php", "/app/var/avatars"),
+            "contract-files": ("php", "/app/var/contract-files"),
+            "mobile": ("nginx", "/srv/mobile")}
+MANIFEST = "SHA256SUMS"
+
+
+def digest(stream, out=None):
+    value = hashlib.sha256()
+    for data in iter(lambda: stream.read(1024 * 1024), b""):
+        value.update(data)
+        if out is not None:
+            out.write(data)
+    return value.hexdigest()
+
+
+def read_files(stream, target):
+    files = {}
+    if target:
+        target.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(fileobj=stream, mode="r|") as archive:
+        for member in archive:
+            name = Path(member.name)
+            if name.is_absolute() or ".." in name.parts or any(c in str(name) for c in "\n\r\\"):
+                raise ValueError("Invalid archive path")
+            if member.isdir():
+                if target:
+                    (target / name).mkdir(parents=True, exist_ok=True)
+                continue
+            if not member.isfile() or name in files:
+                raise ValueError("Unsupported archive member")
+            with archive.extractfile(member) as source:
+                if target:
+                    file = target / name
+                    file.parent.mkdir(parents=True, exist_ok=True)
+                    with file.open("xb") as out:
+                        files[name] = digest(source, out)
+                    os.utime(file, (member.mtime, member.mtime))
+                else:
+                    files[name] = digest(source)
+    return files
+
+
+def manifest(root):
+    lines = []
+    for path in sorted(root.rglob("*")):
+        if path.is_symlink():
+            raise ValueError("Unexpected symlink")
+        if path.is_dir() or path == root / MANIFEST:
+            continue
+        if not path.is_file():
+            raise ValueError("Unexpected special file")
+        with path.open("rb") as f:
+            lines.append(f"{digest(f)}  ./{path.relative_to(root)}\n")
+    return "".join(lines)
+
+
+def seal(root):
+    (root / MANIFEST).write_text(manifest(root), encoding="utf-8")
+
+
+def check(root):
+    expected = manifest(root)
+    if not expected or expected != (root / MANIFEST).read_text(encoding="utf-8"):
+        raise ValueError("Contents do not match SHA256SUMS")
+
+
+def docker(*args):
+    return sp.check_output(["docker", *args], text=True).strip()
+
+
+def inspect(project):
+    containers = {}
+    for service in ("database", "php", "nginx"):
+        ids = docker("ps", "--no-trunc", "-q", "--filter", f"label=com.docker.compose.project={project}",
+                     "--filter", f"label=com.docker.compose.service={service}").splitlines()
+        if len(ids) != 1:
+            raise RuntimeError(f"Expected one running {project}/{service}")
+        containers[service] = ids[0]
+    return containers
+
+
+def copy_files(ids, profile, target=None):
+    result = {}
+    for folder, (service, path) in SERVICES.items():
+        if folder == "mobile" and profile == "preview":
+            # The disposable web image has no production mobile mount.
+            if target:
+                (target / folder).mkdir()
+            result[folder] = {}
+            continue
+        cmd = ["docker", "exec", ids[service], "tar", "-C", path, "-cf", "-", "."]
+        if profile == "production":
+            source = RELEASE / "var/production" / folder
+            mounts = json.loads(docker("inspect", "-f", "{{json .Mounts}}", ids[service]))
+            if not any(m["Destination"] == path and m["Source"] == str(source) for m in mounts):
+                raise ValueError(f"Unexpected mount {folder}")
+            cmd = ["tar", "--one-file-system", "-C", str(source), "-cf", "-", "."]
+        with sp.Popen(cmd, stdout=sp.PIPE) as proc:
+            try:
+                result[folder] = read_files(proc.stdout, target / folder if target else None)
+                while proc.stdout.read(65536):
+                    pass
+            finally:
+                proc.stdout.close()
+            if proc.wait():
+                raise RuntimeError(f"Cannot read {folder}")
+    return result
+
+
+def dump(db, path):
+    with path.open("xb") as out:
+        sp.run(["docker", "exec", db, "sh", "-ec",
+                'exec pg_dump --lock-wait-timeout=8s -Fc -U "$POSTGRES_USER" -d "$POSTGRES_DB"'],
+               stdout=out, check=True)
+
+
+def restore_test(folder, image, cluster=None):
+    # Disposable database, no network, published ports, user volumes or access to the application.
+    mount = []
+    if cluster is not None:
+        cluster.mkdir(parents=True)
+        # With umask 077 the root-owned mount point blocks the postgres user.
+        # Allow traversal inside the container. The staging parent stays 0700
+        # and the entrypoint creates PGDATA itself with mode 0700.
+        cluster.chmod(0o711)
+        mount = ["--mount", f"type=bind,src={cluster},dst=/var/lib/postgresql"]
+    cid = sp.check_output(
+        ["docker", "run", "-d", "--pull=never", "--network=none",
+         *mount, "-e", "POSTGRES_PASSWORD", "-e", "POSTGRES_DB=verify", image,
+         "postgres", "-c", "listen_addresses="],
+        env=dict(os.environ, POSTGRES_PASSWORD=os.urandom(24).hex()), text=True).strip()
+    try:
+        for attempt in range(90):
+            if sp.run(["docker", "exec", cid, "sh", "-ec",
+                       'test "$(cat /proc/1/comm)" = postgres && pg_isready -q -U postgres -d verify'],
+                      stdout=sp.DEVNULL, stderr=sp.DEVNULL).returncode == 0:
+                break
+            state = docker("inspect", "-f", "{{.State.Status}}:{{.State.ExitCode}}", cid)
+            if state.startswith(("exited:", "dead:")) or attempt == 89:
+                logs = sp.run(["docker", "logs", "--tail", "12", cid], capture_output=True,
+                              text=True, errors="replace")
+                raise RuntimeError(f"PostgreSQL check failed ({state}): "
+                                   + (logs.stdout + logs.stderr).strip()[-2000:])
+            time.sleep(1)
+        with (folder / "database.dump").open("rb") as inp:
+            sp.run(["docker", "exec", "-i", cid, "pg_restore", "-U", "postgres", "-d", "verify",
+                    "--single-transaction", "--no-owner", "--no-privileges", "--exit-on-error"],
+                   stdin=inp, check=True)
+        counts = docker("exec", cid, "psql", "-XAt", "-U", "postgres", "-d", "verify",
+                        "-v", "ON_ERROR_STOP=1", "-c",
+                        "SELECT (SELECT count(*) FROM users),(SELECT count(*) FROM objects),"
+                        "(SELECT count(*) FROM contracts),(SELECT count(*) FROM fileables),"
+                        "(SELECT count(*) FROM doctrine_migration_versions)")
+        if not re.fullmatch(r"\d+(\|\d+){4}", counts) or int(counts.split("|")[-1]) == 0:
+            raise ValueError("Missing application schema")
+        print("Restored users|objects|contracts|fileables|migrations", counts, flush=True)
+        return counts
+    finally:
+        # Do not let a cleanup error replace the actual startup/restore error.
+        failed = sys.exc_info()[0] is not None
+        try:
+            if docker("inspect", "-f", "{{.State.Running}}", cid) == "true":
+                docker("stop", "-t", "120", cid)
+            if not failed and docker("inspect", "-f", "{{.State.ExitCode}}", cid) != "0":
+                raise RuntimeError("Test PostgreSQL did not stop cleanly")
+        except (OSError, sp.CalledProcessError):
+            if not failed:
+                raise
+            print(f"Could not stop test container {cid}", file=sys.stderr)
+        finally:
+            result = sp.run(["docker", "rm", "-v", "-f", cid], capture_output=True)
+            if result.returncode:
+                if sys.exc_info()[0] is None and not failed:
+                    raise RuntimeError(f"Could not remove test container {cid}")
+                print(f"Check cleanup for test container {cid}", file=sys.stderr)
+
+
+
+def settings(profile, db, staging):
+    base = Path("/opt/lls-preview") if profile == "preview" else RELEASE
+    names = (".env", "compose.yaml", "default.conf") if profile == "preview" else (
+        ".env.production", "compose.production.yaml")
+    roles = sp.check_output(["docker", "exec", db, "sh", "-ec",
+                             'exec pg_dumpall --roles-only -U "$POSTGRES_USER"'])
+    if b"CREATE ROLE" not in roles:
+        raise ValueError("Empty roles dump")
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as archive:
+        for name in (*names, "roles.sql"):
+            if name == "roles.sql":
+                data = roles
+            else:
+                path = base / name
+                if path.is_symlink() or not path.is_file() or path.stat().st_size > 2097152:
+                    raise ValueError(f"Unexpected configuration file {name}")
+                data = path.read_bytes()
+            info = tarfile.TarInfo(name)
+            info.mode = 0o600
+            info.size = len(data)
+            archive.addfile(info, io.BytesIO(data))
+    sp.run(["openssl", "cms", "-encrypt", "-binary", "-outform", "DER", "-aes-256-gcm",
+            "-out", str(staging / "settings.cms"), str(CERT)],
+           input=buf.getvalue(), check=True)
+
+
+
+CERT = Path("/etc/lls-backup/restore.crt")
+RESTORER = Path("/usr/local/sbin/restore.sh")
+REDIRECT = Path("/opt/lls-redirect")
+PUBLISHER = Path("/home/igor/publish.sh")
+UNITS = ("lls-backup.service", "lls-backup-resume.service", "lls-backup.timer")
+
+
+def copy_script(path, dest):
+    # Do not dereference a replacement link or copy a private key by accident.
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    with os.fdopen(fd, "rb") as src:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > 1048576 or st.st_mode & 0o022:
+            raise ValueError(f"Unexpected script type or mode: {path.name}")
+        buf = src.read()
+        if (not buf.startswith(b"#!") or re.search(rb"(?m)^-----BEGIN [^-]*PRIVATE KEY-----", buf)
+                or len(buf) != st.st_size or b"\0" in buf):
+            raise ValueError(f"Invalid script: {path.name}")
+        dest.write_bytes(buf)
+        dest.chmod(0o700)
+
+
+def collect_tools(target):
+    target.mkdir(mode=0o700)
+    for name, src in {"lls-backup": Path(__file__).absolute(), "restore.sh": RESTORER,
+                      "publish.sh": PUBLISHER, "deploy": RELEASE / "bin/deploy"}.items():
+        copy_script(src, target / name)
+
+
+def encrypt_stream(command, dest):
+    # Pipefail is essential. Never publish a truncated but correctly encrypted stream.
+    with sp.Popen(command, stdout=sp.PIPE) as producer:
+        try:
+            with sp.Popen(["zstd", "-q", "-T2", "-3", "-c"],
+                          stdin=producer.stdout, stdout=sp.PIPE) as zipper:
+                producer.stdout.close()
+                try:
+                    sp.run(["openssl", "cms", "-encrypt", "-stream", "-binary",
+                            "-outform", "DER", "-aes-256-gcm", "-out", str(dest), str(CERT)],
+                           stdin=zipper.stdout, check=True)
+                finally:
+                    zipper.stdout.close()
+                if zipper.wait():
+                    raise RuntimeError("Compression failed")
+        finally:
+            producer.stdout.close()
+        if producer.wait():
+            raise RuntimeError("Archive creation failed")
+    if dest.stat().st_size < 128:
+        raise RuntimeError("Empty archive")
+
+
+def export_images(images, staging):
+    # A stable encrypted file allows DSM to reuse unchanged images via --link-dest.
+    key = hashlib.sha256(json.dumps(images, sort_keys=True).encode()+CERT.read_bytes()).hexdigest()
+    dest = staging / "images.tar.zst.enc"
+    candidates = sorted((ROOT / "ready").glob("*/*/snapshot.json"), reverse=True)
+    for meta in candidates:
+        info = json.loads(meta.read_text())
+        previous = meta.parent / dest.name
+        if info.get("image_set") == key and previous.is_file() and not previous.is_symlink():
+            with previous.open("rb") as f:
+                checksum = digest(f)
+            if checksum != info.get("image_sha256"):
+                continue
+            os.link(previous, dest)
+            return key, checksum
+    encrypt_stream(["docker", "image", "save", *sorted(set(images.values()))], dest)
+    with dest.open("rb") as f:
+        return key, digest(f)
+
+
+def clean_cluster(dbpath, image):
+    pgdata = dbpath / "18/docker"
+    if (pgdata / "PG_VERSION").read_text().strip() != "18" or (pgdata / "postmaster.pid").exists():
+        raise ValueError("Expected a stopped PostgreSQL 18 cluster")
+    if any(p.is_symlink() for p in dbpath.rglob("*")):
+        raise ValueError("External WAL or tablespaces require a separate backup plan")
+    info = docker("run", "--rm", "--pull=never", "--network=none", "--read-only",
+                  "-e", "LC_ALL=C", "--mount", f"type=bind,src={dbpath},dst=/var/lib/postgresql,readonly",
+                  "--entrypoint", "pg_controldata", image, "/var/lib/postgresql/18/docker")
+    if not re.search(r"^Database cluster state:\s+shut down\s*$", info, re.M):
+        raise ValueError("Unclean PostgreSQL shutdown")
+
+
+def cold_copy(db, image, target):
+    mounts = json.loads(docker("inspect", "-f", "{{json .Mounts}}", db))
+    source = RELEASE / "var/production/postgresql"
+    if not any(m["Destination"] == "/var/lib/postgresql" and m["Source"] == str(source)
+               and m["Type"] == "bind" for m in mounts):
+        raise ValueError("Unexpected database mount")
+    if any(m["Destination"] != "/var/lib/postgresql" for m in mounts):
+        raise ValueError("Check additional database mounts before stopping")
+    docker("stop", "-t", "120", db)
+    if docker("inspect", "-f", "{{.State.Status}}:{{.State.ExitCode}}", db) != "exited:0":
+        raise RuntimeError("Database did not stop cleanly")
+    clean_cluster(source, image)
+    target.mkdir()
+    sp.run(["rsync", "-aH", "--numeric-ids", str(source)+"/", str(target)+"/"], check=True)
+    if docker("inspect", "-f", "{{.State.Running}}", db) != "false":
+        raise RuntimeError("Database restarted while copying")
+
+
+def release_files(folder, profile):
+    out = folder / "release"
+    out.mkdir()
+    paths = [".dockerignore", "Dockerfile.production", "bin", "backend", "frontend", "docker",
+             ".env.production", "compose.production.yaml"]
+    sp.run(["rsync", "-a", "--numeric-ids", "--exclude=node_modules/", "--exclude=vendor/",
+            "--exclude=var/", "--exclude=dist/", "--exclude=.git/", "--exclude=.env*.local",
+            "--exclude=*.keystore", "--exclude=*.jks", "--exclude=google-services.json",
+            *paths, str(out)+"/"], cwd=RELEASE, check=True)
+    if (RELEASE / ".git").is_dir():
+        git = ["git", "-c", f"safe.directory={RELEASE}", "-C", str(RELEASE)]
+        sp.run([*git, "bundle", "create", str(folder / "main.bundle"), "refs/heads/main"], check=True)
+    else:
+        pre = out / "var/production/preload"
+        pre.mkdir(parents=True)
+        for name in ("release.sha256", "revision"):
+            shutil.copyfile(RELEASE / "var/production/preload" / name, pre / name)
+    extras = folder / "support"
+    extras.mkdir()
+    for unit in UNITS:
+        shutil.copyfile(Path("/etc/systemd/system") / unit, extras / unit)
+    shutil.copyfile(CERT, extras / "restore.crt")
+    shutil.copyfile("/var/lib/llsbackup/.ssh/authorized_keys", extras / "nas.authorized_keys")
+    for filename in ("compose.yaml", "nginx.conf"):
+        shutil.copyfile(REDIRECT / filename, extras / filename)
+    # Optional push credentials are included only in the encrypted bundle.
+    secrets = RELEASE / "var/production/secrets"
+    if secrets.is_symlink():
+        raise ValueError("Unexpected secrets link")
+    if secrets.is_dir():
+        dest = out / "var/production/secrets"
+        dest.mkdir(parents=True)
+        for src in secrets.iterdir():
+            if src.name != "fcm.json" or src.is_symlink() or not src.is_file():
+                raise ValueError("Review new secret files before backup")
+            shutil.copyfile(src, dest / src.name)
+            (dest / src.name).chmod(0o600)
+    if profile == "preview":
+        (folder / "PREVIEW_ONLY").touch()
+    if not (out / ".env.production").is_file() or (out / ".env.production").is_symlink():
+        raise ValueError("Check production environment")
+    for name in ("smtp.env.local", "mail.production.env.local"):
+        src = PUBLISHER.parent / ".config/lls" / name
+        if src.is_file() and not src.is_symlink() and src.stat().st_size <= 65536:
+            shutil.copyfile(src, extras / name)
+
+
+def create_archive(profile, staging, folder, info):
+    data = folder / "release/var/production"
+    data.mkdir(parents=True, exist_ok=True)
+    for name in SERVICES:
+        # Keep the independent logical backup compatible with the existing DSM job.
+        shutil.copytree(staging / name, data / name, copy_function=os.link)
+    for name in ("settings.cms", "database.dump"):
+        os.link(staging / name, folder / name)
+    shutil.copytree(staging / "scripts", folder / "scripts")
+    (folder / "snapshot.json").write_text(json.dumps(info, indent=2)+"\n")
+    clean_cluster(data / "postgresql", info["images"]["database"])
+    if any(p.is_symlink() or not (p.is_file() or p.is_dir()) for p in folder.rglob("*")):
+        raise ValueError("Links and special files are not allowed in a release")
+    encrypt_stream(["tar", "--numeric-owner", "--hard-dereference", "-C", str(folder),
+                    "-cf", "-", "."], staging / "LLS.tar.zst.enc")
+
+
+STATE = ROOT / "restart.json"
+
+
+def resume():
+    if not STATE.exists():
+        return
+    ids = json.loads(STATE.read_text())
+    for name in ("database", "php", "nginx", "notifications"):
+        if name == "database" and name not in ids:
+            continue
+        cid = ids[name]
+        if not re.fullmatch("[a-f0-9]{64}", cid):
+            raise ValueError("Invalid container ID")
+        if docker("inspect", "-f", "{{.State.Running}}", cid) != "true":
+            docker("start", cid)
+        if name == "database":
+            for _ in range(90):
+                if docker("inspect", "-f", "{{.State.Health.Status}}", cid) == "healthy":
+                    break
+                time.sleep(1)
+            else:
+                raise RuntimeError("PostgreSQL failed to recover")
+    for _ in range(60):
+        if (all(docker("inspect", "-f", "{{.State.Running}}", cid) == "true" for cid in ids.values())
+                and docker("inspect", "-f", "{{.State.Health.Status}}", ids["nginx"]) == "healthy"):
+            STATE.unlink()
+            return
+        time.sleep(1)
+    raise RuntimeError("LLS did not recover after maintenance")
+
+
+@contextlib.contextmanager
+def maintenance(profile, ids):
+    if profile == "preview":
+        yield
+        return
+    if STATE.exists():
+        raise RuntimeError("Previous maintenance needs recovery")
+    workers = docker("ps", "--no-trunc", "-q", "--filter", "label=com.docker.compose.project=landlordservice-prod",
+                     "--filter", "label=com.docker.compose.service=notifications").splitlines()
+    if len(workers) != 1:
+        raise RuntimeError("Missing or duplicate scheduler")
+    restart = {"database": ids["database"], "php": ids["php"], "nginx": ids["nginx"], "notifications": workers[0]}
+    tmp = STATE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(restart))
+    tmp.replace(STATE)
+    try:
+        docker("stop", "-t", "90", restart["nginx"], restart["notifications"])
+        docker("stop", "-t", "90", restart["php"])
+        yield
+    finally:
+        resume()
+
+
+def permissions_and_rotate(ready, work, name):
+    gid = grp.getgrnam("llsbackup").gr_gid
+    for path in [work, *work.rglob("*")]:
+        os.chown(path, 0, gid)
+        path.chmod(0o750 if path.is_dir() else 0o640)
+    target = ready / name
+    if target.exists():
+        raise FileExistsError(target)
+    work.rename(target)
+    complete = sorted(p for p in ready.iterdir() if re.fullmatch(r"\d{8}T\d{6}Z", p.name)
+                      and not p.is_symlink() and (p / MANIFEST).is_file()
+                      and (p / "snapshot.json").is_file())
+    if len(complete) > 2 and complete[-1] == target:
+        check(complete[-2])
+        for p in complete[:-2]:
+            shutil.rmtree(p)
+    return target
+
+def snapshot(profile, staging):
+    project = PROJECTS[profile]
+    ids = inspect(project)
+    images = {name: docker("inspect", "-f", "{{.Image}}", cid) for name, cid in ids.items()}
+    redirect = docker("ps", "--no-trunc", "-q", "--filter",
+                      "label=com.docker.compose.project=lls-https-redirect")
+    if len(redirect.splitlines()) != 1:
+        raise RuntimeError("Check redirect container")
+    images["redirect"] = docker("inspect", "-f", "{{.Image}}", redirect)
+    if profile == "production":
+        worker = docker("ps", "-q", "--filter", f"label=com.docker.compose.project={project}",
+                        "--filter", "label=com.docker.compose.service=notifications")
+        if not worker or docker("inspect", "-f", "{{.Image}}", worker) != images["php"]:
+            raise RuntimeError("The notification worker must match the PHP image")
+    collect_tools(staging / "scripts")
+    shutil.copyfile(staging / "scripts/restore.sh", staging / "restore.sh")
+    key, checksum = export_images(images, staging)
+    if profile == "production":
+        size = int(sp.check_output(["du", "-sb", str(RELEASE / "var/production/postgresql")]).split()[0])
+        if shutil.disk_usage(ROOT).free < size * 3 + 1024**3:
+            raise RuntimeError("Insufficient scratch space for a cold copy")
+    settings(profile, ids["database"], staging)
+    with tempfile.TemporaryDirectory(dir=ROOT, prefix=".cold-") as tmp:
+        folder = Path(tmp)
+        release_files(folder, profile)
+        physical = folder / "release/var/production/postgresql"
+        physical.parent.mkdir(parents=True, exist_ok=True)
+        with maintenance(profile, ids):
+            files = copy_files(ids, profile, staging)
+            dump(ids["database"], staging / "database.dump")
+            if profile == "production":
+                cold_copy(ids["database"], images["database"], physical)
+            elif files != copy_files(ids, profile):
+                return False
+        if ids != inspect(project):
+            raise RuntimeError("Containers changed")
+        counts = restore_test(staging, images["database"], physical if profile == "preview" else None)
+        db_identity = ["postgres", "verify"] if profile == "preview" else json.loads(docker(
+            "exec", ids["database"], "sh", "-ec",
+            """psql -XAt -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c 'SELECT json_build_array(current_user,current_database())'"""))
+        info = {"project": project, "db_identity": db_identity, "images": images, "counts": counts, "format": 2,
+                "image_set": key, "image_sha256": checksum,
+                "created_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
+                "files": {name: len(paths) for name, paths in files.items()}}
+        create_archive(profile, staging, folder, info)
+        (staging / "snapshot.json").write_text(json.dumps(info, indent=2) + "\n")
+    seal(staging)
+    check(staging)
+    return True
+
+
+def publish(profile):
+    ready = ROOT / "ready" / profile
+    ready.mkdir(parents=True, exist_ok=True)
+    for attempt in range(3):
+        work = Path(tempfile.mkdtemp(dir=ROOT, prefix=".partial-"))
+        try:
+            if snapshot(profile, work):
+                name = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+                target = permissions_and_rotate(ready, work, name)
+                print("Verified", target, flush=True)
+                return target
+        finally:
+            if work.exists():
+                shutil.rmtree(work)
+        print("Files changed during dump, retrying", flush=True)
+        time.sleep(3)
+    raise RuntimeError("Files changed during all snapshot attempts")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("profile", choices=[*PROJECTS, "resume", "nightly"])
+    args = parser.parse_args()
+    os.umask(0o077)
+    if args.profile == "resume":
+        resume()
+        return
+    if args.profile == "nightly":
+        if (docker("ps", "-q", "--filter", "label=com.docker.compose.project=lls-preview")
+                and not docker("ps", "-aq", "--filter", "label=com.docker.compose.project=landlordservice-prod")):
+            print("Preview only. Production timer awaits cutover.")
+            return
+        if not docker("ps", "-q", "--filter", "label=com.docker.compose.project=landlordservice-prod"):
+            raise RuntimeError("Production is not running. Refusing to substitute preview.")
+        args.profile = "production"
+    ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (ROOT / "backup.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        deploy = RELEASE / "var/production/deploy.lock"
+        if args.profile == "production":
+            deploy.mkdir()
+        try:
+            publish(args.profile)
+        finally:
+            if args.profile == "production":
+                deploy.rmdir()
+
+
+if __name__ == "__main__":
+    main()

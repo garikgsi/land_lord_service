@@ -46,6 +46,47 @@ class DeployTest(unittest.TestCase):
     def commands(self):
         return [json.loads(line) for line in (self.root / "commands.jsonl").read_text().splitlines()]
 
+    def test_android_only_uses_health_check_and_never_starts_web_deployment(self):
+        for name in ['gh', 'curl', 'android-release']:
+            executable = self.root / 'bin' / name
+            executable.write_text('#!/bin/sh\necho "$@" >> android.log\n')
+            executable.chmod(0o755)
+        docker = self.root / 'bin/docker'
+        with docker.open('a') as stream:
+            stream.write("if 'config --format json' in command: print(json.dumps({'services':{'php':{'environment':{'APP_FRONTEND_URL':'https://example.test'}}}}))\n")
+        result = self.deploy('--android-only', 'signed')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / 'android.log').read_text().splitlines(), [f'check {self.root.resolve()}/signed', f'publish {self.root.resolve()}/signed'])
+        commands = [' '.join(command) for command in self.commands()]
+        self.assertTrue(any('/api/healthz' in command for command in commands))
+        self.assertFalse(any('migrate' in command or 'stop ' in command or 'build ' in command for command in commands))
+        self.assertFalse((self.root / 'var/production/deploy.lock').exists())
+
+    def test_check_from_another_directory_via_symlink_uses_release_paths(self):
+        with tempfile.TemporaryDirectory() as other:
+            shortcut = Path(other) / 'deploy'
+            shortcut.symlink_to(self.root / 'bin/deploy')
+            env_file = self.root / 'config with spaces.env'
+            env_file.write_text('test-only-config\n')
+            result = subprocess.run(['sh', str(shortcut), '--check', '--env-file', env_file.name],
+                                    cwd=other, env=self.env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            root = self.root.resolve()
+            self.assertEqual(self.commands()[-1], [
+                'compose', '--project-directory', str(root),
+                '--env-file', str(root / env_file.name), '-f', str(root / 'compose.production.yaml'),
+                'config', '--quiet',
+            ])
+            self.assertFalse((Path(other) / 'var').exists())
+
+    def test_absolute_environment_path_is_preserved(self):
+        with tempfile.TemporaryDirectory() as other:
+            env_path = Path(other) / 'release.env'
+            env_path.write_text('test-only-config\n')
+            result = self.deploy('--check', '--env-file', str(env_path))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(str(env_path), self.commands()[-1])
+
     def test_check_does_not_mutate_services_or_create_data(self):
         result = self.deploy("--check")
         self.assertEqual((result.returncode, len(self.commands()), (self.root / "var").exists()),

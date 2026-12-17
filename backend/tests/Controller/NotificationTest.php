@@ -331,6 +331,125 @@ final class NotificationTest extends WebTestCase
         self::assertSame([1, ['2027-03-05']], [$count, $this->em->getConnection()->fetchFirstColumn('SELECT due_date FROM notifications')]);
     }
 
+    public function testPersonalRenewalAndStagedDelivery(): void
+    {
+        $calendar = static::getContainer()->get(\App\Service\RoleCalendarService::class);
+        $lawyer = $this->user(['ROLE_LAWYER']);
+        $second = $this->user(['ROLE_LAWYER']);
+        $other = $this->user();
+        $contract = $this->contract();
+        $contract->setSigned(true);
+        $this->em->flush();
+        $generator = new ContractNotificationService($this->em, static::getContainer()->get(ContractService::class), $this->notifications, static::getContainer()->get(\App\Service\NotificationTypeService::class), ['db', 'email', 'push']);
+        $today = new \DateTimeImmutable('2027-03-10');
+        $generator->generate($today, $calendar);
+        $generator->generate($today, $calendar);
+        $db = $this->em->getConnection();
+        self::assertSame([1, 1, 0], array_map($this->notifications->unreadCount(...), [$lawyer, $second, $other]));
+        $row = $this->notifications->list($lawyer, new \App\Dto\NotificationListQuery())['items'][0];
+        $id = $db->fetchOne("SELECT id FROM role_calendar_events WHERE subject_id = ? AND kind = 'contract.expiry'", [$contract->getId()]);
+        self::assertSame('/contracts/'.$contract->getId(), $row['sourcePath']);
+        self::assertSame('/calendar?event='.$id.'&date=2027-03-31', $row['taskPath']);
+        $mailer = $this->createMock(\Symfony\Component\Mailer\MailerInterface::class);
+        $mailer->expects(self::once())->method('send')->with(self::callback(static function (\Symfony\Component\Mime\Email $message) use ($row): bool {
+            return str_contains($message->getTextBody(), 'https://lls.test'.$row['sourcePath'])
+                && str_contains($message->getTextBody(), 'https://lls.test'.$row['taskPath']);
+        }));
+        $email = new \App\Notification\EmailNotificationSender($mailer, true, 'smtp://example.test', 'robot@lls.test', 'https://lls.test');
+        $deliveryId = $db->fetchOne("SELECT id FROM notification_deliveries WHERE notification_id = ? AND channel = 'email'", [$row['id']]);
+        $email->send($this->em->find(\App\Entity\NotificationDelivery::class, $deliveryId));
+        $this->notifications->markAllRead($second);
+        self::assertSame(1, $this->notifications->unreadCount($lawyer));
+        $calendar->complete(\App\Calendar\CalendarScope::Lawyer, $id, $lawyer);
+        self::assertSame(1, $this->notifications->unreadCount($lawyer));
+        $this->assertDeliverySequence($row['id']);
+    }
+
+    public function testFcmSendsBothLinksAndRecognizesExpiredDevice(): void
+    {
+        $message = $this->notifications->notify(
+            $this->user(['ROLE_LAWYER']), 'contract.expiry', 'Private', 'Private details',
+            new \DateTimeImmutable('2027-03-31'), '/contracts/34', deduplicationKey: 'personal:99'
+        );
+        $file = tempnam(sys_get_temp_dir(), 'test-fcm');
+        try {
+            openssl_pkey_export(openssl_pkey_new(['private_key_bits' => 2048]), $key);
+            file_put_contents($file, json_encode(['type' => 'service_account', 'project_id' => 'test',
+                'client_email' => 'robot@example.test', 'private_key' => $key], JSON_THROW_ON_ERROR));
+            $responses = new \GuzzleHttp\Handler\MockHandler([
+                new \GuzzleHttp\Psr7\Response(200, [], '{"access_token":"fake","expires_in":3600,"token_type":"Bearer"}'),
+                new \GuzzleHttp\Psr7\Response(200, [], '{"name":"projects/test/messages/1"}'),
+                new \GuzzleHttp\Psr7\Response(404, [], '{"error":{"details":[{"errorCode":"UNREGISTERED"}]}}'),
+                new \GuzzleHttp\Psr7\Response(503, [], '{}'),
+            ]);
+            $firebase = new \App\Notification\FirebaseMessaging($file, new \GuzzleHttp\Client(['handler' => $responses]));
+            self::assertTrue($firebase->send('test-token', $message));
+            $request = $responses->getLastRequest();
+            self::assertSame('https://fcm.googleapis.com/v1/projects/test/messages:send', (string) $request->getUri());
+            self::assertStringNotContainsString('Private', (string) $request->getBody());
+            self::assertSame(['notificationId' => (string) $message->getId(), 'sourcePath' => '/contracts/34',
+                'taskPath' => '/calendar?event=99&date=2027-03-31'], json_decode((string) $request->getBody(), true)['message']['data']);
+            self::assertFalse($firebase->send('expired', $message));
+            $this->expectException(\RuntimeException::class);
+            $firebase->send('retry', $message);
+        } finally {
+            unlink($file);
+        }
+    }
+
+    public function testNoDeviceSkipsPushAndReadStopsEmail(): void
+    {
+        $this->assertDeliverySequence($this->personalMessage(), noDevice: true);
+        $this->assertDeliverySequence($this->personalMessage(), read: true);
+    }
+
+    private function personalMessage(): int
+    {
+        return $this->notifications->notify($this->user(), 'contract.expiry', 'Title', 'Body',
+            channels: [NotificationChannel::Db, NotificationChannel::Email, NotificationChannel::Push],
+            deduplicationKey: 'personal:123')->getId();
+    }
+
+    private function assertDeliverySequence(int $id, bool $noDevice = false, bool $read = false): void
+    {
+        $db = $this->em->getConnection();
+        $push = new class implements NotificationSenderInterface {
+            public bool $missing = false;
+            public array $ids = [];
+            public function channel(): NotificationChannel { return NotificationChannel::Push; }
+            public function send(\App\Entity\NotificationDelivery $delivery): void
+            {
+                if ($this->missing) {
+                    throw new \App\Notification\ChannelUnavailable();
+                }
+                $this->ids[] = $delivery->getNotification()->getId();
+            }
+        };
+        $push->missing = $noDevice;
+        $mail = new class implements NotificationSenderInterface {
+            public array $ids = [];
+            public function channel(): NotificationChannel { return NotificationChannel::Email; }
+            public function send(\App\Entity\NotificationDelivery $delivery): void
+            {
+                $this->ids[] = $delivery->getNotification()->getId();
+            }
+        };
+        $worker = new NotificationDeliveryService($this->em, new NullLogger(), static::getContainer()->get(\App\Service\ServiceSettingsService::class), [$push, $mail]);
+        self::assertSame(2, $db->fetchOne("SELECT count(*) FROM notification_deliveries d JOIN notifications n ON n.id = d.notification_id WHERE n.id = ? AND d.next_attempt_at = n.created_at + interval '10 minutes'", [$id]));
+        self::assertSame(0, $worker->run()['sent']);
+        $db->executeStatement("UPDATE notification_deliveries SET next_attempt_at = '2000-01-01'");
+        $worker->run();
+        self::assertSame($noDevice ? [] : [$id], $push->ids);
+        self::assertSame($noDevice ? [$id] : [], $mail->ids);
+        if ($read) {
+            $db->executeStatement('UPDATE notifications SET read_at = now() WHERE id = ?', [$id]);
+        }
+        $db->executeStatement("UPDATE notification_deliveries SET sent_at = now() AT TIME ZONE 'UTC' - interval '11 minutes' WHERE channel = 'push' AND status = 'sent'");
+        $worker->run();
+        $worker->run();
+        self::assertSame($read ? [] : [$id], $mail->ids);
+    }
+
     public function testFailedChannelRetriesIndependentlyAndDeferredPushCanBeResumed(): void
     {
         $user = $this->user();
@@ -347,7 +466,7 @@ final class NotificationTest extends WebTestCase
                 ++$this->sent;
             }
         };
-        $worker = new NotificationDeliveryService($this->em, new NullLogger(), static::getContainer()->get(\App\Service\ServiceSettingsService::class), [$email, new PushNotificationSender()]);
+        $worker = new NotificationDeliveryService($this->em, new NullLogger(), static::getContainer()->get(\App\Service\ServiceSettingsService::class), [$email, static::getContainer()->get(PushNotificationSender::class)]);
         $first = $worker->run();
         $db = $this->em->getConnection();
         $pushAttempts = $db->fetchOne("SELECT attempt_count FROM notification_deliveries WHERE notification_id = ? AND channel = 'push'", [$record->getId()]);

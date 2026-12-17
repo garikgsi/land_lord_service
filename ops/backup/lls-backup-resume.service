@@ -1,0 +1,11 @@
+[Unit]
+Description=Resume LLS after interrupted backup
+After=docker.service
+Requires=docker.service
+ConditionPathExists=/var/backups/lls/restart.json
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/lls-backup resume
+TimeoutStartSec=180
+[Install]
+WantedBy=multi-user.target

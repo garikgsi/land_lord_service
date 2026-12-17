@@ -1,0 +1,104 @@
+#!/bin/sh
+set -eu
+umask 077
+export PATH=/usr/local/bin:/usr/bin:/bin:/usr/syno/bin
+export LC_ALL=C
+set -- /volume[0-9]*/LLSBackup
+test "$#" -eq 1 && test -d "$1" || { echo "LLSBackup missing or ambiguous"; exit 1; }
+BASE=$1
+test "$(id -un)" = llsbackup
+cd "$BASE"
+test -w .
+test ! -L LLS-last.log
+exec 3>LLS-last.log 2>&3
+date >&3
+trap 'echo "exit=$?" >&3' EXIT
+test ! -L .lls-ssh
+mkdir -p .lls-ssh
+chmod 700 .lls-ssh
+key="$BASE/.lls-ssh/ed25519"
+if [ ! -e "$key" ]; then
+  ssh-keygen -q -t ed25519 -N '' -C LLS-NAS -f "$key"
+  cp "$key.pub" "$BASE/LLS-NAS.pub"
+  cat "$key.pub"
+  echo 'Register ONLY LLS-NAS.pub on LLS and run again'
+  exit 0
+fi
+printf '%s\n' '192.168.88.243 HOSTKEY' > .lls-ssh/known_hosts
+shell="ssh -F /dev/null -i $key -oBatchMode=yes -oIdentitiesOnly=yes -oHostKeyAlgorithms=ssh-ed25519 -oStrictHostKeyChecking=yes -oUserKnownHostsFile=$BASE/.lls-ssh/known_hosts -oConnectTimeout=12 -oServerAliveInterval=20 -oServerAliveCountMax=3"
+source=llsbackup@192.168.88.243:
+if command -v flock >/dev/null; then
+  exec 9>.lls-lock
+  flock -n 9 || { echo "lock failed" >&2; exit 1; }
+fi
+scratch=$(mktemp -d "$BASE/.incoming.XXXXXXXX")
+trap 'rc=$?; echo "exit=$rc" >&3; rm -rf -- "$scratch"' EXIT
+trap 'exit 1' HUP INT TERM
+list() {
+  echo "listing $1" >&3
+  rsync -e "$shell" --timeout=90 --list-only "$source$1/" > "$scratch/remote" || return "$?"
+  awk '$1 ~ /^d/ {print $NF}' "$scratch/remote" | grep -E '^[0-9]{8}T[0-9]{6}Z$' | sort | tail -1
+}
+verify() {
+  (
+      cd "$1"
+      for f in database.dump settings.cms snapshot.json SHA256SUMS; do test -s "$f"; done
+      for d in avatars contract-files mobile; do test -d "$d"; done
+      test -z "$(find . ! -type d ! -type f -print -quit)"
+      find . -type f ! -path './SHA256SUMS' -print > "$scratch/plain"
+      sort "$scratch/plain" > "$scratch/files"
+      cut -c67- SHA256SUMS | sort > "$scratch/expected"
+      test "$(sha256sum < "$scratch/files")" = "$(sha256sum < "$scratch/expected")"
+      sha256sum -c SHA256SUMS > "$scratch/check" || { echo "Checksum check failed" >&2; exit 1; }
+  )
+}
+profile=production
+name=$(list "$profile")
+if [ -z "$name" ]; then
+  test ! -e "$BASE/.production"
+  profile=preview
+  name=$(list "$profile")
+fi
+test -n "$name" || { echo "No verified snapshot" >&2; exit 1; }
+dest="$BASE/$profile"
+test ! -L "$dest"
+mkdir -p "$dest"
+target="$dest/$name"
+previous=$(ls -1 "$dest" | grep -E '^[0-9]{8}T[0-9]{6}Z$' | sort | tail -1)
+if [ "$profile" = production ]; then
+  touch "$BASE/.production"
+fi
+if [ -e "$target" ]; then
+  test ! -L "$target"
+  verify "$target"
+  if [ "$profile" = production ] && [ -z "$(find "$target/snapshot.json" -mmin -180 -print)" ]; then
+      echo 'No fresh backup from the last 3 hours' >&2
+      exit 1
+  fi
+  echo "Verified existing $profile/$name"
+  echo "Verified existing $profile/$name" >&3
+  exit 0
+fi
+set --
+if [ -n "$previous" ] && [ -d "$dest/$previous" ] && [ ! -L "$dest/$previous" ] && ln "$scratch/remote" "$scratch/probe" 2>/dev/null; then
+  set -- "--link-dest=$dest/$previous"
+fi
+echo "copy $profile/$name" >&3
+mkdir "$scratch/data"
+rsync -rtc --no-links --timeout=300 --stats -e "$shell" "$@" "$source$profile/$name/" "$scratch/data/"
+echo "verify" >&3
+verify "$scratch/data"
+mv "$scratch/data" "$target"
+echo "Verified $profile/$name"
+echo "Verified $profile/$name" >&3
+if [ "$profile" = production ]; then
+  test -n "$(find "$target/snapshot.json" -mmin -180 -print)" || { echo 'Stale copy' >&2; exit 1; }
+  for old in "$dest"/*; do
+      [ -d "$old" ] && [ ! -L "$old" ] && [ "$old" != "$target" ] || continue
+      basename "$old" | grep -Eq '^[0-9]{8}T[0-9]{6}Z$' || continue
+      [ -f "$old/SHA256SUMS" ] && [ -f "$old/snapshot.json" ] || continue
+      if [ -n "$(find "$old/snapshot.json" -mtime +29 -print)" ]; then
+          rm -rf -- "$old"
+      fi
+  done
+fi

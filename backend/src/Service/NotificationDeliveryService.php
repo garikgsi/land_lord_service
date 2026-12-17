@@ -15,7 +15,7 @@ use Symfony\Component\DependencyInjection\Attribute\AutowireIterator;
 
 final readonly class NotificationDeliveryService
 {
-    private const MAX_ATTEMPTS = 5;
+    public const MAX_ATTEMPTS = 5;
     private const RETRY_DELAYS_SECONDS = [60, 300, 900, 3600];
 
     /** @param iterable<NotificationSenderInterface> $senders */
@@ -29,7 +29,7 @@ final readonly class NotificationDeliveryService
     }
 
     /** @param list<NotificationChannel> $channels Enqueue atomically with the notification. */
-    public function enqueue(int $notificationId, array $channels, \DateTimeImmutable $at): void
+    public function enqueue(int $notificationId, array $channels, \DateTimeImmutable $at, bool $staged = false): void
     {
         $timestamp = $at->format('Y-m-d H:i:s.u');
         foreach (array_unique(array_map(static fn (NotificationChannel $channel): string => $channel->value, $channels)) as $channel) {
@@ -37,7 +37,7 @@ final readonly class NotificationDeliveryService
             $this->em->getConnection()->insert('notification_deliveries', [
                 'notification_id' => $notificationId, 'channel' => $channel,
                 'status' => $database ? 'sent' : 'pending', 'attempt_count' => 0,
-                'next_attempt_at' => $timestamp, 'sent_at' => $database ? $timestamp : null,
+                'next_attempt_at' => $staged && !$database ? $at->modify('+10 minutes')->format('Y-m-d H:i:s.u') : $timestamp, 'sent_at' => $database ? $timestamp : null,
             ]);
         }
     }
@@ -46,22 +46,40 @@ final readonly class NotificationDeliveryService
     public function run(int $limit = 100, bool $retryDeferred = false): array
     {
         $result = ['sent' => 0, 'failed' => 0, 'deferred' => 0];
-        $scoped = '';
-        $parameters = [self::MAX_ATTEMPTS];
         $db = $this->em->getConnection();
         $excludedKinds = $db->fetchOne("SELECT to_regclass('role_calendar_events') IS NOT NULL")
             ? NotificationKind::codes()
             : ($this->settings->meterReadingsEnabled() ? [] : [NotificationKind::MeterReading->code()]);
-        if ([] !== $excludedKinds) {
-            $placeholders = implode(', ', array_fill(0, count($excludedKinds), '?'));
-            $scoped = ' AND notification_id NOT IN (SELECT id FROM notifications WHERE kind IN ('.$placeholders.'))';
-            $parameters = [...$parameters, ...$excludedKinds];
-        }
+        $statuses = $retryDeferred ? "'pending', 'failed', 'deferred'" : "'pending', 'failed'";
+        $query = <<<SQL
+            UPDATE notification_deliveries SET status = 'processing', attempt_count = attempt_count + 1,
+                locked_until = (clock_timestamp() AT TIME ZONE 'UTC') + INTERVAL '5 minutes'
+            WHERE id = (
+                SELECT d.id FROM notification_deliveries d
+                JOIN notifications n ON n.id = d.notification_id
+                LEFT JOIN notification_deliveries p ON p.notification_id = n.id AND p.channel = 'push'
+                WHERE d.attempt_count < :max AND n.read_at IS NULL
+                  AND ((d.status IN ($statuses) AND d.next_attempt_at <= (clock_timestamp() AT TIME ZONE 'UTC'))
+                      OR (d.status = 'processing' AND d.locked_until <= (clock_timestamp() AT TIME ZONE 'UTC')))
+                  AND (n.kind NOT IN (:excluded) OR (
+                      n.deduplication_key LIKE 'personal:%' AND (
+                          (d.channel = 'push' AND d.status <> 'deferred')
+                          OR (d.channel = 'email' AND (
+                              p.id IS NULL OR p.status = 'deferred'
+                              OR (p.sent_at IS NULL AND p.attempt_count >= :max AND (
+                                  p.status = 'failed' OR (p.status = 'processing' AND p.locked_until <= (clock_timestamp() AT TIME ZONE 'UTC'))
+                              ))
+                              OR p.sent_at + INTERVAL '10 minutes' <= (clock_timestamp() AT TIME ZONE 'UTC')
+                          ))
+                      )
+                  ))
+                ORDER BY d.next_attempt_at, d.id FOR UPDATE OF d SKIP LOCKED LIMIT 1
+            ) RETURNING id, attempt_count
+            SQL;
         for ($index = 0; $index < $limit; ++$index) {
-            $deferred = $retryDeferred ? " OR (status = 'deferred' AND next_attempt_at <= (clock_timestamp() AT TIME ZONE 'UTC'))" : '';
-            $claim = $this->em->getConnection()->fetchAssociative(
-                "UPDATE notification_deliveries SET status = 'processing', attempt_count = attempt_count + 1, locked_until = (clock_timestamp() AT TIME ZONE 'UTC') + INTERVAL '5 minutes' WHERE id = (SELECT id FROM notification_deliveries WHERE attempt_count < ? AND ((status IN ('pending', 'failed') AND next_attempt_at <= (clock_timestamp() AT TIME ZONE 'UTC')) OR (status = 'processing' AND locked_until <= (clock_timestamp() AT TIME ZONE 'UTC'))".$deferred.')'.$scoped.' ORDER BY next_attempt_at, id FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING id, attempt_count',
-                $parameters,
+            $claim = $db->fetchAssociative($query,
+                ['max' => self::MAX_ATTEMPTS, 'excluded' => $excludedKinds ?: ['']],
+                ['excluded' => \Doctrine\DBAL\ArrayParameterType::STRING],
             );
             if (false === $claim) {
                 break;
@@ -86,6 +104,10 @@ final readonly class NotificationDeliveryService
                 if (null === $sender) {
                     throw new ChannelUnavailable('Канал доставки пока не подключён.');
                 }
+                $this->em->refresh($delivery->getNotification());
+                if (null !== $delivery->getNotification()->getReadAt()) {
+                    throw new ChannelUnavailable('Уведомление уже прочитано.');
+                }
                 $sender->send($delivery);
             } catch (ChannelUnavailable $exception) {
                 $status = 'deferred';
@@ -98,7 +120,7 @@ final readonly class NotificationDeliveryService
             $now = new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
             $delay = self::RETRY_DELAYS_SECONDS[min((int) $claim['attempt_count'] - 1, count(self::RETRY_DELAYS_SECONDS) - 1)];
             $this->em->getConnection()->executeStatement(
-                'UPDATE notification_deliveries SET status = ?, locked_until = NULL, sent_at = ?, last_error = ?, next_attempt_at = ?, attempt_count = attempt_count - ? WHERE id = ? AND status = ? AND attempt_count = ?',
+                'UPDATE notification_deliveries SET status = ?, locked_until = NULL, sent_at = COALESCE(sent_at, ?), last_error = ?, next_attempt_at = ?, attempt_count = attempt_count - ? WHERE id = ? AND status = ? AND attempt_count = ?',
                 [$status, 'sent' === $status ? $now->format('Y-m-d H:i:s.u') : null, $error, $now->modify('+'.$delay.' seconds')->format('Y-m-d H:i:s.u'), 'deferred' === $status ? 1 : 0, $claim['id'], 'processing', $claim['attempt_count']],
             );
             ++$result[$status];

@@ -7,6 +7,10 @@
 Основной клиент: Tabler + Vue + Symfony API. Он же будет упаковываться
 в Capacitor. Отдельные серверные страницы используют Tabler + Twig.
 
+## Эксплуатация CRM
+
+[Инструкция администратора](docs/lls-backup.md) · [PDF](output/pdf/lls-admin-recovery.pdf) · [Рабочий сервер и переключение](docs/production-transfer.md)
+
 ## Локальная разработка
 
 Основной каталог: `/opt/homebrew/var/www/LandLordService`.
@@ -200,9 +204,7 @@ Vue в `dist-mobile` и копирует клиент в Capacitor. Web-сбор
 Из каталога `frontend/android` Gradle собирает тестовый APK командой
 `./gradlew assembleDebug`. Для этого нужны JDK 21 и Android SDK 36.
 
-Адрес API задаётся отдельно через `VITE_API_BASE_URL` при сборке. Перед
-подключением к рабочему API нужны его HTTPS-адрес, CORS и защищённое хранение
-мобильной сессии средствами Android Keystore. Серверные Twig-шаблоны остаются
+Адрес API задаётся отдельно через `VITE_API_BASE_URL` при сборке. Для рабочего API нужен HTTPS. Nginx допускает origin Capacitor, Android Keystore защищает сохранённый сеанс. [Сборка, каналы и выпуск APK](docs/deployment.md#android-и-личные-уведомления). Серверные Twig-шаблоны остаются
 на Symfony. [План мобильного приложения](docs/mobile-app-plan.md).
 
 ## Подключение к PostgreSQL с компьютера

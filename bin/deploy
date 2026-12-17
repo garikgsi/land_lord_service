@@ -4,11 +4,13 @@ umask 077
 
 usage() {
     cat <<'HELP'
-Usage: ./bin/deploy [--env-file PATH] [--check]
+Usage: ./bin/deploy [--env-file PATH] [--check] [--android DIR | --android-only DIR]
 
-Run on the Docker server from the prepared project checkout.
+Run on the Docker server. Relative paths start at the release root.
 --env-file PATH  Production configuration (default: .env.production).
 --check          Validate prerequisites and Compose config without deploying.
+--android DIR    Publish a prepared Android release after a healthy deployment.
+--android-only DIR  Retry only the Android step against a running healthy server.
 --help           Show this help.
 
 The deployment builds images, stops web writers, backs up the database,
@@ -17,15 +19,34 @@ It does not fetch Git revisions, commit, restore backups or delete data.
 HELP
 }
 
-project_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+script_path=$(realpath "$0")
+project_dir=$(CDPATH= cd -P -- "$(dirname -- "$script_path")/.." && pwd -P)
+data_dir="$project_dir/var/production"
+lock_dir="$data_dir/deploy.lock"
+
+# Resolve CLI arguments against the release root, including when called via a symlink.
+release_path() {
+    case "$1" in
+        /*) printf '%s\n' "$1" ;;
+        *)  printf '%s/%s\n' "$project_dir" "$1" ;;
+    esac
+}
 env_file="$project_dir/.env.production"
 check_only=0
+android_dir=
+android_only=0
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --env-file)
             [ "$#" -ge 2 ] || { usage >&2; exit 2; }
-            env_file=$2
+            env_file=$(release_path "$2")
+            shift 2
+            ;;
+        --android|--android-only)
+            [ "$#" -ge 2 ] && [ -n "$2" ] || { usage >&2; exit 2; }
+            android_dir=$(release_path "$2")
+            if [ "$1" = --android-only ]; then android_only=1; fi
             shift 2
             ;;
         --check) check_only=1; shift ;;
@@ -51,14 +72,30 @@ docker compose version >/dev/null
 docker info >/dev/null
 compose config --quiet
 
+if [ -n "$android_dir" ]; then
+    command -v gh >/dev/null
+    command -v curl >/dev/null
+    APP_FRONTEND_URL=$(compose config --format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["services"]["php"]["environment"]["APP_FRONTEND_URL"])')
+    export APP_FRONTEND_URL
+    "$project_dir/bin/android-release" check "$android_dir"
+fi
+
+publish_android() {
+    compose exec -T nginx wget -q -O /dev/null http://127.0.0.1/api/healthz
+    "$project_dir/bin/android-release" publish "$android_dir" || {
+        printf 'Android publication failed. Running services are unchanged. Retry with --android-only.\n' >&2
+        return 1
+    }
+}
+
 if [ "$check_only" -eq 1 ]; then
     printf 'Production configuration is valid. No services were changed.\n'
     exit 0
 fi
 
-mkdir -p var/production/backups var/production/avatars var/production/contract-files var/production/mobile
-if ! mkdir var/production/deploy.lock 2>/dev/null; then
-    printf 'Deployment lock exists: var/production/deploy.lock\n' >&2
+mkdir -p "$data_dir/backups" "$data_dir/avatars" "$data_dir/contract-files" "$data_dir/mobile"
+if ! mkdir "$lock_dir" 2>/dev/null; then
+    printf 'Deployment lock exists: %s\n' "$lock_dir" >&2
     exit 1
 fi
 
@@ -78,7 +115,7 @@ cleanup() {
             printf 'Backup directory (check for .partial files): %s\n' "$backup_dir" >&2
         fi
     fi
-    rmdir var/production/deploy.lock
+    rmdir "$lock_dir"
     exit "$result"
 }
 
@@ -87,11 +124,17 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
 
+if [ "$android_only" -eq 1 ]; then
+    finished=1
+    publish_android
+    exit 0
+fi
+
 printf 'Building production images...\n'
 compose build php nginx
 compose up -d --wait --wait-timeout 120 database
 
-backup_dir="var/production/backups/$(date -u +%Y%m%dT%H%M%SZ)-$$"
+backup_dir="$data_dir/backups/$(date -u +%Y%m%dT%H%M%SZ)-$$"
 mkdir "$backup_dir"
 printf 'Recording existing container images...\n'
 compose ps --all --quiet > "$backup_dir/containers.txt"
@@ -130,3 +173,7 @@ compose up -d --no-deps --force-recreate notifications
 finished=1
 printf 'Deployment complete. Backup: %s\n' "$backup_dir"
 compose ps
+
+if [ -n "$android_dir" ]; then
+    publish_android
+fi
