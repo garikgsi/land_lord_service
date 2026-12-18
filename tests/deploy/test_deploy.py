@@ -28,6 +28,9 @@ class DeployTest(unittest.TestCase):
             "if stage=='missing-image' and args[-1:] == ['images']: sys.exit(14)\n"
             "if 'ps --all --quiet' in command: print('old-container')\n"
             "if args[:2] == ['container', 'inspect']: print('/old-container sha256:removed-image example:production')\n"
+            "if 'ps -q database' in command: print('db-id')\n"
+            "if 'State.Health.Status' in command: print('healthy')\n"
+            "if 'image inspect' in command: print('linux/amd64 ' + 'a'*40)\n"
             "if stage=='build' and 'build php nginx' in command: sys.exit(11)\n"
             "if stage=='backup' and 'pg_dump' in command: sys.exit(12)\n"
             "if stage=='migration' and 'doctrine:migrations:migrate' in command: sys.exit(13)\n"
@@ -127,6 +130,52 @@ class DeployTest(unittest.TestCase):
              any("doctrine:migrations:migrate" in " ".join(c) for c in self.commands())),
             (0, True, True, True)
         )
+
+    def test_prebuilt_reuses_backup_and_migration_without_build_or_pull(self):
+        rev = "a" * 40
+        result = self.deploy("--prebuilt", rev)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = [" ".join(c) for c in self.commands()]
+        self.assertFalse(any(" build " in c or " pull " in c for c in calls))
+        self.assertTrue(all("--no-build" in c and "--pull never" in c
+                            for c in calls if " up " in c))
+        self.assertFalse(any(" up " in c and c.endswith(" database") for c in calls))
+        self.assertTrue(any("config --quiet" in c for c in calls))
+        self.assertEqual(sum("image inspect" in c for c in calls), 2)
+        positions = [next(i for i, c in enumerate(calls) if part in c)
+                     for part in ("stop nginx php notifications", "pg_dump", "doctrine:migrations:migrate",
+                                  "--force-recreate php", "--force-recreate notifications")]
+        self.assertEqual(positions, sorted(positions))
+        self.assertTrue(all("offline.yaml" in c for c in calls if " run " in c))
+
+    def test_delivered_runner_uses_production_directories(self):
+        with tempfile.TemporaryDirectory() as inbox:
+            runner = Path(inbox) / "runner"
+            shutil.copyfile(self.root / "bin/deploy", runner)
+            result = subprocess.run(["/bin/sh", str(runner), "--prebuilt", "a" * 40],
+                                    cwd=self.root, env=self.env, text=True, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertFalse((Path(inbox) / "var").exists())
+            self.assertEqual(len(list(self.root.glob("var/production/backups/*/database.dump"))), 1)
+            for cmd in self.commands():
+                if "--project-directory" in cmd:
+                    self.assertEqual(cmd[cmd.index("--project-directory")+1], str(self.root.resolve()))
+
+    def test_wrong_image_stops_before_changing_production(self):
+        result = self.deploy("--prebuilt", "b" * 40)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Wrong image", result.stderr)
+        self.assertEqual([cmd[:2] for cmd in self.commands()], [["image", "inspect"]])
+
+    def test_prebuilt_check_stays_read_only(self):
+        result = self.deploy("--prebuilt", "a" * 40, "--check")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(any("tag" in c or "stop" in c or "run" in c or "up" in c
+                             for c in self.commands()))
+
+    def test_prebuilt_bad_revision(self):
+        self.assertNotEqual(self.deploy("--prebuilt", "../bad").returncode, 0)
+        self.assertFalse((self.root / "commands.jsonl").exists())
 
     def test_failed_build_never_stops_web_or_runs_migration(self):
         result = self.deploy(fail="build")

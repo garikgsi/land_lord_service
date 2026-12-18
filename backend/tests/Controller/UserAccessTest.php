@@ -15,6 +15,8 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 use Symfony\Component\HttpFoundation\File\UploadedFile;
+use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpKernel\Log\Logger;
 use Symfony\Component\Mailer\Envelope;
 use Symfony\Component\Mailer\MailerInterface;
 use Symfony\Component\Mime\RawMessage;
@@ -399,6 +401,122 @@ final class UserAccessTest extends WebTestCase
             $this->call('POST', '/api/auth/login', ['email' => 'throttled@test.example', 'password' => 'invalid']);
         }
         self::assertSame(429, $this->client->getResponse()->getStatusCode());
+    }
+
+    public function testLoginLimitIsPerNormalizedEmailAndIpAndDoesNotBlockExistingSessions(): void
+    {
+        $email = 'pair@test.example';
+        $this->user($email, []);
+        $this->user('other@test.example', []);
+        $token = $this->login($email);
+        for ($i = 0; $i < 5; ++$i) {
+            $this->call('POST', '/api/auth/login', ['email' => $email, 'password' => 'wrong']);
+            self::assertResponseStatusCodeSame(401);
+        }
+
+        $this->call('GET', '/api/auth/me', token: $token);
+        self::assertResponseIsSuccessful();
+        $this->client->setServerParameter('HTTP_X_FORWARDED_FOR', '203.0.113.119');
+        $this->call('POST', '/api/auth/login', ['email' => ' PAIR@test.example ', 'password' => self::PASSWORD]);
+        self::assertResponseStatusCodeSame(429);
+        $seconds = (int) $this->client->getResponse()->headers->get('Retry-After');
+        self::assertGreaterThan(3500, $seconds);
+        self::assertLessThanOrEqual(3600 + 1, $seconds); // Symfony rounds the deadline up to the next second.
+        self::assertStringContainsString('через 60 мин.', $this->body()['message']);
+        $this->login('other@test.example');
+        $this->client->setServerParameter('REMOTE_ADDR', '198.51.100.52');
+        $this->login($email);
+    }
+
+    public function testSuccessfulLoginResetsFailuresAndBearerRequestsDoNotConsumeAttempts(): void
+    {
+        $email = 'reset-limit@test.example';
+        $this->user($email, []);
+        for ($cycle = 0; $cycle < 2; ++$cycle) {
+            for ($i = 0; $i < 4; ++$i) {
+                $this->call('POST', '/api/auth/login', ['email' => $email, 'password' => 'wrong']);
+                self::assertResponseStatusCodeSame(401);
+            }
+            $this->login($email);
+        }
+        for ($i = 0; $i < 6; ++$i) {
+            $this->call('GET', '/api/auth/me', token: 'expired');
+            self::assertResponseStatusCodeSame(401);
+        }
+    }
+
+    public function testLoginAuditUsesTrustedClientIpAndNeverWritesPassword(): void
+    {
+        $stream = fopen('php://memory', 'w+');
+        static::getContainer()->set('app.login_audit', new Logger('warning', $stream));
+        $this->client->setServerParameter('REMOTE_ADDR', '192.0.2.200');
+        $this->client->setServerParameter('HTTP_X_FORWARDED_FOR', '203.0.113.15, 198.51.100.10');
+        $trusted = Request::getTrustedProxies();
+        $headers = Request::getTrustedHeaderSet();
+        Request::setTrustedProxies(['192.0.2.200'], Request::HEADER_X_FORWARDED_FOR);
+        try {
+            for ($i = 0; $i < 6; ++$i) {
+                $this->call('POST', '/api/auth/login', ['email' => ' AUDIT@test.example ', 'password' => 'not-in-logs']);
+                self::assertResponseStatusCodeSame(5 === $i ? 429 : 401);
+            }
+            $this->client->setServerParameter('HTTP_X_FORWARDED_FOR', '198.51.100.11');
+            $this->call('POST', '/api/auth/login', ['email' => 'audit@test.example', 'password' => 'not-in-logs']);
+            self::assertResponseStatusCodeSame(401);
+            $this->call('GET', '/api/auth/me', token: 'not-in-logs');
+        } finally {
+            Request::setTrustedProxies($trusted, $headers);
+        }
+
+        rewind($stream);
+        $log = stream_get_contents($stream);
+        fclose($stream);
+        self::assertSame(7, substr_count($log, '"login":"audit@test.example"'));
+        self::assertSame(6, substr_count($log, '"ip":"198.51.100.10"'));
+        self::assertSame(1, substr_count($log, '"ip":"198.51.100.11"'));
+        self::assertSame(1, substr_count($log, '"event":"login.throttled"'));
+        self::assertSame(6, substr_count($log, '"event":"login.failed"'));
+        self::assertMatchesRegularExpression('/"time":"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/', $log);
+        self::assertStringNotContainsString('not-in-logs', $log);
+        self::assertStringNotContainsString('password', $log);
+        self::assertStringNotContainsString('203.0.113.15', $log);
+    }
+
+    public function testLoginAddressLimitCoversDifferentAccountsWithoutBlockingAnotherIp(): void
+    {
+        static::getContainer()->set('app.login_audit', new Logger('warning', 'php://memory'));
+        for ($i = 0; $i < 25; ++$i) {
+            $this->call('POST', '/api/auth/login', ['email' => "account$i@test.example", 'password' => 'wrong']);
+            self::assertResponseStatusCodeSame(401);
+        }
+        $this->call('POST', '/api/auth/login', ['email' => 'next@test.example', 'password' => 'wrong']);
+        self::assertResponseStatusCodeSame(429);
+        $seconds = (int) $this->client->getResponse()->headers->get('Retry-After');
+        self::assertGreaterThan(0, $seconds);
+        self::assertLessThanOrEqual(900 + 1, $seconds); // Symfony rounds the deadline up to the next second.
+        self::assertStringContainsString('через 15 мин.', $this->body()['message']);
+        $this->client->setServerParameter('REMOTE_ADDR', '198.51.100.72');
+        $this->call('POST', '/api/auth/login', ['email' => 'next@test.example', 'password' => 'wrong']);
+        self::assertResponseStatusCodeSame(401);
+    }
+
+    public function testLoginWithEmptyPasswordIsCountedAndAuditIsOneLinePerFailure(): void
+    {
+        $stream = fopen('php://memory', 'w+');
+        static::getContainer()->set('app.login_audit', new Logger('warning', $stream));
+        for ($i = 0; $i < 5; ++$i) {
+            $this->call('POST', '/api/auth/login', ['email' => 'login@test.example', 'password' => '']);
+            self::assertResponseStatusCodeSame(401);
+        }
+        $this->call('POST', '/api/auth/login', ['email' => 'login@test.example', 'password' => 'wrong']);
+        self::assertResponseStatusCodeSame(429);
+        $this->call('POST', '/api/auth/login', ['email' => "login@test.example\r\nforged", 'password' => 'wrong']);
+        self::assertResponseStatusCodeSame(401);
+        rewind($stream);
+        $log = stream_get_contents($stream);
+        fclose($stream);
+        self::assertSame(7, substr_count($log, "\n"));
+        self::assertSame(6, substr_count($log, '"login":"login@test.example"'));
+        self::assertStringNotContainsString("\nforged", $log);
     }
 
     public function testAvatarRejectsExecutableContent(): void

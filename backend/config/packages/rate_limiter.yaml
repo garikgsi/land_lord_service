@@ -1,5 +1,13 @@
 framework:
   rate_limiter:
+    login_pair:
+      policy: fixed_window
+      limit: 5
+      interval: '1 hour'
+    login_ip:
+      policy: fixed_window
+      limit: 25
+      interval: '15 minutes'
     password_reset:
       policy: sliding_window
       limit: 3

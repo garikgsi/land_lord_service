@@ -33,7 +33,7 @@ use Symfony\Component\Security\Http\Attribute\CurrentUser;
 final class AuthController extends AbstractController
 {
     #[Route('/login', name: 'api_auth_login', methods: ['POST'])]
-    #[OA\Post(description: 'Активная незаблокированная запись. Ответ успешного входа формирует firewall Symfony; метод контроллера содержит только ответ отказа. Лимит: 5 неудачных попыток за 15 минут.', summary: 'Вход в систему', security: [])]
+    #[OA\Post(description: 'Активная незаблокированная запись. Ответ успешного входа формирует firewall Symfony; метод контроллера содержит только ответ отказа. После 5 неудачных попыток для одной пары email и IP вход ограничен до конца часового окна. Общий лимит с одного IP — 25 ошибок за 15 минут. HTTP 429 содержит Retry-After в секундах.', summary: 'Вход в систему', security: [])]
     #[OA\Parameter(name: 'X-Browser-Session', description: 'Значение 1 включает выдачу браузерной сеансовой cookie при запросе с того же адреса.', in: 'header', schema: new OA\Schema(type: 'string', enum: ['1']))]
     #[OA\RequestBody(required: true, content: new OA\JsonContent(ref: '#/components/schemas/LoginRequest'))]
     #[OA\Response(response: 200, description: 'Success', content: new OA\JsonContent(ref: '#/components/schemas/Session'))]

@@ -10,8 +10,8 @@ security:
     dev:
       pattern: ^/(_profiler(/|$)|(_wdt|assets|build)/)
       security: false
-    api:
-      pattern: ^/api(?:/|$)
+    login:
+      pattern: ^/api/auth/login$
       stateless: true
       provider: app_users
       user_checker: App\Security\UserChecker
@@ -23,12 +23,18 @@ security:
         password_path: password
         success_handler: App\Security\LoginSuccessHandler
         failure_handler: App\Security\JsonAuthenticationHandler
+      login_throttling:
+        limiter: App\Security\LoginRateLimiter
+    api:
+      pattern: ^/api(?:/|$)
+      stateless: true
+      provider: app_users
+      user_checker: App\Security\UserChecker
+      entry_point: App\Security\JsonAuthenticationHandler
+      access_denied_handler: App\Security\JsonAuthenticationHandler
       access_token:
         token_handler: App\Security\AccessTokenHandler
         failure_handler: App\Security\JsonAuthenticationHandler
-      login_throttling:
-        max_attempts: 5
-        interval: '15 minutes'
     main:
       security: false
   access_control:

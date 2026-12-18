@@ -7,9 +7,12 @@ services:
       context: .
       dockerfile: Dockerfile.production
       target: php
+      args:
+        LLS_BUILD_X25519: ${LLS_BUILD_X25519:-0}
     restart: unless-stopped
     environment: &application_environment
       APP_ENV: prod
+      SYMFONY_TRUSTED_PROXIES: ${SYMFONY_TRUSTED_PROXIES:-}
       APP_DEBUG: "0"
       APP_SECRET: ${APP_SECRET:?Set APP_SECRET in the production env file}
       DATABASE_URL: postgresql://${POSTGRES_USER:-landlordservice}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@database:5432/${POSTGRES_DB:-landlordservice}?serverVersion=18&charset=utf8
@@ -60,6 +63,8 @@ services:
       context: .
       dockerfile: Dockerfile.production
       target: nginx
+      args:
+        LLS_BUILD_X25519: ${LLS_BUILD_X25519:-0}
     restart: unless-stopped
     ports:
       - ${HTTP_BIND:-127.0.0.1}:${HTTP_PORT:-18081}:80

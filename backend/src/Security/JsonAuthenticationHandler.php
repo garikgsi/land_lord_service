@@ -9,13 +9,16 @@ use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Security\Core\Exception\AccessDeniedException;
 use Symfony\Component\Security\Core\Exception\AuthenticationException;
-use Symfony\Component\Security\Core\Exception\TooManyLoginAttemptsAuthenticationException;
 use Symfony\Component\Security\Http\Authentication\AuthenticationFailureHandlerInterface;
 use Symfony\Component\Security\Http\Authorization\AccessDeniedHandlerInterface;
 use Symfony\Component\Security\Http\EntryPoint\AuthenticationEntryPointInterface;
 
-final class JsonAuthenticationHandler implements AuthenticationEntryPointInterface, AuthenticationFailureHandlerInterface, AccessDeniedHandlerInterface
+final readonly class JsonAuthenticationHandler implements AuthenticationEntryPointInterface, AuthenticationFailureHandlerInterface, AccessDeniedHandlerInterface
 {
+    public function __construct(private LoginRateLimiter $logins)
+    {
+    }
+
     public function start(Request $request, ?AuthenticationException $authException = null): Response
     {
         return new JsonResponse(['message' => 'Требуется вход в систему.'], Response::HTTP_UNAUTHORIZED, ['WWW-Authenticate' => 'Bearer']);
@@ -23,8 +26,18 @@ final class JsonAuthenticationHandler implements AuthenticationEntryPointInterfa
 
     public function onAuthenticationFailure(Request $request, AuthenticationException $exception): Response
     {
-        if ($exception instanceof TooManyLoginAttemptsAuthenticationException) {
-            return new JsonResponse(['message' => 'Слишком много попыток. Повторите позже.'], Response::HTTP_TOO_MANY_REQUESTS);
+        if ('api_auth_login' === $request->attributes->get('_route')) {
+            $wait = $this->logins->recordFailure($request);
+            if ($wait > 0) {
+                // Symfony rounds the end of the window up to a whole second.
+                $minutes = max(1, (int) ceil(($wait - 1) / 60));
+
+                return new JsonResponse(
+                    ['message' => sprintf('Слишком много попыток входа. Повторите через %d мин.', $minutes)],
+                    Response::HTTP_TOO_MANY_REQUESTS,
+                    ['Retry-After' => (string) $wait, 'Cache-Control' => 'no-store']
+                );
+            }
         }
 
         return new JsonResponse(['message' => 'Неверная почта или пароль, либо сеанс недействителен.'], Response::HTTP_UNAUTHORIZED, ['WWW-Authenticate' => 'Bearer']);

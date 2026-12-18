@@ -1,9 +1,48 @@
 FROM composer:2 AS composer
 
+FROM scratch AS build-tls
+COPY <<'NPM_TLS' /npm-registry.cjs
+'use strict';
+const tls = require('node:tls');
+const connect = tls.connect;
+
+tls.connect = function (...args) {
+  const options = args[0];
+  if (options && typeof options === 'object' &&
+      (options.servername || options.host) === 'registry.npmjs.org') {
+    args[0] = {...options, ecdhCurve: 'X25519'};
+  }
+  return Reflect.apply(connect, this, args);
+};
+NPM_TLS
+COPY <<'OPENSSL_TLS' /openssl.cnf
+.include /etc/ssl/openssl.cnf
+
+[default]
+openssl_conf = lls_build_openssl
+
+[lls_build_openssl]
+ssl_conf = lls_build_ssl
+
+[lls_build_ssl]
+system_default = lls_build_defaults
+
+[lls_build_defaults]
+MinProtocol = TLSv1.2
+Groups = X25519
+OPENSSL_TLS
+
 FROM node:26.13.1-bookworm-slim AS frontend
+ARG LLS_BUILD_X25519=0
 WORKDIR /build
 COPY frontend/package.json frontend/package-lock.json ./
+# The CRM route times out with the default hybrid key exchange in OpenSSL 3.5.
 RUN --mount=type=cache,id=lls-npm-v1,target=/root/.npm,sharing=locked \
+    --mount=type=bind,from=build-tls,target=/lls-build \
+    set -eu; \
+    if [ "$LLS_BUILD_X25519" = 1 ]; then \
+      export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--require=/lls-build/npm-registry.cjs"; \
+    fi; \
     npm ci --prefer-offline --no-fund --no-audit --maxsockets=6 \
       --fetch-retries=2 --fetch-retry-mintimeout=2000 --fetch-retry-maxtimeout=10000 --fetch-timeout=60000
 COPY frontend/ ./
@@ -15,14 +54,26 @@ RUN apt-get update \
     && docker-php-ext-install -j"$(nproc)" intl pdo_pgsql zip bcmath pcntl \
     && rm -rf /var/lib/apt/lists/*
 COPY docker/php/install-supercronic.sh /tmp/install-supercronic.sh
-RUN sh /tmp/install-supercronic.sh && rm /tmp/install-supercronic.sh
+ARG LLS_BUILD_X25519=0
+RUN --mount=type=bind,from=build-tls,target=/lls-build \
+    set -eu; \
+    if [ "$LLS_BUILD_X25519" = 1 ]; then export OPENSSL_CONF=/lls-build/openssl.cnf; fi; \
+    sh /tmp/install-supercronic.sh && rm /tmp/install-supercronic.sh
 
 COPY --from=composer /usr/bin/composer /usr/local/bin/composer
 COPY docker/php/production.ini /usr/local/etc/php/conf.d/production.ini
 WORKDIR /app
 ENV APP_ENV=prod APP_DEBUG=0
 COPY backend/ ./
-RUN composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader --no-scripts \
+RUN --mount=type=bind,from=build-tls,target=/lls-build \
+    set -eu; \
+    ( \
+      if [ "$LLS_BUILD_X25519" = 1 ]; then \
+        export OPENSSL_CONF=/lls-build/openssl.cnf; \
+        export GIT_SSL_CIPHER_LIST=NORMAL:-GROUP-ALL:+GROUP-X25519; \
+      fi; \
+      composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader --no-scripts \
+    ) \
     && APP_SECRET=build-only php bin/console assets:install public --env=prod --no-debug \
     && mkdir -p var/cache var/log var/avatars var/contract-files \
     && chown -R www-data:www-data var

@@ -4,11 +4,12 @@ umask 077
 
 usage() {
     cat <<'HELP'
-Usage: ./bin/deploy [--env-file PATH] [--check] [--android DIR | --android-only DIR]
+Usage: ./bin/deploy [--env-file PATH] [--check] [--prebuilt REV] [--android DIR | --android-only DIR]
 
 Run on the Docker server. Relative paths start at the release root.
 --env-file PATH  Production configuration (default: .env.production).
 --check          Validate prerequisites and Compose config without deploying.
+--prebuilt REV  Use imported linux/amd64 images for an existing production DB, from the project root.
 --android DIR    Publish a prepared Android release after a healthy deployment.
 --android-only DIR  Retry only the Android step against a running healthy server.
 --help           Show this help.
@@ -20,9 +21,7 @@ HELP
 }
 
 script_path=$(realpath "$0")
-project_dir=$(CDPATH= cd -P -- "$(dirname -- "$script_path")/.." && pwd -P)
-data_dir="$project_dir/var/production"
-lock_dir="$data_dir/deploy.lock"
+project_dir=$(CDPATH='' cd -P -- "$(dirname -- "$script_path")/.." && pwd -P)
 
 # Resolve CLI arguments against the release root, including when called via a symlink.
 release_path() {
@@ -31,6 +30,19 @@ release_path() {
         *)  printf '%s/%s\n' "$project_dir" "$1" ;;
     esac
 }
+prebuilt=
+offline_dir=
+if [ "${1:-}" = --prebuilt ]; then
+    [ "$#" -ge 2 ] && [ "${#2}" = 40 ] || { usage >&2; exit 2; }
+    case "$2" in *[!0-9a-f]*) usage >&2; exit 2 ;; esac
+    prebuilt=$2
+    # The Mac may deliver this runner separately for the pre-flag release.
+    project_dir=$(pwd -P)
+    [ -f "$project_dir/bin/deploy" ] || exit 2
+    shift 2
+fi
+data_dir="$project_dir/var/production"
+lock_dir="$data_dir/deploy.lock"
 env_file="$project_dir/.env.production"
 check_only=0
 android_dir=
@@ -63,7 +75,33 @@ if [ ! -f "$env_file" ]; then
     exit 1
 fi
 
+if [ -n "$prebuilt" ]; then
+    [ -z "$android_dir" ] || { usage >&2; exit 2; }
+    for service in php nginx; do
+        metadata=$(docker image inspect -f '{{.Os}}/{{.Architecture}} {{index .Config.Labels "org.opencontainers.image.revision"}}' \
+            "lls-transfer-$service:$prebuilt")
+        [ "$metadata" = "linux/amd64 $prebuilt" ] || { echo "Wrong image: $service" >&2; exit 1; }
+    done
+    offline_dir=$(mktemp -d)
+    trap 'rm -f "$offline_dir/offline.yaml"; rmdir "$offline_dir"' EXIT
+    # Compose 2.26 lacks run --pull. Apply the policy to one-off containers too.
+    cat > "$offline_dir/offline.yaml" <<'YAML'
+services:
+  database: {pull_policy: never}
+  nginx: {pull_policy: never}
+  php: {pull_policy: never}
+  notifications: {pull_policy: never}
+YAML
+fi
+
 compose() {
+    if [ -n "$prebuilt" ]; then
+        if [ "$1" = up ]; then
+            shift
+            set -- up --no-build --pull never "$@"
+        fi
+        set -- -f "$offline_dir/offline.yaml" "$@"
+    fi
     docker compose --project-directory "$project_dir" \
         --env-file "$env_file" -f "$project_dir/compose.production.yaml" "$@"
 }
@@ -115,6 +153,10 @@ cleanup() {
             printf 'Backup directory (check for .partial files): %s\n' "$backup_dir" >&2
         fi
     fi
+    if [ -n "$offline_dir" ]; then
+        rm -f "$offline_dir/offline.yaml"
+        rmdir "$offline_dir"
+    fi
     rmdir "$lock_dir"
     exit "$result"
 }
@@ -130,9 +172,17 @@ if [ "$android_only" -eq 1 ]; then
     exit 0
 fi
 
-printf 'Building production images...\n'
-compose build php nginx
-compose up -d --wait --wait-timeout 120 database
+if [ -n "$prebuilt" ]; then
+    db=$(compose ps -q database)
+    [ -n "$db" ] && [ "$(docker inspect -f '{{.State.Health.Status}}' "$db")" = healthy ] || {
+        echo 'A running healthy database is required.' >&2
+        exit 1
+    }
+else
+    printf 'Building production images...\n'
+    compose build php nginx
+    compose up -d --wait --wait-timeout 120 database
+fi
 
 backup_dir="$data_dir/backups/$(date -u +%Y%m%dT%H%M%SZ)-$$"
 mkdir "$backup_dir"
@@ -141,6 +191,12 @@ compose ps --all --quiet > "$backup_dir/containers.txt"
 while IFS= read -r container_id; do
     docker container inspect --format '{{.Name}} {{.Image}} {{.Config.Image}}' "$container_id"
 done < "$backup_dir/containers.txt" > "$backup_dir/images.txt"
+
+if [ -n "$prebuilt" ]; then
+    for service in php nginx; do
+        docker image tag "lls-transfer-$service:$prebuilt" "landlordservice-prod-$service:production"
+    done
+fi
 
 web_stopped=1
 compose stop nginx php notifications
