@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build a signed Android artifact locally and activate it after server health checks."""
 import argparse
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -16,6 +17,11 @@ APP = ROOT / 'frontend/android/app'
 REPO = 'garikgsi/land_lord_service'
 APK = 'land-lord-service.apk'
 MANIFEST = ROOT / 'var/production/mobile/latest.json'
+BUILD_INPUTS = (
+    'frontend/src', 'frontend/public', 'frontend/android', 'frontend/index.html',
+    'frontend/package.json', 'frontend/package-lock.json', 'frontend/tsconfig.json',
+    'frontend/vite.config.ts', 'frontend/capacitor.config.ts',
+)
 
 
 def require(valid, reason):
@@ -35,12 +41,13 @@ def checksum(path):
     return digest.hexdigest()
 
 
-def build(directory, notes):
+def build(directory, notes, *, source=None, fingerprint=None, revision=None):
     keys = ('LLS_VERSION_CODE', 'LLS_VERSION_NAME', 'LLS_KEYSTORE', 'LLS_STORE_PASSWORD',
             'LLS_KEY_ALIAS', 'LLS_KEY_PASSWORD', 'ANDROID_HOME', 'VITE_API_BASE_URL')
     for key in keys:
         require(os.getenv(key), 'Missing ' + key)
     env = os.environ
+    app = APP if source is None else source / 'frontend/android/app'
     api = urlsplit(env['VITE_API_BASE_URL'])
     require(api.scheme == 'https' and api.hostname and not api.username and not api.password
             and api.path in ('', '/') and not api.query and not api.fragment, 'Expected HTTPS origin')
@@ -48,14 +55,27 @@ def build(directory, notes):
     version = env['LLS_VERSION_NAME']
     require(0 < code <= 2100000000 and re.fullmatch(r'[0-9][0-9A-Za-z._-]*', version), 'Invalid version')
     require(Path(env['LLS_KEYSTORE']).is_absolute() and Path(env['LLS_KEYSTORE']).is_file(), 'Missing keystore')
-    require((APP / 'google-services.json').is_file(), 'Missing Android Firebase config')
+    require((app / 'google-services.json').is_file(), 'Missing Android Firebase config')
     require(not directory.exists(), 'Choose a new release directory')
     require(not output('git', 'status', '--porcelain', '--', 'frontend'), 'Uncommitted frontend changes')
-    revision = output('git', 'rev-parse', 'HEAD')
-    subprocess.run(['docker', 'compose', 'run', '--rm', '--no-deps', '-e', 'VITE_API_BASE_URL',
-                    'node', 'npm', 'run', 'mobile:sync'], check=True, cwd=ROOT)
-    subprocess.run(['./gradlew', '--no-daemon', ':app:assembleRelease'], check=True, cwd=APP.parent)
-    apk = APP / 'build/outputs/apk/release/app-release.apk'
+    current_revision = output('git', 'rev-parse', 'HEAD')
+    require(revision is None or revision == current_revision, 'Revision changed before the Android build')
+    revision = current_revision
+    build_env = {key: value for key, value in env.items() if key not in ('GH_TOKEN', 'GITHUB_TOKEN')}
+    client_env = {key: value for key, value in build_env.items()
+                  if key not in ('LLS_STORE_PASSWORD', 'LLS_KEY_PASSWORD', 'LLS_KEYSTORE')}
+    if source is None:
+        subprocess.run(['docker', 'compose', 'run', '--rm', '--no-deps', '-e', 'VITE_API_BASE_URL',
+                        'node', 'npm', 'run', 'mobile:sync'], check=True, cwd=ROOT, env=client_env)
+    else:
+        node_version = node_image(revision).split(':', 1)[1].split('-', 1)[0]
+        require(output('node', '--version') == f'v{node_version}', f'Android build requires Node.js {node_version}')
+        frontend = source / 'frontend'
+        subprocess.run(['npm', 'ci', '--no-audit', '--no-fund', '--prefer-offline'],
+                       check=True, cwd=frontend, env=client_env)
+        subprocess.run(['npm', 'run', 'mobile:sync'], check=True, cwd=frontend, env=client_env)
+    subprocess.run(['./gradlew', '--no-daemon', ':app:assembleRelease'], check=True, cwd=app.parent, env=build_env)
+    apk = app / 'build/outputs/apk/release/app-release.apk'
     tools = Path(env['ANDROID_HOME']) / 'build-tools/36.0.0'
     signature = output(tools / 'apksigner', 'verify', '--print-certs', apk)
     require('Android Debug' not in signature, 'Debug certificate')
@@ -69,17 +89,23 @@ def build(directory, notes):
     metadata = dict(versionCode=code, versionName=version, sha256=checksum(apk),
                     sizeBytes=apk.stat().st_size, releaseNotes=notes, commit=revision,
                     certificate=cert.group(1), api=env['VITE_API_BASE_URL'].rstrip('/'))
+    if fingerprint is not None:
+        metadata['sourceFingerprint'] = fingerprint
     print('LLS_SIGNER_SHA256=' + cert.group(1))
     print('LLS_APK_SHA256=' + metadata['sha256'])
     (directory / 'release.json').write_text(json.dumps(metadata, ensure_ascii=False) + '\n')
 
 
-def validate(directory):
+def validate(directory, *, fingerprint=None):
     data = json.loads((directory / 'release.json').read_text())
     apk = directory / APK
     code = data['versionCode']
     require(type(code) is int and code > 0 and data['versionName'].strip(), 'Invalid build')
-    require(data['commit'] == output('git', 'rev-parse', 'HEAD'), 'Different server revision')
+    require(
+        data['commit'] == output('git', 'rev-parse', 'HEAD')
+        if fingerprint is None else data.get('sourceFingerprint') == fingerprint,
+        'Different Android source revision',
+    )
     require(apk.stat().st_size == data['sizeBytes'] > 0 and checksum(apk) == data['sha256'], 'APK mismatch')
     require(data['sha256'] == os.environ.get('LLS_APK_SHA256'), 'Untrusted APK checksum')
     require(data['api'] == os.environ.get('APP_FRONTEND_URL', '').rstrip('/'), 'Wrong API origin')
@@ -107,6 +133,8 @@ def publish(directory, data):
         require(checksum(download) == data['sha256'], 'Public APK mismatch')
     manifest = {k: data[k] for k in ('versionCode', 'versionName', 'sha256', 'sizeBytes', 'releaseNotes')}
     manifest['apkUrl'] = url
+    if 'sourceFingerprint' in data:
+        manifest['sourceFingerprint'] = data['sourceFingerprint']
     MANIFEST.parent.mkdir(parents=True, exist_ok=True)
     # The deploy script uses umask 077. Nginx needs search permission on the public mount.
     MANIFEST.parent.chmod(0o711)
@@ -118,16 +146,148 @@ def publish(directory, data):
     print(url)
 
 
+def node_image(revision):
+    compose = output('git', 'show', f'{revision}:compose.yaml')
+    match = re.search(r'^  node:\n    image: (node:[a-zA-Z0-9._-]+)$', compose, re.MULTILINE)
+    require(match, 'Could not identify the frontend Node image in compose.yaml')
+    return match.group(1)
+
+
+def source_fingerprint(revision, firebase, api):
+    files = subprocess.check_output(['git', 'ls-tree', '-rz', revision, '--', *BUILD_INPUTS], cwd=ROOT)
+    digest = hashlib.sha256(files)
+    for value in (node_image(revision), checksum(firebase), api):
+        digest.update(b'\0')
+        digest.update(value.encode())
+    return digest.hexdigest()
+
+
+def release_tags():
+    releases = {}
+    result = output('git', 'ls-remote', '--tags', 'origin', 'refs/tags/android-*')
+    for line in result.splitlines():
+        revision, ref = line.split()
+        match = re.fullmatch(r'refs/tags/android-(\d+)(\^\{\})?', ref)
+        if match:
+            code = int(match.group(1))
+            if code not in releases or match.group(2):
+                releases[code] = revision
+    return releases
+
+
+def read_manifest():
+    return json.loads(MANIFEST.read_text()) if MANIFEST.exists() else {}
+
+
+def next_version_name(previous):
+    if not previous:
+        return '1.0'
+    version = previous['versionName']
+    match = re.fullmatch(r'(.*\.)([0-9]+)', version)
+    return f'{match[1]}{int(match[2]) + 1}' if match else f'{version}.1'
+
+
+@contextmanager
+def staged_frontend(directory, revision, firebase):
+    with tempfile.TemporaryDirectory(prefix='source-', dir=directory) as temp:
+        root = Path(temp)
+        with tempfile.TemporaryFile() as archive:
+            subprocess.run(['git', 'archive', revision, 'frontend'], cwd=ROOT, stdout=archive, check=True)
+            archive.seek(0)
+            subprocess.run(['tar', '-xf', '-', '-C', root], stdin=archive, check=True)
+        shutil.copyfile(firebase, root / 'frontend/android/app/google-services.json')
+        yield root
+
+
+def prepared_release(directory, fingerprint, current_code):
+    latest = None
+    for candidate in directory.glob(f'release-*-*-{fingerprint}'):
+        metadata = candidate / 'release.json'
+        if not metadata.is_file():
+            continue
+        data = json.loads(metadata.read_text())
+        if data['versionCode'] > current_code and data.get('sourceFingerprint') == fingerprint:
+            current_code = data['versionCode']
+            latest = (candidate, data['sha256'])
+    if latest is None:
+        return None
+    prepared, expected_sha = latest
+    require(checksum(prepared / APK) == expected_sha, 'Prepared APK checksum mismatch')
+    return prepared
+
+
+def auto_release(*, plan=False, prepare_only=False):
+    env = os.environ
+    firebase = Path(env['LLS_ANDROID_FIREBASE'])
+    api = env['VITE_API_BASE_URL'].rstrip('/')
+    revision = output('git', 'rev-parse', 'HEAD')
+    fingerprint = source_fingerprint(revision, firebase, api)
+    previous = read_manifest()
+    current_code = previous.get('versionCode', 0)
+    published = previous.get('sourceFingerprint')
+    tags = None
+    if published is None and current_code:
+        tags = release_tags()
+        require(current_code in tags, 'Published Android tag was not found on origin')
+        published = source_fingerprint(tags[current_code], firebase, api)
+    if fingerprint == published:
+        print('Android inputs are unchanged. APK build skipped.')
+        return
+    directory = ROOT / 'var/android-auto'
+    prepared = prepared_release(directory, fingerprint, current_code)
+    if plan:
+        if prepared is None:
+            print(f'Android inputs changed at {revision[:12]}. A new APK is required.')
+        else:
+            print('Signed Android APK is ready to publish. Rebuild skipped.')
+        return
+
+    require(prepare_only or env.get('GH_TOKEN'), 'GitHub release token is required')
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if prepared is None:
+        if tags is None:
+            tags = release_tags()
+        code = max(current_code, *tags, 0) + 1
+        env.update(LLS_VERSION_CODE=str(code), LLS_VERSION_NAME=next_version_name(previous))
+        prepared = directory / f'release-{code}-{revision}-{fingerprint}'
+        with staged_frontend(directory, revision, firebase) as source:
+            notes = output('git', 'log', '-1', '--format=%s', revision)
+            build(source / 'artifact', notes, source=source, fingerprint=fingerprint, revision=revision)
+            (source / 'artifact').rename(prepared)
+
+    data = json.loads((prepared / 'release.json').read_text())
+    env.update(LLS_APK_SHA256=data['sha256'], APP_FRONTEND_URL=api)
+    require(output('git', 'rev-parse', 'HEAD') == revision, 'Web revision changed; retry')
+    data = validate(prepared, fingerprint=fingerprint)
+    if prepare_only:
+        print(f'Prepared Android APK {data["versionName"]}: {prepared}')
+        return
+    require(read_manifest() == previous, 'Android manifest changed during the build; retry')
+    publish(prepared, data)
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('action', choices=['build', 'check', 'publish'])
-    parser.add_argument('directory', type=Path)
+    parser.add_argument('action', choices=['build', 'check', 'publish', 'auto'])
+    parser.add_argument('directory', type=Path, nargs='?')
     parser.add_argument('--notes', default='')
+    parser.add_argument('--project-root', type=Path)
+    parser.add_argument('--plan', action='store_true')
+    parser.add_argument('--prepare-only', action='store_true')
     args = parser.parse_args()
-    directory = args.directory.resolve()
-    if args.action == 'build':
-        build(directory, args.notes)
+    if args.project_root:
+        ROOT = args.project_root.resolve()
+        APP = ROOT / 'frontend/android/app'
+        MANIFEST = ROOT / 'var/production/mobile/latest.json'
+    if args.action == 'auto':
+        require(args.directory is None, 'auto uses var/android-auto in the project')
+        auto_release(plan=args.plan, prepare_only=args.prepare_only)
     else:
-        data = validate(directory)
-        if args.action == 'publish':
-            publish(directory, data)
+        require(args.directory is not None, 'Specify a release directory')
+        directory = args.directory.resolve()
+        if args.action == 'build':
+            build(directory, args.notes)
+        else:
+            data = validate(directory)
+            if args.action == 'publish':
+                publish(directory, data)

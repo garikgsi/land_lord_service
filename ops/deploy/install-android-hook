@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+import argparse
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+
+def install(publisher: Path) -> None:
+    if publisher.is_symlink() or not publisher.is_file():
+        raise SystemExit('Expected a regular publish.sh')
+    before = publisher.read_text()
+    if '# Android release hook' in before:
+        raise SystemExit('Android release hook is already installed')
+
+    help_line = "       --check) mode=check ;;"
+    check_line = '    sudo ./bin/deploy --check\n'
+    check_mode = 'if [[ $mode == check ]]; then'
+    preflight_line = '\npreflight() {'
+    done_line = 'echo "Публикация $target завершена. Проверьте вход и журнал notifications."'
+    for marker in (help_line, check_line, check_mode, preflight_line, done_line):
+        if before.count(marker) != 1:
+            raise SystemExit('The installed publish.sh layout changed; review before editing')
+
+    after = before.replace(help_line, help_line + '\n       --android-only) mode=android ;;', 1)
+    after = after.replace('~/publish.sh [--check]', '~/publish.sh [--check|--android-only]')
+    after = after.replace(check_line, check_line + '''    # Android release hook
+    if [[ -x $android_hook && -f $HOME/.config/lls/android-release/google-services.json ]]; then
+        "$android_hook" "$ROOT" --plan
+    fi
+''', 1)
+    after = after.replace(check_mode, '''android_hook="$HOME/.local/libexec/lls/android-publish"
+if [[ -x "$ROOT/ops/deploy/android-publish.sh" ]]; then
+    android_hook="$ROOT/ops/deploy/android-publish.sh"
+fi
+if [[ $mode == check ]]; then''', 1)
+    after = after.replace(preflight_line, '''
+if [[ $mode == android ]]; then
+    curl -fsS --max-time 15 https://crm.borkaborka.ru/api/healthz |
+        python3 -c 'import json,sys; sys.exit(json.load(sys.stdin).get("status") != "ok")'
+    [[ -x $android_hook && -f $HOME/.config/lls/android-release/google-services.json ]] || fail 'Сначала настройте Android на CRM.'
+    "$android_hook" "$ROOT"
+    exit 0
+fi
+
+preflight() {''', 1)
+    after = after.replace(done_line, done_line + '''
+if [[ ! -x $android_hook || ! -f $HOME/.config/lls/android-release/google-services.json ]]; then
+    echo 'Для выпуска Android требуется восстановить настройки сборки CRM.'
+elif ! "$android_hook" "$ROOT"; then
+    fail 'Сайт обновлён. Проверьте мобильный этап и повторите его через ~/publish.sh --android-only.'
+fi''', 1)
+
+    with tempfile.NamedTemporaryFile(mode='w', prefix='.publish-android-', dir=publisher.parent,
+                                     delete=False) as candidate:
+        candidate.write(after)
+        path = Path(candidate.name)
+    try:
+        subprocess.run(['bash', '-n', path], check=True)
+        with tempfile.NamedTemporaryFile(prefix='publish.before-android.', dir=publisher.parent,
+                                         delete=False) as backup:
+            shutil.copyfile(publisher, backup.name)
+            print('Original script saved at', backup.name)
+        path.chmod(0o700)
+        os.replace(path, publisher)
+    finally:
+        path.unlink(missing_ok=True)
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('publisher', type=Path)
+    install(parser.parse_args().publisher)

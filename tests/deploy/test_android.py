@@ -63,3 +63,70 @@ class AndroidReleaseTest(unittest.TestCase):
         self.assertTrue(manifest['apkUrl'].endswith('/android-2/land-lord-service.apk'))
         self.assertNotIn('commit', manifest)
         self.assertEqual(self.manifest.stat().st_mode & 0o777, 0o644)
+
+
+class AndroidAutoReleaseTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.firebase = self.root / 'google-services.json'
+        self.firebase.write_text('{}')
+        self.manifest = self.root / 'latest.json'
+        self.manifest.write_text(json.dumps(dict(versionCode=1, versionName='1.0')))
+        self.revision = 'a' * 40
+        for mock in (
+            patch.object(android, 'ROOT', self.root),
+            patch.object(android, 'MANIFEST', self.manifest),
+            patch.dict(os.environ, LLS_ANDROID_FIREBASE=str(self.firebase),
+                       VITE_API_BASE_URL='https://lls.example.test', GH_TOKEN='fixture'),
+        ):
+            mock.start()
+            self.addCleanup(mock.stop)
+
+    def test_fingerprint_tracks_client_paths_and_firebase(self):
+        with patch.object(android, 'node_image', return_value='node:26'), patch.object(
+            android.subprocess, 'check_output', return_value=b'frontend tree'
+        ) as checkout:
+            before = android.source_fingerprint(self.revision, self.firebase, 'https://lls.example.test')
+            self.firebase.write_text('{"changed": true}')
+            after = android.source_fingerprint(self.revision, self.firebase, 'https://lls.example.test')
+        self.assertNotEqual(before, after)
+        paths = checkout.call_args.args[0]
+        self.assertIn('frontend/src', paths)
+        self.assertIn('frontend/android', paths)
+        self.assertNotIn('backend', paths)
+
+    def test_unchanged_legacy_release_skips_build_and_publish(self):
+        with patch.object(android, 'output', return_value=self.revision), patch.object(
+            android, 'release_tags', return_value={1: 'b' * 40}
+        ), patch.object(android, 'source_fingerprint', return_value='unchanged'), patch.object(
+            android, 'build'
+        ) as build, patch.object(android, 'publish') as publish:
+            android.auto_release()
+        build.assert_not_called()
+        publish.assert_not_called()
+
+    def test_reuses_prepared_artifact_after_publication_failure(self):
+        fingerprint = 'c' * 64
+        directory = self.root / 'var/android-auto'
+        old_revision = 'b' * 40
+        prepared = directory / f'release-2-{old_revision}-{fingerprint}'
+        prepared.mkdir(parents=True)
+        apk = prepared / android.APK
+        apk.write_bytes(b'artifact')
+        data = dict(versionCode=2, sha256=android.checksum(apk), sourceFingerprint=fingerprint, commit=old_revision)
+        (prepared / 'release.json').write_text(json.dumps(data))
+        self.manifest.write_text(json.dumps(dict(versionCode=1, versionName='1.0', sourceFingerprint='d' * 64)))
+        with patch.object(android, 'output', return_value=self.revision), patch.object(
+            android, 'source_fingerprint', return_value=fingerprint
+        ), patch.object(android, 'build') as build, patch.object(
+            android, 'validate', return_value=data
+        ), patch.object(android, 'publish', side_effect=[RuntimeError('temporarily unavailable'), None]) as publish:
+            with self.assertRaises(RuntimeError):
+                android.auto_release()
+            self.assertEqual(android.read_manifest()['versionCode'], 1)
+            android.auto_release()
+        build.assert_not_called()
+        self.assertEqual(publish.call_count, 2)
+        publish.assert_called_with(prepared, data)
