@@ -44,7 +44,7 @@ final readonly class RegistryRestoration
                 $parents = match (true) {
                     $record instanceof RentalObject => [$record->getLandLord()],
                     $record instanceof Renter => [$record->getOwnership()],
-                    $record instanceof UnityProviderContract => [$record->getObject(), $record->getUnityProvider(), ...$record->getUnities(), $record->getMeter()],
+                    $record instanceof UnityProviderContract => [$record->getObject(), $record->getUnityProvider(), ...$record->getUnities(), ...$record->getMeters()],
                     $record instanceof Meter => [
                         $record->getUtility(),
                         $this->em->getRepository(SpaceMeter::class)->findOneBy(['meter' => $record])?->getSpace(),
@@ -54,14 +54,21 @@ final readonly class RegistryRestoration
                 };
                 SoftDeletionGuard::assertActive($this->em, ...array_filter($parents));
 
-                if ($record instanceof UnityProviderContract && null !== $record->getMeter()) {
-                    $meter = $record->getMeter();
-                    $installation = $this->em->getRepository(ObjectMeter::class)->findOneBy(['meter' => $meter]);
-                    if ($installation?->getObjectUnityProvider()?->getUnityProvider() !== $record->getUnityProvider()
-                        || $installation->getObject() !== $record->getObject()
-                        || !$record->getUnities()->contains($meter->getUtility())
-                        || null !== $this->em->getRepository(UnityProviderContract::class)->findOneBy(['meter' => $meter])) {
-                        throw new ConflictHttpException('Привязка счётчика изменилась. Проверьте место установки и действующие договоры поставщика.');
+                if ($record instanceof UnityProviderContract) {
+                    if (null !== $record->getMergedInto()) {
+                        throw new ConflictHttpException('Договор объединён с договором № '.$record->getMergedInto()->getId().'.');
+                    }
+                    foreach ($record->getMeters() as $meter) {
+                        $installation = $this->em->getRepository(ObjectMeter::class)->findOneBy(['meter' => $meter]);
+                        $occupied = $this->em->getRepository(UnityProviderContract::class)->createQueryBuilder('c')
+                            ->select('COUNT(c.id)')->andWhere(':meter MEMBER OF c.meters')->setParameter('meter', $meter)
+                            ->getQuery()->getSingleScalarResult();
+                        if ($installation?->getObjectUnityProvider()?->getUnityProvider() !== $record->getUnityProvider()
+                            || $installation?->getObject() !== $record->getObject()
+                            || !$record->getUnities()->contains($meter->getUtility())
+                            || $occupied > 0) {
+                            throw new ConflictHttpException('Привязка счётчика изменилась. Проверьте место установки и действующие договоры поставщика.');
+                        }
                     }
                 }
                 $record->restore();

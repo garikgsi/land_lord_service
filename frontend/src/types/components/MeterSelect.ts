@@ -4,6 +4,8 @@ export interface MeterSelectProps {
   id: string;
   utilityId: number | null;
   initial?: NamedRecord;
+  label?: string;
+  placeholder?: string;
   disabled?: boolean;
   error?: string;
   deadlineError?: string;

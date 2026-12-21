@@ -82,9 +82,9 @@ nelmio_api_doc:
             meterId:
               type: integer
               nullable: true
-              description: Явно выбранный установленный счётчик договора.
+              deprecated: true
+              description: Первый установленный счётчик договора для совместимости.
             meters:
-              maxItems: 1
               type: array
               items:
                 $ref: '#/components/schemas/Meter'

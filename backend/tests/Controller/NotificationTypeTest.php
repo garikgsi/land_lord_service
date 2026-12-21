@@ -267,6 +267,38 @@ final class NotificationTypeTest extends WebTestCase
         self::assertSame([$meter->getId(), [$meter->getId()], null, [], $meter->getId(), [$meter->getId()], 200], [$first['meterId'], array_column($first['meters'], 'id'), $second['meterId'], $second['meters'], $oldMeter, array_column($list['items'], 'id'), $free]);
     }
 
+    public function testSupplierContractCanManageMultipleMetersIndependentlyOfItsDetails(): void
+    {
+        $body = $this->supplierData();
+        $unity = $this->em->find(Unity::class, $body['unityIds'][0]);
+        $first = new Meter($unity, new \DateTimeImmutable('2020-01-01'), 0, new \DateTimeImmutable('2027-01-01'));
+        $second = new Meter($unity, new \DateTimeImmutable('2020-01-01'), 0, new \DateTimeImmutable('2027-01-01'));
+        $this->em->persist($first);
+        $this->em->persist($second);
+        $this->em->flush();
+
+        $admin = $this->user(['ROLE_ADMIN']);
+        $lawyer = $this->user(['ROLE_LAWYER']);
+        $technician = $this->user(['ROLE_TECHNICIAN']);
+        $director = $this->user(['ROLE_DIRECTOR']);
+        self::assertSame(201, $this->call('POST', '/api/unity-provider-contracts', $admin, $body));
+        $created = json_decode($this->client->getResponse()->getContent(), true, flags: JSON_THROW_ON_ERROR);
+        $contract = '/api/unity-provider-contracts/'.$created['id'];
+        self::assertSame(200, $this->call('POST', $contract.'/meters', $admin, ['meterId' => $first->getId()]));
+        self::assertSame(200, $this->call('POST', $contract.'/meters', $technician, ['meterId' => $second->getId()]));
+        self::assertSame(200, $this->call('PUT', $contract, $lawyer, [...$body, 'contractNum' => 'Updated']));
+        $updated = json_decode($this->client->getResponse()->getContent(), true, flags: JSON_THROW_ON_ERROR);
+        self::assertSame([$first->getId(), $second->getId()], array_column($updated['meters'], 'id'));
+
+        self::assertSame(403, $this->call('DELETE', $contract.'/meters/'.$first->getId(), $lawyer));
+        self::assertSame(200, $this->call('DELETE', $contract.'/meters/'.$first->getId(), $director));
+        $remaining = json_decode($this->client->getResponse()->getContent(), true, flags: JSON_THROW_ON_ERROR);
+        self::assertSame([$second->getId()], array_column($remaining['meters'], 'id'));
+        self::assertSame(200, $this->call('DELETE', $contract.'/meters/'.$second->getId(), $technician));
+        $detached = json_decode($this->client->getResponse()->getContent(), true, flags: JSON_THROW_ON_ERROR);
+        self::assertSame([], $detached['meters']);
+    }
+
     public function testOccupiedMeterCannotBeSelectedForAnotherContract(): void
     {
         $body = $this->supplierData();

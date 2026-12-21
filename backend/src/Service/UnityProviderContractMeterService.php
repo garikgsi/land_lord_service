@@ -6,6 +6,7 @@ namespace App\Service;
 
 use App\Entity\Meter;
 use App\Entity\UnityProviderContract;
+use Doctrine\DBAL\LockMode;
 use Doctrine\ORM\EntityManagerInterface;
 
 final readonly class UnityProviderContractMeterService
@@ -16,8 +17,11 @@ final readonly class UnityProviderContractMeterService
 
     public function release(Meter $meter): void
     {
-        foreach ($this->em->getRepository(UnityProviderContract::class)->findBy(['meter' => $meter]) as $contract) {
-            $contract->setMeter(null);
+        $contracts = $this->em->getRepository(UnityProviderContract::class)->createQueryBuilder('c')
+            ->andWhere(':meter MEMBER OF c.meters')->setParameter('meter', $meter)
+            ->orderBy('c.id', 'ASC')->getQuery()->setLockMode(LockMode::PESSIMISTIC_WRITE)->getResult();
+        foreach ($contracts as $contract) {
+            $contract->removeMeter($meter);
         }
     }
 }

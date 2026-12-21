@@ -286,7 +286,11 @@ function clearErrors() {
 }
 
 function clearErrorsFromInput(event: Event) {
-  if (event.target instanceof HTMLInputElement && event.target.type === 'checkbox') return;
+  // Vue updates these controls on change. Clearing errors on input can reset the selection first.
+  if (
+    event.target instanceof HTMLSelectElement ||
+    (event.target instanceof HTMLInputElement && event.target.type === 'checkbox')
+  ) return;
 
   clearErrors();
 }

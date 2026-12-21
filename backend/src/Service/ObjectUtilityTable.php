@@ -101,15 +101,17 @@ final readonly class ObjectUtilityTable
                 continue;
             }
 
-            $assigned = array_column($matching, 'meterId');
+            $assigned = [];
             foreach ($matching as $contract) {
+                $ids = array_fill_keys(array_column($contract['meters'], 'id'), true);
+                $assigned += $ids;
                 $rows[] = [
                     ...$group, 'id' => $group['id'].'-contract-'.$contract['id'], 'contract' => $contract,
-                    'meters' => array_values(array_filter($group['meters'], static fn (array $meter): bool => $meter['id'] === $contract['meterId'])),
+                    'meters' => array_values(array_filter($group['meters'], static fn (array $meter): bool => isset($ids[$meter['id']]))),
                 ];
             }
 
-            $unassigned = array_values(array_filter($group['meters'], static fn (array $meter): bool => !in_array($meter['id'], $assigned, true)));
+            $unassigned = array_values(array_filter($group['meters'], static fn (array $meter): bool => !isset($assigned[$meter['id']])));
             if ([] !== $unassigned) {
                 $rows[] = [...$group, 'id' => $group['id'].'-unassigned', 'contract' => null, 'meters' => $unassigned];
             }

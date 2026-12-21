@@ -41,13 +41,13 @@ async function selectMeter(id: number | null) {
     :id="id"
     :model-value="model"
     @update:model-value="selectMeter"
-    label="Со счетчиком"
+    :label="label ?? 'Со счетчиком'"
     :endpoint="endpoint"
     :initial="initial"
     :disabled="disabled"
     :error="error"
     :required="false"
-    placeholder="Без счетчика"
+    :placeholder="placeholder ?? 'Без счетчика'"
   />
   <div v-if="showDeadline"
        class="mt-2">

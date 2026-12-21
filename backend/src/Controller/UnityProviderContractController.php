@@ -6,6 +6,8 @@ namespace App\Controller;
 
 use App\Dto\UnityProviderContractInput;
 use App\Dto\UnityProviderContractListQuery;
+use App\Dto\UnityProviderContractMeterInput;
+use App\Entity\Meter;
 use App\Entity\RentalObject;
 use App\Entity\UnityProviderContract;
 use App\Entity\User;
@@ -16,6 +18,7 @@ use OpenApi\Attributes as OA;
 use Symfony\Bridge\Doctrine\Attribute\MapEntity;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\JsonResponse;
+use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Attribute\MapQueryString;
 use Symfony\Component\HttpKernel\Attribute\MapRequestPayload;
@@ -63,18 +66,14 @@ final class UnityProviderContractController extends AbstractController
     #[Route('/api/unity-provider-contracts/{id}', requirements: ['id' => '\d+'], methods: ['GET'])]
     #[OA\Get(summary: 'Карточка договора коммунального поставщика')]
     #[OA\Response(response: 200, description: 'Договор', content: new OA\JsonContent(ref: '#/components/schemas/UnityProviderContract'))]
-    public function show(
-        #[MapEntity(id: 'id')]
-        UnityProviderContract $contract,
-        UnityProviderContractService $contracts
-    ): JsonResponse
+    public function show(int $id, UnityProviderContractService $contracts): JsonResponse
     {
-        return $this->json($contracts->present($contract));
+        return $this->json($contracts->present($contracts->findForDisplay($id)));
     }
 
     #[Route('/api/unity-provider-contracts', methods: ['POST'])]
     #[IsGranted('RENTAL_REGISTRY_EDIT')]
-    #[OA\Post(description: 'Один поставщик, одна коммуникация в unityIds, необязательный meterId. Свободный прибор устанавливается на объекте атомарно с сохранением договора. Привязку/снятие прибора выполняют администратор и технарь с правом изменения договора.', summary: 'Создать договор коммунального поставщика')]
+    #[OA\Post(description: 'Один поставщик, одна коммуникация в unityIds, необязательный meterId. Свободный прибор устанавливается на объекте атомарно с сохранением договора. Дополнительные приборы подключаются через /{id}/meters.', summary: 'Создать договор коммунального поставщика')]
     #[OA\RequestBody(required: true, content: new OA\JsonContent(ref: new Model(type: UnityProviderContractInput::class)))]
     #[OA\Response(response: 201, description: 'Договор', content: new OA\JsonContent(ref: '#/components/schemas/UnityProviderContract'))]
     public function create(
@@ -87,7 +86,7 @@ final class UnityProviderContractController extends AbstractController
             $this->denyAccessUnlessGranted('METER_INSTALL');
         }
 
-        return $this->json($contracts->present($contracts->save($input)), 201);
+        return $this->json($contracts->present($contracts->save($input, legacyMeterField: null !== $input->meterId, canInstall: $this->isGranted('METER_INSTALL'))), 201);
     }
 
     #[Route('/api/unity-provider-contracts/{id}', requirements: ['id' => '\d+'], methods: ['PUT'])]
@@ -102,14 +101,44 @@ final class UnityProviderContractController extends AbstractController
         UnityProviderContractInput $input,
         #[CurrentUser]
         User $actor,
-        UnityProviderContractService $contracts
+        UnityProviderContractService $contracts,
+        Request $request,
     ): JsonResponse
     {
-        if (null !== $input->nextVerificationDate || $input->meterId !== $contract->getMeter()?->getId() || (null !== $input->meterId && ($input->objectId !== $contract->getObject()->getId() || $input->unityProviderId !== $contract->getUnityProvider()->getId() || $input->unityIds !== [$contract->getMeter()?->getUtility()->getId()]))) {
-            $this->denyAccessUnlessGranted('METER_INSTALL');
-        }
+        return $this->json($contracts->present($contracts->save(
+            $input, $contract, $actor, $request->getPayload()->has('meterId'), $this->isGranted('METER_INSTALL'),
+        )));
+    }
 
-        return $this->json($contracts->present($contracts->save($input, $contract, $actor)));
+    #[Route('/api/unity-provider-contracts/{id}/meters', requirements: ['id' => '\d+'], methods: ['POST'])]
+    #[IsGranted('METER_INSTALL')]
+    #[OA\Post(summary: 'Установить свободный счётчик по договору поставщика')]
+    #[OA\RequestBody(required: true, content: new OA\JsonContent(ref: new Model(type: UnityProviderContractMeterInput::class)))]
+    #[OA\Response(response: 200, description: 'Договор', content: new OA\JsonContent(ref: '#/components/schemas/UnityProviderContract'))]
+    public function attachMeter(
+        #[MapEntity(id: 'id')]
+        UnityProviderContract $contract,
+        #[MapRequestPayload(acceptFormat: 'json')]
+        UnityProviderContractMeterInput $input,
+        UnityProviderContractService $contracts,
+    ): JsonResponse
+    {
+        return $this->json($contracts->present($contracts->attachMeter($contract, $input)));
+    }
+
+    #[Route('/api/unity-provider-contracts/{id}/meters/{meterId}', requirements: ['id' => '\d+', 'meterId' => '\d+'], methods: ['DELETE'])]
+    #[IsGranted('SUPPLIER_CONTRACT_METER_DETACH')]
+    #[OA\Delete(summary: 'Снять счётчик с объекта и убрать его из договора поставщика')]
+    #[OA\Response(response: 200, description: 'Договор', content: new OA\JsonContent(ref: '#/components/schemas/UnityProviderContract'))]
+    public function detachMeter(
+        #[MapEntity(id: 'id')]
+        UnityProviderContract $contract,
+        #[MapEntity(id: 'meterId')]
+        Meter $meter,
+        UnityProviderContractService $contracts,
+    ): JsonResponse
+    {
+        return $this->json($contracts->present($contracts->detachMeter($contract, $meter)));
     }
 
     #[Route('/api/unity-provider-contracts/{id}', requirements: ['id' => '\\d+'], methods: ['DELETE'])]

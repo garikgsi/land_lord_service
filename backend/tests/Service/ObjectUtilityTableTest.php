@@ -31,13 +31,14 @@ final class ObjectUtilityTableTest extends TestCase
         $rows = ObjectUtilityTable::assemble([self::PROVIDER], [
             ['id' => 1, 'installation' => ['type' => 'object', 'provider' => self::PROVIDER]],
             ['id' => 2, 'installation' => ['type' => 'object', 'provider' => self::PROVIDER]],
+            ['id' => 3, 'installation' => ['type' => 'object', 'provider' => self::PROVIDER]],
         ], [
-            ['id' => 5, 'meterId' => 1, 'unityProvider' => self::SUPPLIER, 'unities' => [self::WATER], 'status' => 'active'],
-            ['id' => 4, 'meterId' => null, 'unityProvider' => self::SUPPLIER, 'unities' => [self::WATER], 'status' => 'finished'],
+            ['id' => 5, 'meters' => [['id' => 1], ['id' => 2]], 'unityProvider' => self::SUPPLIER, 'unities' => [self::WATER], 'status' => 'active'],
+            ['id' => 4, 'meters' => [], 'unityProvider' => self::SUPPLIER, 'unities' => [self::WATER], 'status' => 'finished'],
         ]);
 
         self::assertSame([
-            ['provider-10-contract-5', 'active', [1]], ['provider-10-contract-4', 'finished', []], ['provider-10-unassigned', null, [2]],
+            ['provider-10-contract-5', 'active', [1, 2]], ['provider-10-contract-4', 'finished', []], ['provider-10-unassigned', null, [3]],
         ], array_map(static fn (array $row): array => [$row['id'], $row['contract']['status'] ?? null, array_column($row['meters'], 'id')], $rows));
     }
 
@@ -45,7 +46,7 @@ final class ObjectUtilityTableTest extends TestCase
     {
         $otherProvider = ['id' => 11, 'unityProvider' => ['id' => 7, 'name' => 'Other'], 'unity' => self::WATER];
         $rows = ObjectUtilityTable::assemble([self::PROVIDER, $otherProvider], [], [
-            ['id' => 8, 'meterId' => null, 'unityProvider' => self::SUPPLIER, 'unities' => [self::WATER, self::HEAT]],
+            ['id' => 8, 'meters' => [], 'unityProvider' => self::SUPPLIER, 'unities' => [self::WATER, self::HEAT]],
         ]);
 
         self::assertSame([[1, 3, 8], [1, 7, null], [2, 3, 8]], array_map(
@@ -57,7 +58,7 @@ final class ObjectUtilityTableTest extends TestCase
     public function testAContractWithoutCommunicationsOrAssociationRemainsVisible(): void
     {
         $rows = ObjectUtilityTable::assemble([], [], [
-            ['id' => 12, 'meterId' => null, 'unityProvider' => self::SUPPLIER, 'unities' => []],
+            ['id' => 12, 'meters' => [], 'unityProvider' => self::SUPPLIER, 'unities' => []],
         ]);
 
         self::assertSame([null, 3, 12], [$rows[0]['unity'], $rows[0]['unityProvider']['id'], $rows[0]['contract']['id']]);

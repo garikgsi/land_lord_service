@@ -12,6 +12,7 @@ use Doctrine\ORM\Mapping as ORM;
 #[ORM\Entity]
 #[ORM\Table(name: 'unity_provider_contracts')]
 #[ORM\Index(name: 'idx_provider_contract_meter', columns: ['meter_id'])]
+#[ORM\Index(name: 'idx_provider_contract_merged_into', columns: ['merged_into_id'])]
 #[ORM\Index(name: 'idx_unity_provider_contracts_object', columns: ['object_id'])]
 #[ORM\Index(name: 'idx_unity_provider_contracts_provider', columns: ['unity_provider_id'])]
 #[ORM\Index(name: 'idx_unity_provider_contracts_expiry', columns: ['expiry_date'])]
@@ -32,6 +33,21 @@ class UnityProviderContract implements VersionedEntity
     #[ORM\JoinColumn(name: 'contract_id', onDelete: 'RESTRICT')]
     #[ORM\InverseJoinColumn(name: 'unity_id', onDelete: 'RESTRICT')]
     private Collection $unities;
+
+    /** @var Collection<int, Meter> */
+    #[ORM\ManyToMany(targetEntity: Meter::class)]
+    #[ORM\JoinTable(name: 'unity_provider_contract_meters')]
+    #[ORM\JoinColumn(name: 'contract_id', onDelete: 'RESTRICT')]
+    #[ORM\InverseJoinColumn(name: 'meter_id', onDelete: 'RESTRICT')]
+    #[ORM\OrderBy(['id' => 'ASC'])]
+    private Collection $meters;
+
+    #[ORM\Column(name: 'meter_ids', type: Types::JSONB, nullable: true)]
+    private ?array $meterIdsSnapshot = null;
+
+    #[ORM\ManyToOne(targetEntity: self::class)]
+    #[ORM\JoinColumn(name: 'merged_into_id', onDelete: 'RESTRICT')]
+    private ?self $mergedInto = null;
 
     // Relationship-only edits must also archive the preceding contract version.
     #[ORM\Column(name: 'unity_ids', type: Types::JSONB, nullable: true)]
@@ -54,20 +70,46 @@ class UnityProviderContract implements VersionedEntity
         private bool $isSuspended = false,
     ) {
         $this->unities = new ArrayCollection();
+        $this->meters = new ArrayCollection();
     }
 
     #[ORM\ManyToOne]
     #[ORM\JoinColumn(name: 'meter_id', nullable: true, onDelete: 'RESTRICT')]
     private ?Meter $meter = null;
 
-    public function getMeter(): ?Meter
+    public function getMergedInto(): ?self
     {
-        return $this->meter;
+        return $this->mergedInto;
     }
 
-    public function setMeter(?Meter $meter): void
+    /** @return Collection<int, Meter> */
+    public function getMeters(): Collection
     {
-        $this->meter = $meter;
+        return $this->meters;
+    }
+
+    public function addMeter(Meter $meter): void
+    {
+        if (!$this->meters->contains($meter)) {
+            $this->meters->add($meter);
+            $this->snapshotMeters();
+        }
+    }
+
+    public function removeMeter(Meter $meter): void
+    {
+        if ($this->meters->removeElement($meter)) {
+            $this->snapshotMeters();
+        }
+    }
+
+    private function snapshotMeters(): void
+    {
+        $meters = $this->meters->toArray();
+        usort($meters, static fn (Meter $a, Meter $b): int => $a->getId() <=> $b->getId());
+        $this->meterIdsSnapshot = array_map(static fn (Meter $meter): int => $meter->getId(), $meters);
+        // Keep the first meter in the legacy column for existing history consumers.
+        $this->meter = $meters[0] ?? null;
     }
 
     public function getId(): ?int

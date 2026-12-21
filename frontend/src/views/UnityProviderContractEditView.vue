@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import ReportNotice from '../components/ui/ReportNotice.vue';
 import { showNotice } from '../use/notice';
+import CardTabLabel from '../components/ui/CardTabLabel.vue';
+import UnityProviderContractMeters from '../components/UnityProviderContractMeters.vue';
 import MeterSelect from '../components/MeterSelect.vue';
 import FormBackButton from '../components/ui/FormBackButton.vue';
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import { RouterLink, useRoute, onBeforeRouteLeave } from 'vue-router';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
+import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router';
 import ReferenceSelect from '../components/ui/ReferenceSelect.vue';
 import TextInput from '../components/ui/TextInput.vue';
 import useApi, { ApiError } from '../use/api';
@@ -17,6 +19,36 @@ import type { UnityProviderContract } from '../types/models/UnityProviderContrac
 import { DATA_SAVED_MESSAGE } from '../messages';
 
 const route = useRoute();
+const router = useRouter();
+const tabs = computed(() => [
+  { id: 'main' as const, label: 'Общее' },
+  { id: 'meters' as const, label: 'Счетчики' },
+].map((tab) => ({
+  ...tab,
+  active: activeTab.value === tab.id,
+  tabIndex: activeTab.value === tab.id ? 0 : -1,
+})));
+const activeTab = computed(() => editing.value && route.query.tab === 'meters' ? 'meters' : 'main');
+const meterActionBusy = ref(false);
+
+function selectTab(tab: typeof tabs.value[number]['id']) {
+  return router.replace({ query: { ...route.query, tab } });
+}
+
+async function tabKeydown(event: KeyboardEvent) {
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+
+  event.preventDefault();
+  const list = event.currentTarget;
+  const tab = event.key === 'Home' ? 'main'
+    : event.key === 'End' || activeTab.value === 'main' ? 'meters' : 'main';
+
+  await selectTab(tab);
+  await nextTick();
+
+  if (list instanceof HTMLElement) list.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
+}
+
 const auth = useAuthStore();
 const { api, errorText } = useApi();
 const { returnTarget, returnAfterCreate, returnAfterSave } = useCreateNavigation();
@@ -25,6 +57,11 @@ const objectRoute = computed(() =>
   returnTarget(objectId.value ? '/objects/' + objectId.value + '?tab=utilities' : '/objects'),
 );
 const editing = computed(() => !!route.params.id);
+const hasTabs = computed(() => editing.value && !!record.value);
+const generalPanel = computed(() => hasTabs.value
+  ? { role: 'tabpanel', 'aria-labelledby': 'supplier-contract-main-tab' }
+  : {},
+);
 const objectId = ref<number | null>(Number(route.query.objectId) || null);
 const providerId = ref<number | null>(Number(route.query.unityProviderId) || null);
 const initialProvider = ref<NamedRecord>();
@@ -45,19 +82,13 @@ const meterId = ref<number | null>(null);
 const initialUnity = ref<NamedRecord>();
 const selectedUnity = ref<Unity>();
 const unityLoading = ref(false);
-const showMeter = computed(() => !!(selectedUnity.value?.useMeter || meterId.value));
+const showMeter = computed(() => !editing.value && !!selectedUnity.value?.useMeter);
 let unityController: AbortController | undefined;
-const initialMeter = computed(() =>
-  record.value?.meters.find(
-    (meter) => meter.id === meterId.value && meter.utility.id === unityId.value,
-  ),
-);
-const meterEndpointKey = computed(() => String(unityId.value));
 const meterDisabled = computed(
   () => disabled.value || unityLoading.value || !auth.canInstallMeters,
 );
 const relationDisabled = computed(
-  () => disabled.value || (!!record.value?.meterId && !auth.canInstallMeters),
+  () => disabled.value || (!!record.value?.meters.length && !auth.canInstallMeters),
 );
 const initialObject = ref<NamedRecord>();
 const original = ref('');
@@ -73,8 +104,10 @@ const payload = computed(() => ({
   expiryDate: indefinite.value ? null : expiryDate.value,
   isSuspended: isSuspended.value,
   unityIds: unityId.value ? [unityId.value] : [],
-  meterId: meterId.value,
-  nextVerificationDate: meterId.value && meterId.value !== record.value?.meterId ? meterDeadline.value : null,
+  ...(!editing.value && {
+    meterId: meterId.value,
+    nextVerificationDate: meterId.value ? meterDeadline.value : null,
+  }),
 }));
 const expiryError = computed(() => indefinite.value ? '' : dateError(expiryDate.value));
 const contractDateError = computed(() => {
@@ -88,7 +121,7 @@ const contractDateError = computed(() => {
     ? 'Дата договора позже окончания.'
     : '';
 });
-const disabled = computed(() => !auth.canManageRentalRegistry || saving.value);
+const disabled = computed(() => !auth.canManageRentalRegistry || saving.value || meterActionBusy.value);
 const canSave = computed(
   () =>
     !loading.value &&
@@ -99,7 +132,7 @@ const canSave = computed(
     !!unityId.value &&
     !expiryError.value &&
     !contractDateError.value &&
-    (!meterId.value || meterId.value === record.value?.meterId || !dateError(meterDeadline.value)) &&
+    (!meterId.value || !dateError(meterDeadline.value)) &&
     !Object.values(errors.value).some(Boolean) &&
     JSON.stringify(payload.value) !== original.value,
 );
@@ -135,7 +168,6 @@ function assign(value: UnityProviderContract) {
   isSuspended.value = value.isSuspended;
   unityId.value = value.unities.length === 1 ? value.unities[0].id : null;
   initialUnity.value = value.unities.length === 1 ? value.unities[0] : undefined;
-  meterId.value = value.meterId;
   original.value = JSON.stringify(payload.value);
 }
 
@@ -202,7 +234,7 @@ async function save() {
 
   try {
     const value = await api<UnityProviderContract>(
-      '/api/unity-provider-contracts' + (editing.value ? '/' + route.params.id : ''),
+      '/api/unity-provider-contracts' + (editing.value ? '/' + (record.value?.id ?? route.params.id) : ''),
       { method: editing.value ? 'PUT' : 'POST', body: JSON.stringify(payload.value) },
     );
 
@@ -226,7 +258,13 @@ async function save() {
   }
 }
 
-onBeforeRouteLeave(() => !auth.user || !saving.value);
+const meterUtility = computed(() => {
+  const utility = record.value?.unities.length === 1 ? record.value.unities[0] : undefined;
+
+  return selectedUnity.value?.id === utility?.id && selectedUnity.value?.useMeter ? utility : undefined;
+});
+
+onBeforeRouteLeave(() => !auth.user || (!saving.value && !meterActionBusy.value));
 onMounted(load);
 onBeforeUnmount(() => unityController?.abort());
 </script>
@@ -241,12 +279,6 @@ onBeforeUnmount(() => unityController?.abort());
         Поставщик, коммуникации и сроки действия договора.
       </p>
     </div>
-    <RouterLink
-      :to="objectRoute"
-      class="btn"
-    >
-      К списку
-    </RouterLink>
   </div>
   <ReportNotice
     v-if="error"
@@ -262,7 +294,36 @@ onBeforeUnmount(() => unityController?.abort());
     v-else
     class="card"
   >
+    <div v-if="hasTabs"
+         class="card-header">
+      <div
+        class="nav nav-tabs card-header-tabs"
+        role="tablist"
+        aria-label="Разделы карточки договора поставщика"
+        @keydown="tabKeydown"
+      >
+        <button
+          v-for="tab in tabs"
+          :id="'supplier-contract-' + tab.id + '-tab'"
+          :key="tab.id"
+          class="nav-link"
+          :class="{ active: tab.active }"
+          type="button"
+          role="tab"
+          :aria-selected="tab.active"
+          :aria-controls="'supplier-contract-' + tab.id + '-panel'"
+          :tabindex="tab.tabIndex"
+          @click="selectTab(tab.id)"
+        >
+          <CardTabLabel :icon="tab.id"
+                        :label="tab.label" />
+        </button>
+      </div>
+    </div>
     <form
+      v-show="activeTab === 'main' || !record"
+      id="supplier-contract-main-panel"
+      v-bind="generalPanel"
       class="card-body"
       novalidate
       @submit.prevent="save"
@@ -358,13 +419,11 @@ onBeforeUnmount(() => unityController?.abort());
           class="col-12 col-md-6 col-lg-4"
         >
           <MeterSelect
-            :key="meterEndpointKey"
             id="supplier-contract-meter"
             v-model="meterId"
             v-model:deadline="meterDeadline"
             :deadline-error="errors.nextVerificationDate"
             :utility-id="unityId"
-            :initial="initialMeter"
             :disabled="meterDisabled"
             :error="errors.meterId"
             @update:model-value="clearErrors"
@@ -397,5 +456,23 @@ onBeforeUnmount(() => unityController?.abort());
         <FormBackButton :to="objectRoute" />
       </div>
     </form>
+    <div
+      v-if="record"
+      v-show="activeTab === 'meters'"
+      id="supplier-contract-meters-panel"
+      role="tabpanel"
+      aria-labelledby="supplier-contract-meters-tab"
+    >
+      <UnityProviderContractMeters
+        :contract="record"
+        :utility-id="meterUtility?.id"
+        :disabled="saving"
+        @updated="record = $event"
+        @busy="meterActionBusy = $event"
+      />
+      <div class="card-body d-flex">
+        <FormBackButton :to="objectRoute" />
+      </div>
+    </div>
   </section>
 </template>
