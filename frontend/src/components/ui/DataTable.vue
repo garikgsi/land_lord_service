@@ -45,14 +45,14 @@ const emit = defineEmits<{
 
 const slots = defineSlots<DataTableSlots<T>>();
 const usesMobileList = computed(() => props.mobileList || !!slots.mobile);
-const hasBuiltInRowMenu = computed(() => props.showRowMenu || !!props.deleteEndpoint || !!props.rowMenu);
+const hasBuiltInRowMenu = computed(() => props.showRowMenu || !!props.deleteEndpoint || !!props.restoreEndpoint || !!props.rowMenu);
 const router = useRouter();
 const { fromTable } = useCreateNavigation();
 const selected = shallowRef<T | null>(null);
 const deleting = ref(false);
 const restoring = ref(false);
 const restoreError = ref('');
-const canRestore = computed(() => auth.isAdmin && !!props.deleteEndpoint);
+const canRestore = computed(() => auth.isAdmin && !!(props.restoreEndpoint || props.deleteEndpoint));
 const deletedRibbon = computed(() => showDeleted.value
   ? { color: 'bg-red', label: 'Скрыть удаленные' }
   : { color: 'bg-secondary', label: 'Показывать удаленные' },
@@ -158,11 +158,16 @@ function toggleDeleted() {
 async function restore(row: T) {
   if (!canRestore.value || restoring.value) return;
 
+  const endpoint = props.restoreEndpoint?.(row)
+    ?? (props.deleteEndpoint ? props.deleteEndpoint + '/' + row.id + '/restore' : undefined);
+
+  if (!endpoint) return;
+
   restoring.value = true;
   restoreError.value = '';
 
   try {
-    await api(props.deleteEndpoint + '/' + row.id + '/restore', { method: 'POST' });
+    await api(endpoint, { method: 'POST' });
     emit('restored');
   } catch (error) {
     restoreError.value = errorText(error);

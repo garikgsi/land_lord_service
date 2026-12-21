@@ -112,7 +112,7 @@ final class UnityProviderContractController extends AbstractController
 
     #[Route('/api/unity-provider-contracts/{id}/meters', requirements: ['id' => '\d+'], methods: ['POST'])]
     #[IsGranted('METER_INSTALL')]
-    #[OA\Post(summary: 'Установить свободный счётчик по договору поставщика')]
+    #[OA\Post(description: 'Устанавливает выбранный счётчик с сохранённой датой следующей поверки.', summary: 'Установить свободный счётчик по договору поставщика')]
     #[OA\RequestBody(required: true, content: new OA\JsonContent(ref: new Model(type: UnityProviderContractMeterInput::class)))]
     #[OA\Response(response: 200, description: 'Договор', content: new OA\JsonContent(ref: '#/components/schemas/UnityProviderContract'))]
     public function attachMeter(
@@ -143,7 +143,7 @@ final class UnityProviderContractController extends AbstractController
 
     #[Route('/api/unity-provider-contracts/{id}', requirements: ['id' => '\\d+'], methods: ['DELETE'])]
     #[IsGranted('RENTAL_REGISTRY_EDIT')]
-    #[OA\Delete(description: 'Ставит пометку удаления без физического удаления строки. Запись исчезает из рабочих списков; связи и история сохраняются.', summary: 'Пометить запись удалённой')]
+    #[OA\Delete(description: 'Помечает договор удалённым и снимает его счётчики с объекта. Приборы, показания, поверки и история договора сохраняются.', summary: 'Пометить запись удалённой')]
     #[OA\Response(response: 204, description: 'Поставлена пометка удаления')]
     #[OA\Response(ref: '#/components/responses/Conflict', response: 409)]
     #[OA\Response(ref: '#/components/responses/Forbidden', response: 403)]
@@ -160,7 +160,7 @@ final class UnityProviderContractController extends AbstractController
 
     #[Route('/api/unity-provider-contracts/{id}/restore', requirements: ['id' => '\d+'], methods: ['POST'])]
     #[IsGranted('ROLE_ADMIN')]
-    #[OA\Post(summary: 'Восстановить удалённую запись')]
+    #[OA\Post(description: 'Восстанавливает договор без прежних привязок счётчиков.', summary: 'Восстановить удалённую запись')]
     #[OA\Response(response: 204, description: 'Запись активна')]
     #[OA\Response(ref: '#/components/responses/Forbidden', response: 403)]
     #[OA\Response(response: 409, description: 'Восстановлению препятствуют связанные записи')]

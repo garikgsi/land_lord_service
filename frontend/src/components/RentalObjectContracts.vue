@@ -4,6 +4,8 @@ import { useServerTableSort } from '../use/tableSort';
 import useCreateNavigation from '../use/createNavigation';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import RentalContractsTable from './RentalContractsTable.vue';
+import DataTableFilters from './ui/DataTableFilters.vue';
+import DateRangeInput from './ui/DateRangeInput.vue';
 import { useAuthStore } from '../store/auth';
 import useApi from '../use/api';
 import type { Contract } from '../types/models/Contract';
@@ -17,6 +19,16 @@ const emit = defineEmits<{ updated: [] }>();
 const auth = useAuthStore();
 const { api, errorText } = useApi();
 const items = ref<Contract[]>([]);
+const query = ref('');
+const status = ref('active');
+const periodFrom = ref('');
+const periodTo = ref('');
+const filtered = computed(() =>
+  query.value.trim() !== '' || status.value !== 'active' || periodFrom.value !== '' || periodTo.value !== '',
+);
+const emptyText = computed(() =>
+  filtered.value ? 'По выбранным фильтрам договоры не найдены.' : 'Действующих договоров пока нет.',
+);
 const page = ref(1);
 const { sortQuery, changeSort } = useServerTableSort(() => void reload(1));
 const total = ref(0);
@@ -29,8 +41,10 @@ const createRoute = computed(() =>
   }),
 );
 let controller: AbortController | undefined;
+let searchTimer: ReturnType<typeof setTimeout> | undefined;
 
 async function reload(value = page.value) {
+  clearTimeout(searchTimer);
   controller?.abort();
   const current = new AbortController();
 
@@ -40,8 +54,20 @@ async function reload(value = page.value) {
   error.value = '';
 
   try {
+    const params = new URLSearchParams({
+      ...sortQuery.value,
+      page: String(page.value),
+      status: status.value,
+    });
+
+    if (query.value.trim()) params.set('query', query.value.trim());
+
+    if (periodFrom.value) params.set('periodFrom', periodFrom.value);
+
+    if (periodTo.value) params.set('periodTo', periodTo.value);
+
     const result = await api<RegistryList<Contract>>(
-      '/api/objects/' + props.objectId + '/contracts?' + new URLSearchParams({ page: String(page.value), ...sortQuery.value }),
+      '/api/objects/' + props.objectId + '/contracts?' + params,
       { signal: current.signal },
     );
 
@@ -61,8 +87,24 @@ function updated() {
   void reload();
 }
 
+function searchChanged() {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => void reload(1), 300);
+}
+
+function resetFilters() {
+  query.value = '';
+  status.value = 'active';
+  periodFrom.value = '';
+  periodTo.value = '';
+  void reload(1);
+}
+
 onMounted(() => reload());
-onBeforeUnmount(() => controller?.abort());
+onBeforeUnmount(() => {
+  clearTimeout(searchTimer);
+  controller?.abort();
+});
 defineExpose({ reload });
 
 const createAction = computed<TableCreateAction | undefined>(() => auth.canManageRentalRegistry ? {
@@ -84,6 +126,8 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canManag
   <RentalContractsTable
     mobile-list
     :create-action="createAction"
+    :show-filter-reset="filtered"
+    :empty-text="emptyText"
     :items="items"
     :total="total"
     :page="page"
@@ -93,9 +137,70 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canManag
     show-actions
     caption="Арендаторы объекта"
     hide-heading
+    @reset-filters="resetFilters"
     @page-change="reload"
     @sort-change="changeSort"
     @updated="updated"
   >
+    <template #filters>
+      <DataTableFilters>
+        <div>
+          <label
+            for="object-renters-search"
+            class="form-label"
+          >
+            Поиск
+          </label>
+          <input
+            id="object-renters-search"
+            v-model="query"
+            type="search"
+            class="form-control"
+            placeholder="ИНН или наименование арендатора"
+            maxlength="120"
+            @input="searchChanged"
+          />
+        </div>
+        <div>
+          <label
+            for="object-contracts-status"
+            class="form-label"
+          >
+            Статус договора
+          </label>
+          <select
+            id="object-contracts-status"
+            v-model="status"
+            class="form-select"
+            @change="reload(1)"
+          >
+            <option value="all">
+              Все статусы
+            </option>
+            <option value="active">
+              Действует
+            </option>
+            <option value="upcoming">
+              Ожидается
+            </option>
+            <option value="finished">
+              Завершён
+            </option>
+            <option value="cancelled">
+              Отменён
+            </option>
+          </select>
+        </div>
+        <div>
+          <DateRangeInput
+            id="object-contracts-period"
+            v-model:from="periodFrom"
+            v-model:to="periodTo"
+            label="Период действия"
+            @change="reload(1)"
+          />
+        </div>
+      </DataTableFilters>
+    </template>
   </RentalContractsTable>
 </template>

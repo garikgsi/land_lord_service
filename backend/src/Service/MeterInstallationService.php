@@ -42,6 +42,9 @@ final readonly class MeterInstallationService
             if (null !== $input->utilityId && $input->utilityId !== $meter->getUtility()->getId()) {
                 throw new InputException('meterId', 'Выберите счётчик указанной коммуникации.');
             }
+            if ($input->requireUninstalled && (null !== $object || null !== $space) && !$meter->getUtility()->getUseMeter()) {
+                throw new InputException('meterId', 'Для этой коммуникации установка счётчиков не предусмотрена.');
+            }
             if ($input->requireUninstalled && null !== $this->present($meter)) {
                 throw new InputException('meterId', 'Счётчик уже установлен. Выберите свободный прибор.');
             }

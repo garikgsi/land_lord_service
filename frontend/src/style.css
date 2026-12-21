@@ -979,14 +979,14 @@ a:focus-visible {
   }
 }
 [data-bs-theme="light"] .data-table-actions .btn-secondary:not(.btn-outline, .btn-ghost),
-[data-bs-theme="light"] .reference-select-add {
+[data-bs-theme="light"] .input-group-icon-button {
   --tblr-btn-variant: color-mix(in oklab, var(--tblr-gray-500), var(--tblr-gray-400) 7%);
   --tblr-btn-variant-fg: var(--tblr-white);
   --tblr-btn-variant-darken: oklch(from var(--tblr-btn-variant) calc(l - 0.02) c h);
   --tblr-btn-gradient: none;
 }
 [data-bs-theme="dark"] .data-table-actions .btn-secondary:not(.btn-outline, .btn-ghost),
-[data-bs-theme="dark"] .reference-select-add {
+[data-bs-theme="dark"] .input-group-icon-button {
   --tblr-btn-variant: var(--tblr-gray-400);
   --tblr-btn-variant-fg: var(--tblr-gray-900);
   --tblr-btn-variant-darken: oklch(from var(--tblr-btn-variant) calc(l - 0.06) c h);

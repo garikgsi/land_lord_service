@@ -44,7 +44,7 @@ final readonly class RegistryRestoration
                 $parents = match (true) {
                     $record instanceof RentalObject => [$record->getLandLord()],
                     $record instanceof Renter => [$record->getOwnership()],
-                    $record instanceof UnityProviderContract => [$record->getObject(), $record->getUnityProvider(), ...$record->getUnities(), ...$record->getMeters()],
+                    $record instanceof UnityProviderContract => [$record->getObject(), $record->getUnityProvider(), ...$record->getUnities()],
                     $record instanceof Meter => [
                         $record->getUtility(),
                         $this->em->getRepository(SpaceMeter::class)->findOneBy(['meter' => $record])?->getSpace(),
@@ -58,17 +58,8 @@ final readonly class RegistryRestoration
                     if (null !== $record->getMergedInto()) {
                         throw new ConflictHttpException('Договор объединён с договором № '.$record->getMergedInto()->getId().'.');
                     }
-                    foreach ($record->getMeters() as $meter) {
-                        $installation = $this->em->getRepository(ObjectMeter::class)->findOneBy(['meter' => $meter]);
-                        $occupied = $this->em->getRepository(UnityProviderContract::class)->createQueryBuilder('c')
-                            ->select('COUNT(c.id)')->andWhere(':meter MEMBER OF c.meters')->setParameter('meter', $meter)
-                            ->getQuery()->getSingleScalarResult();
-                        if ($installation?->getObjectUnityProvider()?->getUnityProvider() !== $record->getUnityProvider()
-                            || $installation?->getObject() !== $record->getObject()
-                            || !$record->getUnities()->contains($meter->getUtility())
-                            || $occupied > 0) {
-                            throw new ConflictHttpException('Привязка счётчика изменилась. Проверьте место установки и действующие договоры поставщика.');
-                        }
+                    foreach ($record->getMeters()->toArray() as $meter) {
+                        $record->removeMeter($meter);
                     }
                 }
                 $record->restore();

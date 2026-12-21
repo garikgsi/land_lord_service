@@ -4,12 +4,11 @@ import { IconPlugOff } from '@tabler/icons-vue';
 import DataTable from './ui/DataTable.vue';
 import FormModal from './ui/FormModal.vue';
 import ReportNotice from './ui/ReportNotice.vue';
-import MeterSelect from './MeterSelect.vue';
+import MeterAttachModal from './MeterAttachModal.vue';
 import { useAuthStore } from '../store/auth';
 import { useServiceSettingsStore } from '../store/serviceSettings';
-import useApi, { ApiError } from '../use/api';
+import useApi from '../use/api';
 import { formatDate } from '../use/dateFormat';
-import { dateError } from '../use/meterValidation';
 import { showNotice } from '../use/notice';
 import { DATA_SAVED_MESSAGE } from '../messages';
 import type { UnityProviderContractMetersProps } from '../types/components/UnityProviderContractMeters';
@@ -24,19 +23,9 @@ const auth = useAuthStore();
 const settings = useServiceSettingsStore();
 const attaching = ref(false);
 const detaching = ref<Meter>();
-const meterId = ref<number | null>(null);
-const deadline = ref('');
 const error = ref('');
-const fields = ref<Record<string, string>>({});
 const saving = ref(false);
 const disabled = computed(() => saving.value || props.disabled);
-const canSubmit = computed(() =>
-  !disabled.value && (!!detaching.value || (!!meterId.value && !dateError(deadline.value))),
-);
-const modalAction = computed(() => detaching.value
-  ? { title: 'Снять счетчик?', label: 'Снять', variant: 'btn-danger' }
-  : { title: 'Добавить счетчик', label: 'Добавить', variant: 'btn-primary' },
-);
 const rowMenu = computed(() =>
   !props.contract.isDeleted && (auth.canInstallMeters || auth.user?.roles.includes('ROLE_DIRECTOR'))
     ? menu
@@ -75,45 +64,38 @@ function menu(meter: Meter): TableRowAction[] {
   }];
 }
 
-function clearErrors() {
-  error.value = '';
-  fields.value = {};
-}
-
-function close() {
+function closeDetach() {
   if (saving.value) return;
 
-  attaching.value = false;
   detaching.value = undefined;
-  meterId.value = null;
-  deadline.value = '';
-  clearErrors();
+  error.value = '';
 }
 
-async function changeMeters() {
-  if (!canSubmit.value) return;
+async function attachMeter(meterId: number) {
+  const result = await api<UnityProviderContract>('/api/unity-provider-contracts/' + props.contract.id + '/meters', {
+    method: 'POST',
+    body: JSON.stringify({ meterId }),
+  });
+
+  emit('updated', result);
+}
+
+async function detachMeter() {
+  if (!detaching.value || disabled.value) return;
 
   saving.value = true;
   emit('busy', true);
-  clearErrors();
+  error.value = '';
 
   try {
-    const endpoint = '/api/unity-provider-contracts/' + props.contract.id + '/meters';
-    const result = detaching.value
-      ? await api<UnityProviderContract>(endpoint + '/' + detaching.value.id, { method: 'DELETE' })
-      : await api<UnityProviderContract>(endpoint, {
-          method: 'POST',
-          body: JSON.stringify({ meterId: meterId.value, nextVerificationDate: deadline.value }),
-        });
+    const endpoint = '/api/unity-provider-contracts/' + props.contract.id + '/meters/' + detaching.value.id;
+    const result = await api<UnityProviderContract>(endpoint, { method: 'DELETE' });
 
     emit('updated', result);
     showNotice(DATA_SAVED_MESSAGE);
-    saving.value = false;
-    close();
+    detaching.value = undefined;
   } catch (e) {
     error.value = errorText(e);
-
-    if (e instanceof ApiError) fields.value = e.errors;
   } finally {
     saving.value = false;
     emit('busy', false);
@@ -162,33 +144,27 @@ function meterRoute(meter: Meter) {
       </template>
     </template>
   </DataTable>
+  <MeterAttachModal
+    v-if="attaching && utilityId"
+    id="supplier-contract-add-meter"
+    :utility-id="utilityId"
+    :disabled="disabled"
+    :install="attachMeter"
+    @close="attaching = false"
+    @busy="emit('busy', $event)"
+  />
   <FormModal
-    v-if="attaching || detaching"
-    :title="modalAction.title"
+    v-if="detaching"
+    title="Снять счетчик?"
     :busy="saving"
-    @close="close"
+    @close="closeDetach"
   >
     <form novalidate
-          @submit.prevent="changeMeters">
+          @submit.prevent="detachMeter">
       <div class="modal-body">
-        <p v-if="detaching"
-           class="mb-0">
+        <p class="mb-0">
           {{ detaching.name }} будет снят с объекта. Показания и поверки сохранятся.
         </p>
-        <MeterSelect
-          v-else
-          id="supplier-contract-add-meter"
-          v-model="meterId"
-          v-model:deadline="deadline"
-          label="Счетчик"
-          placeholder="Выберите свободный счетчик"
-          :utility-id="utilityId ?? null"
-          :disabled="disabled"
-          :error="fields.meterId"
-          :deadline-error="fields.nextVerificationDate"
-          @update:model-value="clearErrors"
-          @update:deadline="clearErrors"
-        />
         <ReportNotice v-if="error"
                       :message="error" />
       </div>
@@ -196,16 +172,15 @@ function meterRoute(meter: Meter) {
         <button type="button"
                 class="btn"
                 :disabled="saving"
-                @click="close">
+                @click="closeDetach">
           Отмена
         </button>
         <button
           type="submit"
-          class="btn"
-          :class="modalAction.variant"
-          :disabled="!canSubmit"
+          class="btn btn-danger"
+          :disabled="disabled"
         >
-          {{ modalAction.label }}
+          Снять
         </button>
       </div>
     </form>

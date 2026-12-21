@@ -21,6 +21,7 @@ final readonly class ObjectUtilityTableQuery
         public bool $withMeters = false,
         #[Assert\Regex('/^-?[a-zA-Z][a-zA-Z0-9]{0,40}$/D')]
         public ?string $sort = null,
+        public bool $showDeleted = false,
     ) {
     }
 }

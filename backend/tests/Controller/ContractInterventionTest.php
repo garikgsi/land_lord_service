@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Tests\Controller;
 
 use App\Dto\ContractInterventionListQuery;
-use App\Dto\RegistryListQuery;
+use App\Dto\ObjectContractListQuery;
 use App\Entity\AccessToken;
 use App\Entity\Contract;
 use App\Entity\ContractType;
@@ -389,13 +389,59 @@ final class ContractInterventionTest extends WebTestCase
         $this->em->persist($user);
         $this->em->persist(new AccessToken($user, $token, new \DateTimeImmutable('+1 hour')));
         $this->em->flush();
-        $this->client->request('GET', '/api/objects/'.$this->object->getId().'/contracts', server: ['HTTP_AUTHORIZATION' => 'Bearer '.$token]);
+        $this->client->request('GET', '/api/objects/'.$this->object->getId().'/contracts?status=all', server: ['HTTP_AUTHORIZATION' => 'Bearer '.$token]);
         $result = json_decode($this->client->getResponse()->getContent(), true, flags: JSON_THROW_ON_ERROR);
 
         self::assertSame(
             [200, 6, [$expired->getId(), $indexation->getId(), $successor->getId(), $active->getId(), $cancelled->getId(), $previous->getId()], ['2021-02-01', null, null, null, null, null], [null, '2022-03-01', null, null, null, null]],
             [$this->client->getResponse()->getStatusCode(), $result['total'] ?? null, array_column($result['items'] ?? [], 'id'), array_column(array_column($result['items'] ?? [], 'attentionDates'), 'expiry'), array_column(array_column($result['items'] ?? [], 'attentionDates'), 'indexation')]
         );
+    }
+
+    public function testObjectContractFiltersFindTheCurrentAndPreviousTenants(): void
+    {
+        $today = new \DateTimeImmutable('today');
+        $yesterday = $today->modify('-1 day');
+        $tomorrow = $today->modify('+1 day');
+        $future = $today->modify('+1 month');
+        $this->renter->setInn('987654321012');
+        $previous = $this->contract($future->format('Y-m-d'), number: 'Previous');
+        $previous->setAnnulmentDate($yesterday);
+        $currentRenter = new Renter($this->renter->getOwnership(), 'Новый арендатор');
+        $current = new Contract($previous->getSpace(), $currentRenter, $this->object->getLandLord(), $previous->getContractType(), '0', $future, $today, 'Current', '100');
+        $upcoming = $this->contract($future->format('Y-m-d'), number: 'Upcoming');
+        $upcoming->setContractDate($tomorrow);
+        $this->contract($future->format('Y-m-d'), number: 'Draft', isSigned: false);
+
+        $user = new User(bin2hex(random_bytes(8)).'@object-contracts.test');
+        $user->setRoles(['ROLE_TECHNICIAN']);
+        $user->setActive(true);
+        $token = bin2hex(random_bytes(32));
+        foreach ([$currentRenter, $current, $user, new AccessToken($user, $token, new \DateTimeImmutable('+1 hour'))] as $entity) {
+            $this->em->persist($entity);
+        }
+        $this->em->flush();
+
+        $path = '/api/objects/'.$this->object->getId().'/contracts';
+        $headers = ['HTTP_AUTHORIZATION' => 'Bearer '.$token];
+        foreach ([
+            [[], ['Current']],
+            [['query' => '  НОВЫЙ  '], ['Current']],
+            [['query' => '654321'], []],
+            [['status' => 'finished', 'query' => '654321', 'periodTo' => $yesterday->format('Y-m-d'), 'periodFrom' => $yesterday->format('Y-m-d')], ['Previous']],
+            [['status' => 'finished', 'query' => '654321', 'periodFrom' => $today->format('Y-m-d')], []],
+            [['status' => 'upcoming', 'periodTo' => $today->format('Y-m-d')], []],
+            [['status' => 'upcoming', 'periodTo' => $tomorrow->format('Y-m-d')], ['Upcoming']],
+        ] as [$filters, $numbers]) {
+            $this->client->request('GET', $path, $filters, server: $headers);
+            self::assertResponseIsSuccessful();
+            $result = json_decode($this->client->getResponse()->getContent(), true, flags: JSON_THROW_ON_ERROR);
+            self::assertSame(count($numbers), $result['total']);
+            self::assertSame($numbers, array_column($result['items'], 'contractNum'));
+        }
+
+        $this->client->request('GET', $path, ['periodFrom' => $tomorrow->format('Y-m-d'), 'periodTo' => $today->format('Y-m-d')], server: $headers);
+        self::assertResponseStatusCodeSame(422);
     }
 
     public function testObjectContractsOrderBeforePaginationAndNeverIncludeAnotherObject(): void
@@ -411,9 +457,9 @@ final class ContractInterventionTest extends WebTestCase
         }
         $this->em->flush();
         $service = static::getContainer()->get(\App\Service\ContractService::class);
-        $first = $service->forObject($this->object, new RegistryListQuery());
-        $second = $service->forObject($this->object, new RegistryListQuery(page: 2));
-        $empty = $service->forObject($this->object, new RegistryListQuery(page: 3));
+        $first = $service->forObject($this->object, new ObjectContractListQuery(status: 'finished'));
+        $second = $service->forObject($this->object, new ObjectContractListQuery(page: 2, status: 'finished'));
+        $empty = $service->forObject($this->object, new ObjectContractListQuery(page: 3, status: 'finished'));
 
         self::assertSame(
             [23, 20, 'N-1', 'N-20', ['N-21', 'N-22', 'N-23'], 23, []],

@@ -9,6 +9,7 @@ use App\Dto\ContractAmendmentInput;
 use App\Dto\ContractIndexationInput;
 use App\Dto\ContractInput;
 use App\Dto\ContractListQuery;
+use App\Dto\ObjectContractListQuery;
 use App\Dto\RegistryListQuery;
 use App\Entity\Contract;
 use App\Entity\ContractUtilityPayment;
@@ -160,9 +161,9 @@ final readonly class ContractService
         return ['items' => array_map($this->present(...), $records), 'total' => $total, 'page' => $input->page, 'pageSize' => 20];
     }
 
-    public function forObject(RentalObject $object, RegistryListQuery $input): array
+    public function forObject(RentalObject $object, ObjectContractListQuery $input): array
     {
-        $page = $this->interventions->contractPageForObject($object->getId(), $input->page, $input->sort);
+        $page = $this->interventions->contractPageForObject($object->getId(), $input);
         $items = [];
         if ([] !== $page['ids']) {
             $records = $this->em->getRepository(Contract::class)->createQueryBuilder('c')

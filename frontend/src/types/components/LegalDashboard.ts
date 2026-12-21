@@ -36,6 +36,7 @@ export interface UnityProviderContractsTableProps {
 export interface RentalContractsTableProps extends ContractTableProps {
   mobileList?: boolean;
   caption: string;
+  emptyText?: string;
   hideHeading?: boolean;
   showObject?: boolean;
   showActions?: boolean;

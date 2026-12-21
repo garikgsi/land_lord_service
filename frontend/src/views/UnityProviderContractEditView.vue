@@ -77,7 +77,6 @@ const displayedExpiryDate = computed({
 });
 const isSuspended = ref(false);
 const unityId = ref<number | null>(null);
-const meterDeadline = ref('');
 const meterId = ref<number | null>(null);
 const initialUnity = ref<NamedRecord>();
 const selectedUnity = ref<Unity>();
@@ -106,7 +105,6 @@ const payload = computed(() => ({
   unityIds: unityId.value ? [unityId.value] : [],
   ...(!editing.value && {
     meterId: meterId.value,
-    nextVerificationDate: meterId.value ? meterDeadline.value : null,
   }),
 }));
 const expiryError = computed(() => indefinite.value ? '' : dateError(expiryDate.value));
@@ -132,7 +130,6 @@ const canSave = computed(
     !!unityId.value &&
     !expiryError.value &&
     !contractDateError.value &&
-    (!meterId.value || !dateError(meterDeadline.value)) &&
     !Object.values(errors.value).some(Boolean) &&
     JSON.stringify(payload.value) !== original.value,
 );
@@ -421,8 +418,7 @@ onBeforeUnmount(() => unityController?.abort());
           <MeterSelect
             id="supplier-contract-meter"
             v-model="meterId"
-            v-model:deadline="meterDeadline"
-            :deadline-error="errors.nextVerificationDate"
+            use-stored-deadline
             :utility-id="unityId"
             :disabled="meterDisabled"
             :error="errors.meterId"

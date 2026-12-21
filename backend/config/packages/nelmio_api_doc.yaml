@@ -78,7 +78,7 @@ nelmio_api_doc:
             unities:
               type: array
               items:
-                $ref: '#/components/schemas/NamedRecord'
+                $ref: '#/components/schemas/Unity'
             meterId:
               type: integer
               nullable: true

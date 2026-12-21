@@ -25,9 +25,10 @@ final readonly class ObjectUtilityTable
     {
         $associations = $this->providers->list($object, new ObjectUnityProviderListQuery())['items'];
         $meters = $this->meters->list(new MeterListQuery(objectId: $object->getId(), state: 'installed', objectOnly: true), paginate: false)['items'];
-        $contracts = $this->contracts->list(new UnityProviderContractListQuery(), $object->getId(), paginate: false)['items'];
+        $contracts = $this->contracts->list(new UnityProviderContractListQuery(showDeleted: true), $object->getId(), paginate: false)['items'];
+        $rows = self::assemble($associations, $meters, $contracts, showDeleted: $input->showDeleted);
         $rows = array_values(array_filter(
-            self::assemble($associations, $meters, $contracts),
+            $rows,
             static fn (array $row): bool => (null === $input->unityProviderId || $row['unityProvider']['id'] === $input->unityProviderId)
             && (null === $input->unityId || ($row['unity']['id'] ?? null) === $input->unityId)
             && ('all' === $input->status || ($row['contract']['status'] ?? null) === $input->status)
@@ -57,12 +58,32 @@ final readonly class ObjectUtilityTable
         return ['items' => $items, 'total' => count($rows), 'page' => $input->page, 'pageSize' => 20];
     }
 
-    public static function assemble(array $associations, array $meters, array $contracts): array
+    public static function assemble(array $associations, array $meters, array $contracts, bool $showDeleted = true): array
+    {
+        $deleted = array_filter($contracts, static fn (array $contract): bool => $contract['isDeleted'] ?? false);
+        $active = array_diff_key($contracts, $deleted);
+        $rows = self::assembleContracts($associations, $meters, $active);
+
+        if ([] !== $deleted) {
+            $rows = array_values(array_filter($rows, static fn (array $row): bool => null !== $row['contract']
+                || [] !== $row['meters']
+                || !array_any($deleted, static fn (array $contract): bool => self::matchesGroup($contract, $row))));
+
+            if ($showDeleted) {
+                $deletedRows = self::assembleContracts($associations, $meters, $deleted);
+                array_push($rows, ...array_filter($deletedRows, static fn (array $row): bool => null !== $row['contract']));
+            }
+        }
+
+        return $rows;
+    }
+
+    private static function assembleContracts(array $associations, array $meters, array $contracts): array
     {
         $groups = [];
         foreach ($associations as $association) {
             $groups['provider-'.$association['id']] = [
-                'id' => 'provider-'.$association['id'], 'unity' => $association['unity'],
+                'id' => 'provider-'.$association['id'], 'objectUnityProviderId' => $association['id'], 'unity' => $association['unity'],
                 'unityProvider' => $association['unityProvider'], 'meters' => [],
             ];
         }
@@ -85,7 +106,7 @@ final readonly class ObjectUtilityTable
                 }
 
                 $key = 'contract-provider-'.$provider['id'].'-unity-'.($unity['id'] ?? 'none');
-                $groups[$key] = ['id' => $key, 'unity' => $unity, 'unityProvider' => $provider, 'meters' => []];
+                $groups[$key] = ['id' => $key, 'objectUnityProviderId' => null, 'unity' => $unity, 'unityProvider' => $provider, 'meters' => []];
             }
         }
 
@@ -93,8 +114,7 @@ final readonly class ObjectUtilityTable
         foreach ($groups as $group) {
             $matching = array_filter(
                 $contracts,
-                static fn (array $contract): bool => $contract['unityProvider']['id'] === $group['unityProvider']['id']
-                && ([] === $contract['unities'] || in_array($group['unity']['id'] ?? null, array_column($contract['unities'], 'id'), true))
+                static fn (array $contract): bool => self::matchesGroup($contract, $group)
             );
             if ([] === $matching) {
                 $rows[] = [...$group, 'contract' => null];
@@ -118,5 +138,11 @@ final readonly class ObjectUtilityTable
         }
 
         return $rows;
+    }
+
+    private static function matchesGroup(array $contract, array $group): bool
+    {
+        return $contract['unityProvider']['id'] === $group['unityProvider']['id']
+            && ([] === $contract['unities'] || in_array($group['unity']['id'] ?? null, array_column($contract['unities'], 'id'), true));
     }
 }

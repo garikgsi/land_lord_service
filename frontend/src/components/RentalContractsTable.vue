@@ -25,6 +25,7 @@ const editItems = [{ value: 'edit', label: 'Изменить', icon: IconPencil 
 const props = withDefaults(defineProps<RentalContractsTableProps>(), { showObject: true });
 const emit = defineEmits<{
   pageChange: [page: number]; sortChange: [value: TableSort | null];
+  resetFilters: [];
   updated: [contract: Contract];
   preview: [contract: Contract];
 }>();
@@ -89,7 +90,9 @@ function renterTitleClass(row: LegalContractRow) {
     :page="page"
     :row-route="recordRoute"
     :row-action="previewRow"
-    empty-text="Договоров пока нет."
+    :empty-text="emptyText ?? 'Договоров пока нет.'"
+    :show-filter-reset="showFilterReset"
+    @reset-filters="emit('resetFilters')"
     @page-change="emit('pageChange', $event)"
     @sort-change="emit('sortChange', $event)"
   >
@@ -98,6 +101,13 @@ function renterTitleClass(row: LegalContractRow) {
       #header
     >
       <slot name="header">
+      </slot>
+    </template>
+    <template
+      v-if="$slots.filters"
+      #filters
+    >
+      <slot name="filters">
       </slot>
     </template>
     <template

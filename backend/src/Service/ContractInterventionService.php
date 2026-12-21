@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Service;
 
 use App\Dto\ContractInterventionListQuery;
+use App\Dto\ObjectContractListQuery;
 use App\Entity\LandLord;
 use App\Notification\NotificationKind;
 use Doctrine\ORM\EntityManagerInterface;
@@ -149,7 +150,7 @@ final readonly class ContractInterventionService
         return [$source, $from, $params];
     }
 
-    public function contractPageForObject(int $objectId, int $page, ?string $sort = null): array
+    public function contractPageForObject(int $objectId, ObjectContractListQuery $input): array
     {
         $source = $this->source();
         $from = ' FROM contracts c JOIN spaces s ON s.id = c.space_id JOIN objects o ON o.id = s.object_id
@@ -157,9 +158,36 @@ final readonly class ContractInterventionService
                   LEFT JOIN events ON events.contract_id = c.id
                   WHERE NOT c.is_deleted AND NOT s.is_deleted AND NOT o.is_deleted AND o.id = :object_id';
         $params = ['query' => '%', 'object_id' => $objectId];
+        $renterQuery = mb_strtolower(trim($input->query));
+        if ('' !== $renterQuery) {
+            $from .= ' AND (strpos(LOWER(r.name), :renter_query) > 0 OR strpos(r.inn, :renter_query) > 0)';
+            $params['renter_query'] = $renterQuery;
+        }
+        $end = 'LEAST(c.expiry_date, c.annulment_date)';
+        if (null !== $input->periodFrom || null !== $input->periodTo) {
+            $from .= ' AND '.$end.' >= c.contract_date';
+        }
+        if (null !== $input->periodFrom) {
+            $from .= ' AND '.$end.' >= :period_from';
+            $params['period_from'] = $input->periodFrom;
+        }
+        if (null !== $input->periodTo) {
+            $from .= ' AND c.contract_date <= :period_to';
+            $params['period_to'] = $input->periodTo;
+        }
+        $from .= match ($input->status) {
+            'active' => ' AND c.is_signed AND c.contract_date <= :today AND '.$end.' >= :today',
+            'finished' => ' AND '.$end.' >= c.contract_date AND '.$end.' < :today',
+            'upcoming' => ' AND '.$end.' >= c.contract_date AND c.contract_date > :today',
+            'cancelled' => ' AND '.$end.' < c.contract_date',
+            'all' => '',
+        };
+        if (in_array($input->status, ['active', 'finished', 'upcoming'], true)) {
+            $params['today'] = (new \DateTimeImmutable('today'))->format('Y-m-d');
+        }
         $connection = $this->em->getConnection();
         $total = (int) $connection->fetchOne($source.' SELECT COUNT(DISTINCT c.id)'.$from, $params);
-        $order = ListSort::sql($sort, [
+        $order = ListSort::sql($input->sort, [
             'objectLabel' => 'MIN(LOWER(o.name))', 'renterLabel' => 'MIN(LOWER(r.name))', 'squareLabel' => 'MIN(s.square)',
             'paymentLabel' => 'c.monthly_payment', 'expiryLabel' => 'LEAST(c.expiry_date, c.annulment_date)',
             'indexationLabel' => 'MIN(CASE WHEN events.reason = \'indexation\' THEN events.intervention_date END)', 'percentLabel' => 'c.increase_percent',
@@ -167,7 +195,7 @@ final readonly class ContractInterventionService
         ], 'MIN(events.intervention_date) ASC NULLS LAST, c.id DESC');
         $ids = $connection->fetchFirstColumn(
             $source.' SELECT c.id'.$from.' GROUP BY c.id ORDER BY '.$order.' LIMIT 20 OFFSET :offset',
-            [...$params, 'offset' => ($page - 1) * 20],
+            [...$params, 'offset' => ($input->page - 1) * 20],
         );
 
         return ['ids' => array_map(intval(...), $ids), 'total' => $total];

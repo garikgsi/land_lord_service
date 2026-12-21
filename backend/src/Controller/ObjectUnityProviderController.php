@@ -40,8 +40,9 @@ final class ObjectUnityProviderController extends AbstractController
     }
 
     #[Route('/table', methods: ['GET'])]
-    #[OA\Get(summary: 'Договоры поставщиков и счётчики объекта с фильтрами и сортировкой')]
-    #[OA\Response(response: 200, description: 'Строки коммуналки объекта. Поле expiryAttention означает, что дата окончания попадает в действующее окно предупреждения о продлении договора поставщика.')]
+    #[OA\Get(description: 'showDeleted=1 включает удалённые договоры. Доступно только администратору.', summary: 'Договоры поставщиков и счётчики объекта с фильтрами и сортировкой')]
+    #[OA\Response(response: 200, description: 'Строки коммуналки объекта. unity.useMeter разрешает установку счётчика. objectUnityProviderId — ID связи поставщика с объектом и коммуникацией либо null. expiryAttention отмечает срок в окне предупреждения о продлении договора.')]
+    #[OA\Response(ref: '#/components/responses/Forbidden', response: 403)]
     public function table(
         #[MapEntity(id: 'objectId')]
         RentalObject $object,
@@ -50,6 +51,10 @@ final class ObjectUnityProviderController extends AbstractController
         ObjectUtilityTable $table
     ): JsonResponse
     {
+        if ($input->showDeleted) {
+            $this->denyAccessUnlessGranted('ROLE_ADMIN');
+        }
+
         return $this->json($table->list($object, $input));
     }
 

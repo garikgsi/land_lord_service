@@ -12,7 +12,7 @@ const model = defineModel<number | null>({ default: null });
 const deadline = defineModel<string>('deadline', { default: '' });
 const loadError = ref('');
 const { api, errorText } = useApi();
-const showDeadline = computed(() => !!model.value && model.value !== props.initial?.id);
+const showDeadline = computed(() => !props.useStoredDeadline && !!model.value && model.value !== props.initial?.id);
 const endpoint = computed(
   () => '/api/meters?state=uninstalled&utilityId=' + (props.utilityId ?? 0),
 );
@@ -23,7 +23,7 @@ async function selectMeter(id: number | null) {
   deadline.value = '';
   loadError.value = '';
 
-  if (!id || id === props.initial?.id) return;
+  if (!id || !showDeadline.value) return;
 
   try {
     const meter = await api<Meter>('/api/meters/' + id);

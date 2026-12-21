@@ -87,6 +87,7 @@ export interface DataTableProps<T extends TableRecord> {
   serverSorting?: boolean;
   deleteEndpoint?: string;
   deleteAllowed?: (row: T) => boolean;
+  restoreEndpoint?: (row: T) => string | undefined;
   showRowMenu?: boolean;
   rowMenu?: (row: T) => readonly TableRowAction[];
   rowMenuLabel?: string;

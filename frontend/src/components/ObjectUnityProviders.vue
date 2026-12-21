@@ -6,7 +6,7 @@ import Badge from './ui/Badge.vue';
 import EntityPreviewBadge from './ui/EntityPreviewBadge.vue';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { onBeforeRouteLeave } from 'vue-router';
-import { IconPencilPlus, IconTrash } from '@tabler/icons-vue';
+import { IconPencilPlus, IconPlug, IconTrash } from '@tabler/icons-vue';
 import { presentObjectUtilityRow } from '../use/objectUtilities';
 import type { ObjectUtilityData, ObjectUtilityRow } from '../types/components/ObjectUtilities';
 import type { Meter } from '../types/models/Meter';
@@ -14,6 +14,7 @@ import type { FormState } from '../types/components/FormState';
 import DataTable from './ui/DataTable.vue';
 import DataTableFilters from './ui/DataTableFilters.vue';
 import DeleteConfirmModal from './ui/DeleteConfirmModal.vue';
+import MeterAttachModal from './MeterAttachModal.vue';
 import MeterReadingCreateModal from './MeterReadingCreateModal.vue';
 import ReferenceSelect from './ui/ReferenceSelect.vue';
 import SelectInput from './ui/SelectInput.vue';
@@ -43,12 +44,23 @@ const statusOptions: SelectOption[] = [
 ];
 const page = ref(1);
 const { sortQuery, changeSort } = useServerTableSort(() => void load(1));
-const rows = computed(() => items.value.map((row) => presentObjectUtilityRow(row, settings.meterReadingsEnabled)));
+const showDeleted = ref(false);
+const rows = computed(() => items.value.map((row) => ({
+  ...presentObjectUtilityRow(row, settings.meterReadingsEnabled),
+  isDeleted: row.contract?.isDeleted,
+})));
 const filtered = computed(
   () => !!(providerId.value || unityId.value || status.value !== 'all' || withMeters.value),
 );
 const readingMeter = ref<Meter | null>(null);
 const readingModal = ref<Pick<FormState, 'saving'> | null>(null);
+const meterTarget = ref<{
+  objectId: number;
+  utilityId: number;
+  contractId?: number;
+  objectUnityProviderId: number | null;
+}>();
+const installingMeter = ref(false);
 const contractToDelete = ref<ObjectUtilityRow['contract']>(null);
 const deleting = ref(false);
 const deleteError = ref('');
@@ -59,6 +71,9 @@ const deleteItemName = computed(() => {
     ? contract.unityProvider.name + ' · № ' + contract.contractNum
     : contract?.unityProvider.name;
 });
+const deleteMessage = computed(() => contractToDelete.value?.meters.length
+  ? 'Договор будет помечен удалённым, а его счётчики будут сняты с объекта. Показания и поверки сохранятся.'
+  : 'Договор поставщика будет помечен удалённым. Данные сохранятся.');
 const createRoute = computed(() =>
   fromTable({
     path: '/unity-provider-contracts/new',
@@ -78,6 +93,8 @@ const columns: TableColumn<ObjectUtilityRow>[] = [
 ];
 
 function rowMenu(row: ObjectUtilityRow): TableRowAction[] {
+  if (row.contract?.isDeleted) return [];
+
   const actions: TableRowAction[] = (auth.canEditMeterReadings ? row.meters : []).map((meter) => ({
     value: 'reading-' + meter.id,
     label: 'Внести показания',
@@ -87,9 +104,28 @@ function rowMenu(row: ObjectUtilityRow): TableRowAction[] {
     run: () => { readingMeter.value = meter; },
   }));
 
-  const { contract } = row;
+  const { contract, unity, objectUnityProviderId } = row;
 
-  if (auth.canManageRentalRegistry && contract && !contract.isDeleted) {
+  if (auth.canInstallMeters) {
+    actions.unshift({
+      value: 'attach-meter',
+      label: 'Добавить счетчик',
+      icon: IconPlug,
+      disabled: installingMeter.value || !unity?.useMeter || (!contract && !objectUnityProviderId),
+      run: () => {
+        if (unity?.useMeter) {
+          meterTarget.value = {
+            objectId: props.objectId,
+            utilityId: unity.id,
+            contractId: contract?.id,
+            objectUnityProviderId,
+          };
+        }
+      },
+    });
+  }
+
+  if (auth.canManageRentalRegistry && contract) {
     actions.push({
       value: 'delete-contract',
       label: 'Удалить',
@@ -104,6 +140,10 @@ function rowMenu(row: ObjectUtilityRow): TableRowAction[] {
   }
 
   return actions;
+}
+
+function restoreEndpoint(row: ObjectUtilityRow) {
+  return row.contract ? '/api/unity-provider-contracts/' + row.contract.id + '/restore' : undefined;
 }
 
 function rowRoute(row: ObjectUtilityRow) {
@@ -132,6 +172,31 @@ function resetFilters() {
   unityId.value = null;
   status.value = 'all';
   withMeters.value = false;
+}
+
+async function attachMeter(meterId: number) {
+  const target = meterTarget.value;
+
+  if (!target) return;
+
+  if (target.contractId) {
+    await api('/api/unity-provider-contracts/' + target.contractId + '/meters', {
+      method: 'POST',
+      body: JSON.stringify({ meterId }),
+    });
+  } else {
+    await api('/api/meters/' + meterId + '/installation', {
+      method: 'PUT',
+      body: JSON.stringify({
+        objectId: target.objectId,
+        objectUnityProviderId: target.objectUnityProviderId,
+        utilityId: target.utilityId,
+        requireUninstalled: true,
+      }),
+    });
+  }
+
+  await load();
 }
 
 async function readingCreated() {
@@ -174,6 +239,7 @@ async function load(nextPage = page.value) {
       ...(unityId.value ? { unityId: String(unityId.value) } : {}),
       status: status.value,
       withMeters: withMeters.value ? '1' : '0',
+      ...(auth.isAdmin && showDeleted.value ? { showDeleted: '1' } : {}),
     });
     const result = await api<RegistryList<ObjectUtilityData>>(
       '/api/objects/' + props.objectId + '/unity-providers/table?' + params,
@@ -202,7 +268,7 @@ async function load(nextPage = page.value) {
 
 watch([providerId, unityId, status, withMeters, () => props.objectId], () => void load(1));
 onBeforeUnmount(() => controller?.abort());
-onBeforeRouteLeave(() => !auth.user || (!readingModal.value?.saving && !deleting.value));
+onBeforeRouteLeave(() => !auth.user || (!readingModal.value?.saving && !deleting.value && !installingMeter.value));
 onMounted(() => void load());
 
 const createAction = computed<TableCreateAction | undefined>(() => auth.canManageRentalRegistry ? {
@@ -229,6 +295,10 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canManag
       :rows="rows"
       :columns="columns"
       :row-menu="rowMenu"
+      v-model:show-deleted="showDeleted"
+      :restore-endpoint="restoreEndpoint"
+      @visibility-changed="load(1)"
+      @restored="load()"
       caption="Поставщики и счетчики"
       :row-route="rowRoute"
       :loading="loading"
@@ -396,11 +466,19 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canManag
   <DeleteConfirmModal
     v-if="contractToDelete"
     :item-name="deleteItemName"
-    message="Договор поставщика будет помечен удалённым. Данные сохранятся."
+    :message="deleteMessage"
     :busy="deleting"
     :error="deleteError"
     @cancel="contractToDelete = null"
     @confirm="deleteContract"
+  />
+  <MeterAttachModal
+    v-if="meterTarget"
+    id="object-utility-add-meter"
+    :utility-id="meterTarget.utilityId"
+    :install="attachMeter"
+    @close="meterTarget = undefined"
+    @busy="installingMeter = $event"
   />
   <MeterReadingCreateModal
     v-if="auth.canEditMeterReadings && readingMeter"

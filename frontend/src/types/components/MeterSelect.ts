@@ -9,4 +9,5 @@ export interface MeterSelectProps {
   disabled?: boolean;
   error?: string;
   deadlineError?: string;
+  useStoredDeadline?: boolean;
 }

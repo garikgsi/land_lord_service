@@ -33,6 +33,7 @@ final readonly class UnityProviderContractService
         private MeterService $meters,
         private MeterInstallationService $installations,
         private ObjectUnityProviderService $providers,
+        private UnityService $unities,
         private EntityColorService $colors,
         private RoleCalendarService $calendar,
     ) {
@@ -75,7 +76,7 @@ final readonly class UnityProviderContractService
             'isSuspended' => $contract->isSuspended(), 'status' => $status,
             'object' => ['id' => $contract->getObject()->getId(), 'name' => $contract->getObject()->getName(), 'color' => $objectColor],
             'unityProvider' => ['id' => $contract->getUnityProvider()->getId(), 'name' => $contract->getUnityProvider()->getName()],
-            'unities' => array_map(static fn (Unity $unity): array => ['id' => $unity->getId(), 'name' => $unity->getName()], $unities),
+            'unities' => array_map($this->unities->present(...), $unities),
             'meterId' => $installed[0]['id'] ?? null,
             'meters' => $installed,
         ];
@@ -177,7 +178,7 @@ final readonly class UnityProviderContractService
             $contextChanged = $record->getObject() !== $object || $record->getUnityProvider() !== $provider
                 || ($contract && !$record->getUnities()->contains($unities[0]));
             $attachmentChanged = $legacyMeterField && $selected !== (reset($current) ?: null);
-            if (!$canInstall && ($attachmentChanged || (null !== $selected && null !== $input->nextVerificationDate) || ($contextChanged && [] !== $current))) {
+            if (!$canInstall && ($attachmentChanged || ($contextChanged && [] !== $current))) {
                 throw new AccessDeniedHttpException();
             }
             if ($attachmentChanged && count($current) > 1) {
@@ -195,13 +196,12 @@ final readonly class UnityProviderContractService
             if ($attachmentChanged && [] !== $current) {
                 $this->detach($record, reset($current));
             }
-            if ($attachmentChanged || $contextChanged || (null !== $selected && null !== $input->nextVerificationDate)) {
+            if ($attachmentChanged || $contextChanged) {
                 foreach ($target as $meter) {
                     $this->installations->save($meter, new MeterInstallationInput(
                         objectId: $object->getId(),
                         objectUnityProviderId: $link->getId(),
                         requireUninstalled: !in_array($meter, $current, true),
-                        nextVerificationDate: $meter === $selected ? $input->nextVerificationDate : null,
                     ));
                     $record->addMeter($meter);
                 }
@@ -242,7 +242,6 @@ final readonly class UnityProviderContractService
                 objectId: $contract->getObject()->getId(),
                 objectUnityProviderId: $link->getId(),
                 requireUninstalled: true,
-                nextVerificationDate: $input->nextVerificationDate,
             ));
             $contract->addMeter($meter);
 
@@ -294,9 +293,24 @@ final readonly class UnityProviderContractService
     public function remove(UnityProviderContract $record): void
     {
         $this->em->wrapInTransaction(function () use ($record): void {
+            // Meter assignment locks meters before the contract.
+            $lockedMeters = $record->getMeters()->toArray();
+            usort($lockedMeters, static fn (Meter $a, Meter $b): int => $a->getId() <=> $b->getId());
+            foreach ($lockedMeters as $meter) {
+                $this->em->refresh($meter, LockMode::PESSIMISTIC_WRITE);
+            }
             $this->em->refresh($record, LockMode::PESSIMISTIC_WRITE);
+            if ($record->isDeleted()) {
+                return;
+            }
+
+            foreach ($record->getMeters()->toArray() as $meter) {
+                if (!in_array($meter, $lockedMeters, true)) {
+                    throw new ConflictHttpException('Список счётчиков договора изменился. Обновите страницу и повторите удаление.');
+                }
+                $this->detach($record, $meter);
+            }
             $record->markDeleted();
-            $this->em->flush();
         });
     }
 }

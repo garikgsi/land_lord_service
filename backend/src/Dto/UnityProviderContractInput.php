@@ -27,9 +27,6 @@ final readonly class UnityProviderContractInput
         public array $unityIds = [],
         #[Assert\Positive]
         public ?int $meterId = null,
-        #[Assert\NotBlank(allowNull: true)]
-        #[Assert\Date]
-        public ?string $nextVerificationDate = null,
     ) {
     }
 

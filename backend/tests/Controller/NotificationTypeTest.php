@@ -249,6 +249,57 @@ final class NotificationTypeTest extends WebTestCase
         }
     }
 
+    public function testOnlyAdminCanShowAndRestoreDeletedContractsInTheObjectUtilityTable(): void
+    {
+        $body = $this->supplierData();
+        $lawyer = $this->user(['ROLE_LAWYER']);
+        $admin = $this->user(['ROLE_ADMIN']);
+        self::assertSame(201, $this->call('POST', '/api/unity-provider-contracts', $lawyer, $body));
+        $contract = json_decode($this->client->getResponse()->getContent(), true, flags: JSON_THROW_ON_ERROR);
+        $contractPath = '/api/unity-provider-contracts/'.$contract['id'];
+        $unity = $this->em->find(Unity::class, $body['unityIds'][0]);
+        $meters = [];
+        for ($index = 0; $index < 2; ++$index) {
+            $meter = new Meter($unity, new \DateTimeImmutable('2020-01-01'), 0, new \DateTimeImmutable('2027-01-01'));
+            $this->em->persist($meter);
+            $meters[] = $meter;
+        }
+        $this->em->flush();
+        foreach ($meters as $meter) {
+            self::assertSame(200, $this->call('POST', $contractPath.'/meters', $admin, ['meterId' => $meter->getId()]));
+        }
+        $installed = json_decode($this->client->getResponse()->getContent(), true, flags: JSON_THROW_ON_ERROR);
+        self::assertCount(2, $installed['meters']);
+
+        self::assertSame(204, $this->call('DELETE', $contractPath, $lawyer));
+        foreach ($meters as $meter) {
+            self::assertSame(200, $this->call('GET', '/api/meters/'.$meter->getId(), $admin));
+            $saved = json_decode($this->client->getResponse()->getContent(), true, flags: JSON_THROW_ON_ERROR);
+            self::assertNull($saved['installation']);
+        }
+        $path = '/api/objects/'.$body['objectId'].'/unity-providers/table';
+
+        self::assertSame(200, $this->call('GET', $path, $admin));
+        $working = json_decode($this->client->getResponse()->getContent(), true, flags: JSON_THROW_ON_ERROR);
+        self::assertSame([], $working['items']);
+
+        self::assertSame(403, $this->call('GET', $path.'?showDeleted=1', $lawyer));
+        self::assertSame(200, $this->call('GET', $path.'?showDeleted=1', $admin));
+        $withDeleted = json_decode($this->client->getResponse()->getContent(), true, flags: JSON_THROW_ON_ERROR);
+        self::assertCount(1, $withDeleted['items']);
+        $contracts = array_column(array_filter(array_column($withDeleted['items'], 'contract')), null, 'id');
+        self::assertTrue($contracts[$contract['id']]['isDeleted']);
+
+        self::assertSame(204, $this->call('POST', $contractPath.'/restore', $admin));
+        self::assertSame(200, $this->call('GET', $path, $admin));
+        $working = json_decode($this->client->getResponse()->getContent(), true, flags: JSON_THROW_ON_ERROR);
+        $contracts = array_column(array_filter(array_column($working['items'], 'contract')), null, 'id');
+        self::assertArrayHasKey($contract['id'], $contracts);
+        self::assertArrayNotHasKey('isDeleted', $contracts[$contract['id']]);
+        self::assertSame([], $contracts[$contract['id']]['meters']);
+        self::assertNull($contracts[$contract['id']]['meterId']);
+    }
+
     public function testSupplierMeterSelectionIsExplicitAndRemovalPreservesHistory(): void
     {
         $body = $this->supplierData();
@@ -256,8 +307,11 @@ final class NotificationTypeTest extends WebTestCase
         $this->em->persist($meter);
         $this->em->flush();
         $admin = $this->user(['ROLE_ADMIN']);
-        $this->call('POST', '/api/unity-provider-contracts', $admin, [...$body, 'meterId' => $meter->getId()]);
+        self::assertSame(201, $this->call('POST', '/api/unity-provider-contracts', $admin, [
+            ...$body, 'meterId' => $meter->getId(), 'nextVerificationDate' => '2099-01-01',
+        ]));
         $first = json_decode($this->client->getResponse()->getContent(), true, flags: JSON_THROW_ON_ERROR);
+        self::assertSame('2027-01-01', $first['meters'][0]['nextVerificationDate']);
         $this->call('PUT', '/api/unity-provider-contracts/'.$first['id'], $admin, [...$body, 'meterId' => null]);
         $second = json_decode($this->client->getResponse()->getContent(), true, flags: JSON_THROW_ON_ERROR);
         $oldMeter = $this->em->getConnection()->fetchOne('SELECT meter_id FROM unity_provider_contracts_history WHERE id = ? ORDER BY valid_to ASC LIMIT 1', [$first['id']]);
@@ -285,7 +339,11 @@ final class NotificationTypeTest extends WebTestCase
         $created = json_decode($this->client->getResponse()->getContent(), true, flags: JSON_THROW_ON_ERROR);
         $contract = '/api/unity-provider-contracts/'.$created['id'];
         self::assertSame(200, $this->call('POST', $contract.'/meters', $admin, ['meterId' => $first->getId()]));
-        self::assertSame(200, $this->call('POST', $contract.'/meters', $technician, ['meterId' => $second->getId()]));
+        self::assertSame(200, $this->call('POST', $contract.'/meters', $technician, [
+            'meterId' => $second->getId(), 'nextVerificationDate' => '2099-01-01',
+        ]));
+        $attached = json_decode($this->client->getResponse()->getContent(), true, flags: JSON_THROW_ON_ERROR);
+        self::assertSame(['2027-01-01', '2027-01-01'], array_column($attached['meters'], 'nextVerificationDate'));
         self::assertSame(200, $this->call('PUT', $contract, $lawyer, [...$body, 'contractNum' => 'Updated']));
         $updated = json_decode($this->client->getResponse()->getContent(), true, flags: JSON_THROW_ON_ERROR);
         self::assertSame([$first->getId(), $second->getId()], array_column($updated['meters'], 'id'));

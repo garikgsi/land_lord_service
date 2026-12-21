@@ -20,5 +20,5 @@ export default async function useTablerDatepicker() {
 
   await calendarReady;
 
-  return (await import('@tabler/core')).Datepicker;
+  return import('@tabler/core');
 }

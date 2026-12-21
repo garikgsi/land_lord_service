@@ -1,11 +1,11 @@
-import type { UnityProvider } from '../models/Unity';
-import type { NamedRecord } from '../models/NamedRecord';
+import type { Unity, UnityProvider } from '../models/Unity';
 import type { Meter } from '../models/Meter';
 import type { UnityProviderContract } from '../models/UnityProviderContract';
 
 export interface ObjectUtilityData {
   id: string;
-  unity: NamedRecord | null;
+  objectUnityProviderId: number | null;
+  unity: Unity | null;
   unityProvider: UnityProvider;
   meters: Meter[];
   contract: UnityProviderContract | null;

@@ -23,6 +23,7 @@ final class ObjectUtilityTableTest extends TestCase
         ], []);
 
         self::assertSame(['provider-10'], array_column($rows, 'id'));
+        self::assertSame(10, $rows[0]['objectUnityProviderId']);
         self::assertSame([], $rows[0]['meters']);
     }
 
@@ -55,6 +56,35 @@ final class ObjectUtilityTableTest extends TestCase
         ));
     }
 
+    public function testOnlyDeletedContractsHideAnEmptySupplierRow(): void
+    {
+        $heat = ['id' => 11, 'unityProvider' => self::SUPPLIER, 'unity' => self::HEAT];
+        $deleted = ['id' => 9, 'meters' => [], 'unityProvider' => self::SUPPLIER, 'unities' => [self::WATER], 'isDeleted' => true];
+
+        $rows = ObjectUtilityTable::assemble([self::PROVIDER, $heat], [], [$deleted]);
+
+        self::assertSame(['provider-11', 'provider-10-contract-9'], array_column($rows, 'id'));
+
+        $working = ObjectUtilityTable::assemble([self::PROVIDER, $heat], [], [$deleted], showDeleted: false);
+
+        self::assertSame(['provider-11'], array_column($working, 'id'));
+    }
+
+    public function testDeletedContractsDoNotChangeTheWorkingRows(): void
+    {
+        $meters = [
+            ['id' => 1, 'installation' => ['type' => 'object', 'provider' => self::PROVIDER]],
+        ];
+        $deleted = ['id' => 9, 'meters' => [['id' => 1]], 'unityProvider' => self::SUPPLIER, 'unities' => [self::WATER], 'isDeleted' => true];
+        $rows = ObjectUtilityTable::assemble([self::PROVIDER], $meters, [$deleted]);
+
+        self::assertSame(['provider-10', 'provider-10-contract-9'], array_column($rows, 'id'));
+        self::assertNull($rows[0]['contract']);
+        self::assertSame($meters, $rows[0]['meters']);
+        self::assertSame($deleted, $rows[1]['contract']);
+        self::assertSame($meters, $rows[1]['meters']);
+    }
+
     public function testAContractWithoutCommunicationsOrAssociationRemainsVisible(): void
     {
         $rows = ObjectUtilityTable::assemble([], [], [
@@ -62,5 +92,6 @@ final class ObjectUtilityTableTest extends TestCase
         ]);
 
         self::assertSame([null, 3, 12], [$rows[0]['unity'], $rows[0]['unityProvider']['id'], $rows[0]['contract']['id']]);
+        self::assertNull($rows[0]['objectUnityProviderId']);
     }
 }
