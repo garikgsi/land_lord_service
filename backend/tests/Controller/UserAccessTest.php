@@ -274,6 +274,77 @@ final class UserAccessTest extends WebTestCase
         self::assertSame([404, 200], [$status, $this->client->getResponse()->getStatusCode()]);
     }
 
+    public function testChangeOwnPasswordVerifiesTheOldPasswordAndRevokesSessions(): void
+    {
+        $email = 'change-password@test.example';
+        $user = $this->user($email, ['ROLE_ACCOUNTANT']);
+        $other = $this->user('other@test.example', []);
+        $otherToken = $this->login($other->getEmail());
+        $previousToken = $this->login($email);
+        $browser = ['HTTPS' => 'on', 'HTTP_X_BROWSER_SESSION' => '1', 'HTTP_SEC_FETCH_SITE' => 'same-origin'];
+        $this->client->jsonRequest('POST', '/api/auth/login', ['email' => $email, 'password' => self::PASSWORD], $browser);
+        self::assertResponseIsSuccessful();
+        $token = $this->body()['accessToken'];
+        $plain = bin2hex(random_bytes(32));
+        $this->em()->persist(new PasswordReset($this->em()->find(User::class, $user->getId()), $plain, new \DateTimeImmutable('+1 hour')));
+        $this->em()->flush();
+
+        $newPassword = 'changed-password-123';
+        $path = '/api/auth/change-password';
+        $payload = ['currentPassword' => self::PASSWORD, 'newPassword' => $newPassword, 'confirmPassword' => $newPassword];
+
+        $this->call('POST', $path, $payload);
+        self::assertResponseStatusCodeSame(401);
+        $this->call('POST', $path, [...$payload, 'confirmPassword' => 'different-password'], $token);
+        self::assertResponseStatusCodeSame(422);
+        self::assertSame('Пароли не совпадают.', $this->body()['errors']['confirmPassword']);
+        $this->call('POST', $path, [...$payload, 'newPassword' => 'short', 'confirmPassword' => 'short'], $token);
+        self::assertResponseStatusCodeSame(422);
+        self::assertArrayHasKey('newPassword', $this->body()['errors']);
+        $this->call('POST', $path, [...$payload, 'currentPassword' => 'wrong-password'], $token);
+        self::assertResponseStatusCodeSame(422);
+        self::assertSame('Текущий пароль указан неверно.', $this->body()['errors']['currentPassword']);
+        $this->call('GET', '/api/auth/me', null, $token);
+        self::assertResponseIsSuccessful();
+
+        $this->client->jsonRequest('POST', $path, $payload, [...$browser, 'HTTP_AUTHORIZATION' => 'Bearer '.$token]);
+        self::assertResponseStatusCodeSame(204);
+        self::assertCount(1, $this->client->getResponse()->headers->getCookies());
+        self::assertTrue($this->client->getResponse()->headers->getCookies()[0]->isCleared());
+        $this->client->request('GET', '/api/auth/session', server: $browser);
+        self::assertResponseStatusCodeSame(401);
+        foreach ([$token, $previousToken] as $revoked) {
+            $this->call('GET', '/api/auth/me', null, $revoked);
+            self::assertResponseStatusCodeSame(401);
+        }
+        $this->call('GET', '/api/auth/me', null, $otherToken);
+        self::assertResponseIsSuccessful();
+        $this->call('POST', '/api/auth/login', ['email' => $email, 'password' => self::PASSWORD]);
+        self::assertResponseStatusCodeSame(401);
+        $this->call('POST', '/api/auth/login', ['email' => $email, 'password' => $newPassword]);
+        self::assertResponseIsSuccessful();
+        $this->call('POST', '/api/auth/reset-password', ['token' => $plain, 'password' => self::PASSWORD]);
+        self::assertResponseStatusCodeSame(400);
+    }
+
+    public function testChangeOwnPasswordLimitsRepeatedIncorrectPasswords(): void
+    {
+        $email = 'change-password-limit@test.example';
+        $this->user($email, []);
+        $token = $this->login($email);
+        $payload = ['currentPassword' => 'wrong-password', 'newPassword' => 'changed-password-123', 'confirmPassword' => 'changed-password-123'];
+
+        for ($attempt = 0; $attempt < 5; ++$attempt) {
+            $this->call('POST', '/api/auth/change-password', $payload, $token);
+            self::assertResponseStatusCodeSame(422);
+        }
+        $this->call('POST', '/api/auth/change-password', [...$payload, 'currentPassword' => self::PASSWORD], $token);
+        self::assertResponseStatusCodeSame(429);
+        self::assertGreaterThan(0, (int) $this->client->getResponse()->headers->get('Retry-After'));
+        $this->call('GET', '/api/auth/me', null, $token);
+        self::assertResponseIsSuccessful();
+    }
+
     public function testPasswordResetIsSingleUseAndRevokesAllSessions(): void
     {
         $user = $this->user('reset@test.example', []);

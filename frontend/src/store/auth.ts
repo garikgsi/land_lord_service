@@ -163,6 +163,23 @@ export const useAuthStore = defineStore('auth', () => {
     saveSession(session);
   }
 
+  async function changePassword(currentPassword: string, newPassword: string, confirmPassword: string) {
+    const version = sessionVersion;
+
+    await api('/api/auth/change-password', {
+      ...browserOptions,
+      method: 'POST',
+      body: JSON.stringify({ currentPassword, newPassword, confirmPassword }),
+    });
+
+    if (version !== sessionVersion) return false;
+
+    updateSignOutMarker(true);
+    clear();
+
+    return true;
+  }
+
   async function logout() {
     try {
       if (token) await api('/api/auth/logout', { ...browserOptions, method: 'POST' });
@@ -184,6 +201,7 @@ export const useAuthStore = defineStore('auth', () => {
     canInstallMeters,
     initialize,
     login,
+    changePassword,
     logout,
     clear,
   };

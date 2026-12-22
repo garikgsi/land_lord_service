@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { ref } from 'vue';
+import ChangePasswordModal from '../components/ChangePasswordModal.vue';
 import Badge from '../components/ui/Badge.vue';
 import { RouterLink } from 'vue-router';
 import { useAuthStore } from '../store/auth';
@@ -7,6 +9,7 @@ import UserAvatar from '../components/UserAvatar.vue';
 
 const auth = useAuthStore();
 const roles = useRolesStore();
+const passwordModalOpen = ref(false);
 </script>
 
 <template>
@@ -77,19 +80,32 @@ const roles = useRolesStore();
           </span>
         </dd>
       </dl>
-      <RouterLink
-        v-if="auth.isAdmin"
-        :to="'/admin/users/' + auth.user.id"
-        class="btn btn-primary mt-3"
-      >
-        Изменить свой профиль
-      </RouterLink>
       <p
-        v-else
+        v-if="!auth.isAdmin"
         class="text-secondary mt-3 mb-0"
       >
-        Для изменения данных обратитесь к администратору системы.
+        Для изменения данных профиля обратитесь к администратору системы.
       </p>
+      <div class="d-flex flex-wrap gap-2 mt-3">
+        <RouterLink
+          v-if="auth.isAdmin"
+          :to="'/admin/users/' + auth.user.id"
+          class="btn btn-primary"
+        >
+          Изменить свой профиль
+        </RouterLink>
+        <button
+          type="button"
+          class="btn btn-outline-primary"
+          @click="passwordModalOpen = true"
+        >
+          Изменить свой пароль
+        </button>
+      </div>
+      <ChangePasswordModal
+        v-if="passwordModalOpen"
+        @close="passwordModalOpen = false"
+      />
     </div>
   </section>
 </template>

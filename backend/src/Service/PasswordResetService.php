@@ -6,11 +6,13 @@ namespace App\Service;
 
 use App\Entity\PasswordReset;
 use App\Entity\User;
+use App\Exception\InputException;
 use App\Repository\UserRepository;
 use Doctrine\DBAL\LockMode;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bridge\Twig\Mime\TemplatedEmail;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
+use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 use Symfony\Component\HttpKernel\Exception\BadRequestHttpException;
 use Symfony\Component\HttpKernel\Exception\ServiceUnavailableHttpException;
 use Symfony\Component\Mailer\Exception\TransportExceptionInterface;
@@ -71,22 +73,47 @@ final readonly class PasswordResetService
     public function complete(#[\SensitiveParameter] string $token, #[\SensitiveParameter] string $password): void
     {
         $this->em->wrapInTransaction(function () use ($token, $password): void {
-            $reset = $this->em->createQuery('SELECT r, u FROM App\Entity\PasswordReset r JOIN r.user u WHERE r.tokenHash = :hash')
-                ->setParameter('hash', hash('sha256', $token))
-                ->setLockMode(LockMode::PESSIMISTIC_WRITE)
-                ->getOneOrNullResult();
-            if (!$reset instanceof PasswordReset || $reset->isExpired() || ($reset->getUser()->isBlocked() || !$reset->getUser()->isActive())) {
+            $hash = hash('sha256', $token);
+            $resets = $this->em->getRepository(PasswordReset::class);
+            $reset = $resets->findOneBy(['tokenHash' => $hash]);
+            if (null === $reset) {
                 throw new BadRequestHttpException('Ссылка недействительна или срок её действия истёк.');
             }
-            $this->changePassword($reset->getUser(), $password);
+
+            // Serialize reset and password change on the same user row.
+            $user = $reset->getUser();
+            $this->em->refresh($user, LockMode::PESSIMISTIC_WRITE);
+            $reset = $resets->findOneBy(['tokenHash' => $hash]);
+            if (null === $reset || $reset->isExpired() || $user->isBlocked() || !$user->isActive()) {
+                throw new BadRequestHttpException('Ссылка недействительна или срок её действия истёк.');
+            }
+            $this->savePassword($user, $password);
         });
     }
 
-    public function changePassword(User $user, #[\SensitiveParameter] string $password): void
+    public function changeOwnPassword(
+        User $user,
+        #[\SensitiveParameter]
+        string $currentPassword,
+        #[\SensitiveParameter]
+        string $newPassword
+    ): void
     {
-        $this->em->wrapInTransaction(function () use ($user, $password): void {
-            $user->setPassword($this->hasher->hashPassword($user, $password));
-            $this->tokens->revokeAll($user);
+        $this->em->wrapInTransaction(function () use ($user, $currentPassword, $newPassword): void {
+            $this->em->refresh($user, LockMode::PESSIMISTIC_WRITE);
+            if ($user->isBlocked() || !$user->isActive()) {
+                throw new AccessDeniedHttpException('Смена пароля недоступна для этой учётной записи.');
+            }
+            if (!$this->hasher->isPasswordValid($user, $currentPassword)) {
+                throw new InputException('currentPassword', 'Текущий пароль указан неверно.');
+            }
+            $this->savePassword($user, $newPassword);
         });
+    }
+
+    private function savePassword(User $user, #[\SensitiveParameter] string $password): void
+    {
+        $user->setPassword($this->hasher->hashPassword($user, $password));
+        $this->tokens->revokeAll($user);
     }
 }

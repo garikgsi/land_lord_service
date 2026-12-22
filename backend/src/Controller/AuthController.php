@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Controller;
 
 use App\Dto\ActivationInput;
+use App\Dto\ChangePasswordInput;
 use App\Dto\ForgotPasswordInput;
 use App\Dto\InvitationTokenInput;
 use App\Dto\ResetPasswordInput;
@@ -15,6 +16,7 @@ use App\Service\PasswordResetService;
 use App\Service\UserInvitationService;
 use App\Service\UserView;
 use Doctrine\ORM\EntityManagerInterface;
+use Nelmio\ApiDocBundle\Attribute\Model;
 use OpenApi\Attributes as OA;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
@@ -114,6 +116,47 @@ final class AuthController extends AbstractController
                 $em->remove($token);
                 $em->flush();
             }
+            $browserSession->clear($request, $response, $plain);
+        }
+
+        return $response;
+    }
+
+    #[Route('/change-password', name: 'api_auth_change_password', methods: ['POST'])]
+    #[OA\Post(description: 'Меняет пароль текущего пользователя после проверки текущего пароля. До пяти попыток в час на пользователя. Успех отзывает прежние сеансы и одноразовые ссылки. Войдите с новым паролем.', summary: 'Изменить свой пароль')]
+    #[OA\RequestBody(required: true, content: new OA\JsonContent(ref: new Model(type: ChangePasswordInput::class)))]
+    #[OA\Response(response: 204, description: 'Пароль изменён')]
+    #[OA\Response(ref: '#/components/responses/BadRequest', response: 400)]
+    #[OA\Response(ref: '#/components/responses/Unauthorized', response: 401)]
+    #[OA\Response(ref: '#/components/responses/Forbidden', response: 403)]
+    #[OA\Response(ref: '#/components/responses/UnsupportedMediaType', response: 415)]
+    #[OA\Response(ref: '#/components/responses/ValidationError', response: 422)]
+    #[OA\Response(ref: '#/components/responses/TooManyRequests', response: 429)]
+    #[OA\Response(ref: '#/components/responses/ServerError', response: 'default')]
+    public function changePassword(
+        #[CurrentUser]
+        User $user,
+        #[MapRequestPayload(acceptFormat: 'json')]
+        #[\SensitiveParameter]
+        ChangePasswordInput $input,
+        Request $request,
+        PasswordResetService $passwords,
+        BrowserSessionCookie $browserSession,
+        #[Autowire(service: 'limiter.password_change')]
+        RateLimiterFactoryInterface $limiter
+    ): Response
+    {
+        $attempts = $limiter->create((string) $user->getId());
+        $limit = $attempts->consume();
+        if (!$limit->isAccepted()) {
+            throw new TooManyRequestsHttpException(max(1, $limit->getRetryAfter()->getTimestamp() - time()), 'Слишком много попыток смены пароля. Повторите позже.');
+        }
+        $passwords->changeOwnPassword($user, $input->currentPassword, $input->newPassword);
+        $attempts->reset();
+
+        $response = new Response(status: Response::HTTP_NO_CONTENT, headers: ['Cache-Control' => 'no-store']);
+        $plain = (new HeaderAccessTokenExtractor())->extractAccessToken($request);
+        if (null !== $plain) {
             $browserSession->clear($request, $response, $plain);
         }
 
