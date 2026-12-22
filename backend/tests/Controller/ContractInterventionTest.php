@@ -371,7 +371,7 @@ final class ContractInterventionTest extends WebTestCase
         );
     }
 
-    public function testObjectContractsKeepUnresolvedExpiredContractsFirstAndIncludeCompletedHistory(): void
+    public function testObjectContractsDefaultToEffectiveEndDescendingWithCompletedHistory(): void
     {
         $expired = $this->contract('2021-02-01', number: 'Unrenewed');
         $indexation = $this->contract('2999-12-31', '2022-03-01', 'Indexation');
@@ -389,11 +389,11 @@ final class ContractInterventionTest extends WebTestCase
         $this->em->persist($user);
         $this->em->persist(new AccessToken($user, $token, new \DateTimeImmutable('+1 hour')));
         $this->em->flush();
-        $this->client->request('GET', '/api/objects/'.$this->object->getId().'/contracts?status=all', server: ['HTTP_AUTHORIZATION' => 'Bearer '.$token]);
+        $this->client->request('GET', '/api/objects/'.$this->object->getId().'/contracts', server: ['HTTP_AUTHORIZATION' => 'Bearer '.$token]);
         $result = json_decode($this->client->getResponse()->getContent(), true, flags: JSON_THROW_ON_ERROR);
 
         self::assertSame(
-            [200, 6, [$expired->getId(), $indexation->getId(), $successor->getId(), $active->getId(), $cancelled->getId(), $previous->getId()], ['2021-02-01', null, null, null, null, null], [null, '2022-03-01', null, null, null, null]],
+            [200, 6, [$successor->getId(), $active->getId(), $indexation->getId(), $previous->getId(), $expired->getId(), $cancelled->getId()], [null, null, null, null, '2021-02-01', null], [null, null, '2022-03-01', null, null, null]],
             [$this->client->getResponse()->getStatusCode(), $result['total'] ?? null, array_column($result['items'] ?? [], 'id'), array_column(array_column($result['items'] ?? [], 'attentionDates'), 'expiry'), array_column(array_column($result['items'] ?? [], 'attentionDates'), 'indexation')]
         );
     }
@@ -408,16 +408,18 @@ final class ContractInterventionTest extends WebTestCase
         $previous = $this->contract($future->format('Y-m-d'), number: 'Previous');
         $previous->setAnnulmentDate($yesterday);
         $currentRenter = new Renter($this->renter->getOwnership(), 'Новый арендатор');
-        $current = new Contract($previous->getSpace(), $currentRenter, $this->object->getLandLord(), $previous->getContractType(), '0', $future, $today, 'Current', '100');
+        $otherType = new ContractType('Other contract type');
+        $current = new Contract($previous->getSpace(), $currentRenter, $this->object->getLandLord(), $otherType, '0', $future->modify('-1 day'), $today, 'Current', '100');
         $upcoming = $this->contract($future->format('Y-m-d'), number: 'Upcoming');
         $upcoming->setContractDate($tomorrow);
-        $this->contract($future->format('Y-m-d'), number: 'Draft', isSigned: false);
+        $draft = $this->contract($future->modify('+1 day')->format('Y-m-d'), number: 'Draft', isSigned: false);
+        $draft->setContractType($otherType);
 
         $user = new User(bin2hex(random_bytes(8)).'@object-contracts.test');
         $user->setRoles(['ROLE_TECHNICIAN']);
         $user->setActive(true);
         $token = bin2hex(random_bytes(32));
-        foreach ([$currentRenter, $current, $user, new AccessToken($user, $token, new \DateTimeImmutable('+1 hour'))] as $entity) {
+        foreach ([$currentRenter, $otherType, $current, $user, new AccessToken($user, $token, new \DateTimeImmutable('+1 hour'))] as $entity) {
             $this->em->persist($entity);
         }
         $this->em->flush();
@@ -425,9 +427,14 @@ final class ContractInterventionTest extends WebTestCase
         $path = '/api/objects/'.$this->object->getId().'/contracts';
         $headers = ['HTTP_AUTHORIZATION' => 'Bearer '.$token];
         foreach ([
-            [[], ['Current']],
+            [[], ['Draft', 'Upcoming', 'Current', 'Previous']],
             [['query' => '  НОВЫЙ  '], ['Current']],
-            [['query' => '654321'], []],
+            [['status' => 'active', 'query' => '654321'], []],
+            [['contractTypeId' => $otherType->getId()], ['Draft', 'Current']],
+            [['status' => 'signing', 'contractTypeId' => $otherType->getId(), 'query' => '654321', 'periodFrom' => $today->format('Y-m-d')], ['Draft']],
+            [['status' => 'active', 'contractTypeId' => $otherType->getId()], ['Current']],
+            [['status' => 'signing', 'contractTypeId' => $previous->getContractType()->getId()], []],
+            [['sort' => 'expiryLabel'], ['Previous', 'Current', 'Upcoming', 'Draft']],
             [['status' => 'finished', 'query' => '654321', 'periodTo' => $yesterday->format('Y-m-d'), 'periodFrom' => $yesterday->format('Y-m-d')], ['Previous']],
             [['status' => 'finished', 'query' => '654321', 'periodFrom' => $today->format('Y-m-d')], []],
             [['status' => 'upcoming', 'periodTo' => $today->format('Y-m-d')], []],
@@ -441,6 +448,9 @@ final class ContractInterventionTest extends WebTestCase
         }
 
         $this->client->request('GET', $path, ['periodFrom' => $tomorrow->format('Y-m-d'), 'periodTo' => $today->format('Y-m-d')], server: $headers);
+        self::assertResponseStatusCodeSame(422);
+
+        $this->client->request('GET', $path, ['contractTypeId' => 0], server: $headers);
         self::assertResponseStatusCodeSame(422);
     }
 
@@ -462,7 +472,7 @@ final class ContractInterventionTest extends WebTestCase
         $empty = $service->forObject($this->object, new ObjectContractListQuery(page: 3, status: 'finished'));
 
         self::assertSame(
-            [23, 20, 'N-1', 'N-20', ['N-21', 'N-22', 'N-23'], 23, []],
+            [23, 20, 'N-23', 'N-4', ['N-3', 'N-2', 'N-1'], 23, []],
             [$first['total'], count($first['items']), $first['items'][0]['contractNum'], $first['items'][19]['contractNum'], array_column($second['items'], 'contractNum'), $empty['total'], $empty['items']]
         );
     }

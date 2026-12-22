@@ -14,6 +14,7 @@ const props = defineProps<{
   period: string;
   to?: RouteLocationRaw;
   withinContract?: boolean;
+  showContractType?: boolean;
 }>();
 const accrualType = computed(() => contractAccrualTypeLabels[props.accrual.accrualType]);
 const title = computed(() => props.withinContract ? accrualType.value : props.accrual.renterName);
@@ -58,6 +59,12 @@ const paymentStatus = computed(() => {
         {{ accrual.contract.contractNum }}
       </EntityPreviewBadge>
     </template>
+    <div
+      v-if="showContractType"
+      class="small text-secondary"
+    >
+      {{ accrual.contractTypeName }}
+    </div>
     <div
       v-if="withinContract && accrual.amount !== null"
       class="d-flex flex-wrap align-items-center gap-1 py-1 small"

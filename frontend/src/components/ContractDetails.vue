@@ -27,7 +27,9 @@ const fields = computed<DetailField[]>(() => {
       entityColor: landLordColor,
     },
     { label: 'Помещение', value: contract.space.name, to: '/spaces/' + contract.space.id, entityColor: landLordColor },
-    { label: 'Площадь', value: contract.space.square.replace('.', ',') + ' м²' },
+    ...(contract.contractType.usesArea
+      ? [{ label: 'Площадь', value: contract.space.square.replace('.', ',') + ' м²' }]
+      : []),
     {
       label: 'Арендодатель',
       value: contract.landLord.name,

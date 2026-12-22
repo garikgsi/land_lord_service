@@ -7,7 +7,7 @@ namespace App\Service;
 use App\Dto\ContractInterventionListQuery;
 use App\Dto\ObjectContractListQuery;
 use App\Entity\LandLord;
-use App\Notification\NotificationKind;
+use App\Notification\ContractNotificationEvent;
 use Doctrine\ORM\EntityManagerInterface;
 
 final readonly class ContractInterventionService
@@ -44,7 +44,7 @@ final readonly class ContractInterventionService
         $records = $connection->fetchAllAssociative($sql, $parameters);
         $items = array_map(static fn (array $record): array => [
             'id' => $record['contract_type'].'-'.$record['contract_id'].'-'.$record['reason'], 'contractId' => (int) $record['contract_id'],
-            'contractType' => $record['contract_type'],
+            'contractType' => $record['contract_type'], 'contractTypeLabel' => $record['contract_type_label'],
             'isSigned' => null === $record['is_signed'] ? null : 1 === (int) $record['is_signed'],
             'contractNum' => $record['contract_num'], 'interventionDate' => $record['intervention_date'],
             'reason' => $record['reason'], 'overdue' => $record['intervention_date'] < $today->format('Y-m-d'),
@@ -117,12 +117,12 @@ final readonly class ContractInterventionService
     {
         $source = $this->source().<<<'SQL'
             , intervention_records AS (
-                SELECT 'rental' AS contract_type, CASE WHEN is_signed THEN 1 ELSE 0 END AS is_signed, contract_id, contract_num, intervention_date, reason,
+                SELECT 'rental' AS contract_type, contract_type_name AS contract_type_label, CASE WHEN is_signed THEN 1 ELSE 0 END AS is_signed, contract_id, contract_num, intervention_date, reason,
                        object_id, object_name, land_lord_id, space_id, space_name, renter_id, renter_name,
                        NULL::integer AS provider_id, NULL::text AS provider_name
                 FROM events WHERE is_signed
                 UNION ALL
-                SELECT 'utility', NULL::integer, c.id, COALESCE(c.contract_num, '—'), c.expiry_date, 'expiry',
+                SELECT 'utility', 'Коммуналка', NULL::integer, c.id, COALESCE(c.contract_num, '—'), c.expiry_date, 'expiry',
                        o.id, o.name, o.land_lord_id, NULL::integer, NULL::text, NULL::integer, NULL::text, p.id, p.name
                 FROM unity_provider_contracts c
                 JOIN objects o ON o.id = c.object_id
@@ -163,6 +163,10 @@ final readonly class ContractInterventionService
             $from .= ' AND (strpos(LOWER(r.name), :renter_query) > 0 OR strpos(r.inn, :renter_query) > 0)';
             $params['renter_query'] = $renterQuery;
         }
+        if (null !== $input->contractTypeId) {
+            $from .= ' AND c.contract_type_id = :contract_type_id';
+            $params['contract_type_id'] = $input->contractTypeId;
+        }
         $end = 'LEAST(c.expiry_date, c.annulment_date)';
         if (null !== $input->periodFrom || null !== $input->periodTo) {
             $from .= ' AND '.$end.' >= c.contract_date';
@@ -176,10 +180,11 @@ final readonly class ContractInterventionService
             $params['period_to'] = $input->periodTo;
         }
         $from .= match ($input->status) {
+            'signing' => ' AND NOT c.is_signed',
             'active' => ' AND c.is_signed AND c.contract_date <= :today AND '.$end.' >= :today',
-            'finished' => ' AND '.$end.' >= c.contract_date AND '.$end.' < :today',
-            'upcoming' => ' AND '.$end.' >= c.contract_date AND c.contract_date > :today',
-            'cancelled' => ' AND '.$end.' < c.contract_date',
+            'finished' => ' AND c.is_signed AND '.$end.' >= c.contract_date AND '.$end.' < :today',
+            'upcoming' => ' AND c.is_signed AND '.$end.' >= c.contract_date AND c.contract_date > :today',
+            'cancelled' => ' AND c.is_signed AND '.$end.' < c.contract_date',
             'all' => '',
         };
         if (in_array($input->status, ['active', 'finished', 'upcoming'], true)) {
@@ -189,10 +194,10 @@ final readonly class ContractInterventionService
         $total = (int) $connection->fetchOne($source.' SELECT COUNT(DISTINCT c.id)'.$from, $params);
         $order = ListSort::sql($input->sort, [
             'objectLabel' => 'MIN(LOWER(o.name))', 'renterLabel' => 'MIN(LOWER(r.name))', 'squareLabel' => 'MIN(s.square)',
-            'paymentLabel' => 'c.monthly_payment', 'expiryLabel' => 'LEAST(c.expiry_date, c.annulment_date)',
+            'paymentLabel' => 'c.monthly_payment', 'expiryLabel' => $end,
             'indexationLabel' => 'MIN(CASE WHEN events.reason = \'indexation\' THEN events.intervention_date END)', 'percentLabel' => 'c.increase_percent',
-            'statusLabel' => 'CASE WHEN NOT c.is_signed THEN 0 WHEN LEAST(c.expiry_date, c.annulment_date) < CURRENT_DATE THEN 1 WHEN c.contract_date > CURRENT_DATE THEN 2 ELSE 3 END',
-        ], 'MIN(events.intervention_date) ASC NULLS LAST, c.id DESC');
+            'statusLabel' => 'CASE WHEN NOT c.is_signed THEN 0 WHEN '.$end.' < c.contract_date THEN 1 WHEN '.$end.' < CURRENT_DATE THEN 2 WHEN c.contract_date > CURRENT_DATE THEN 3 ELSE 4 END',
+        ], $end.' DESC, c.id DESC');
         $ids = $connection->fetchFirstColumn(
             $source.' SELECT c.id'.$from.' GROUP BY c.id ORDER BY '.$order.' LIMIT 20 OFFSET :offset',
             [...$params, 'offset' => ($input->page - 1) * 20],
@@ -209,8 +214,22 @@ final readonly class ContractInterventionService
     public function attentionDates(int $contractId, ?\DateTimeImmutable $today = null): array
     {
         $records = $this->em->getConnection()->fetchAllAssociative(
-            $this->source()." SELECT reason, intervention_date FROM events WHERE contract_id = :id AND EXISTS (SELECT 1 FROM notification_types nt WHERE nt.id = CASE events.reason WHEN 'expiry' THEN CAST(:expiry_type AS INT) ELSE CAST(:indexation_type AS INT) END AND nt.is_active AND events.intervention_date - nt.days <= :today)",
-            ['query' => '%', 'expiry_type' => NotificationKind::ContractExpiry->value, 'indexation_type' => NotificationKind::ContractIndexation->value, 'id' => $contractId, 'today' => ($today ?? new \DateTimeImmutable('today'))->format('Y-m-d')],
+            $this->source().<<<'SQL'
+                SELECT reason, intervention_date FROM events
+                WHERE contract_id = :id AND EXISTS (
+                    SELECT 1 FROM notification_types nt
+                    WHERE (nt.contract_type_id IS NULL OR nt.contract_type_id = events.contract_type_id)
+                      AND nt.event = CASE events.reason WHEN 'expiry' THEN :expiry_type ELSE :indexation_type END
+                      AND nt.is_active AND events.intervention_date - nt.days <= :today
+                )
+                SQL,
+            [
+                'query' => '%',
+                'expiry_type' => ContractNotificationEvent::Expiry->value,
+                'indexation_type' => ContractNotificationEvent::Indexation->value,
+                'id' => $contractId,
+                'today' => ($today ?? new \DateTimeImmutable('today'))->format('Y-m-d'),
+            ],
         );
         $dates = ['expiry' => null, 'indexation' => null];
         foreach ($records as $record) {
@@ -232,8 +251,9 @@ final readonly class ContractInterventionService
                                (c.increase_date + make_interval(months => c.increase_interval_months))::date
                        END AS pending_increase_date,
                        s.id AS space_id, s.name AS space_name, o.id AS object_id, o.name AS object_name, o.land_lord_id,
-                       r.id AS renter_id, r.name AS renter_name
+                       r.id AS renter_id, r.name AS renter_name, c.contract_type_id, type.name AS contract_type_name
                 FROM contracts c
+                JOIN contract_types type ON type.id = c.contract_type_id
                 JOIN spaces s ON s.id = c.space_id
                 JOIN objects o ON o.id = s.object_id
                 JOIN renters r ON r.id = c.renter_id

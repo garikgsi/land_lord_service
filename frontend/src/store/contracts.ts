@@ -11,6 +11,8 @@ export const contractStatusLabels: Record<ContractStatus, string> = {
   cancelled: 'Отменён до начала',
 };
 
+export const contractSigningLabel = 'На подписании';
+
 export const contractStatusColors: Record<ContractStatus, string> = {
   active: 'green',
   upcoming: 'blue',
@@ -28,6 +30,7 @@ export const contractUtilityPaymentLabels = {
   agent: 'Агентский договор',
   variable: 'Переменная часть',
   independent: 'Самостоятельно',
+  not_accrued: 'Не начисляется',
 };
 
 export const contractAccrualTypeLabels = {

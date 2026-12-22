@@ -43,7 +43,7 @@ export function sessionCacheKey(path: string): string | null {
   const [pathname, query = ''] = path.split('?');
 
   if (
-    !/^\/api\/(?:land-lords|ownerships|contract-types|unities|unity-providers|objects|spaces)(?:\/\d+)?$/.test(
+    !/^\/api\/(?:land-lords|ownerships|unities|unity-providers|objects|spaces)(?:\/\d+)?$/.test(
       pathname,
     ) &&
     !/^\/api\/objects\/\d+\/spaces$/.test(pathname)

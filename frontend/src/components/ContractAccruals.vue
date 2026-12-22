@@ -822,6 +822,9 @@ const tableActions = computed<TableAction[]>(() => registry.value ? [
               {{ row.contractNum }}
             </EntityPreviewBadge>
           </template>
+          <div class="small text-secondary">
+            {{ row.contractTypeName }}
+          </div>
           <div class="small text-blue">
             {{ period(row.periodMonth) }}
           </div>
@@ -902,6 +905,14 @@ const tableActions = computed<TableAction[]>(() => registry.value ? [
       >
         {{ row.contractNum }}
       </EntityPreviewBadge>
+      <div v-else-if="column.key === 'renterName'">
+        <div>
+          {{ row.renterName }}
+        </div>
+        <div class="text-secondary">
+          {{ row.contractTypeName }}
+        </div>
+      </div>
       <Badge
         v-else-if="column.key === 'utility'"
         :color="row.utilityBadge.color"
@@ -1035,6 +1046,7 @@ const tableActions = computed<TableAction[]>(() => registry.value ? [
           :period="period(row.periodMonth)"
           :to="listAccrualRoute(row)"
           :within-contract="contract"
+          :show-contract-type="debtReport"
         >
           <template #actions>
             <ActionMenu
@@ -1065,7 +1077,15 @@ const tableActions = computed<TableAction[]>(() => registry.value ? [
       />
     </template>
     <template #cell="{ row, column }">
-      <template v-if="column.key === 'amount'">
+      <div v-if="column.key === 'renterName' && debtReport">
+        <div>
+          {{ row.renterName }}
+        </div>
+        <div class="text-secondary">
+          {{ row.contractTypeName }}
+        </div>
+      </div>
+      <template v-else-if="column.key === 'amount'">
         <template v-if="row.utility">
           <Badge
             v-if="row.utility.status === 'cancelled'"

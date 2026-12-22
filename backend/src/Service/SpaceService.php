@@ -19,7 +19,7 @@ final readonly class SpaceService
 
     public function create(RentalObject $object, Renter $renter, string $square, string $name): Space
     {
-        $space = new Space($object, '' === trim($name) ? $square.' кв.м '.$renter->getName() : trim($name), $square);
+        $space = new Space($object, '' === trim($name) ? $this->defaultName($renter, $square) : trim($name), $square);
         $this->em->persist($space);
 
         return $space;
@@ -27,10 +27,10 @@ final readonly class SpaceService
 
     public function reviseForDraft(Space $space, int $contractId, RentalObject $object, string $square, Renter $oldRenter, Renter $renter): Space
     {
-        $name = $space->getName() === $space->getSquare().' кв.м '.$oldRenter->getName()
-            ? $square.' кв.м '.$renter->getName() : $space->getName();
+        $name = $space->getName() === $this->defaultName($oldRenter, $space->getSquare())
+            ? $this->defaultName($renter, $square) : $space->getName();
         $shared = (bool) $this->em->getConnection()->fetchOne(
-            'SELECT EXISTS (SELECT 1 FROM contracts WHERE NOT is_deleted AND space_id = ? AND id <> ?)',
+            'SELECT EXISTS (SELECT 1 FROM contracts WHERE space_id = ? AND id <> ?)',
             [$space->getId(), $contractId],
         );
         if ($shared) {
@@ -41,6 +41,11 @@ final readonly class SpaceService
         $space->setName($name);
 
         return $space;
+    }
+
+    private function defaultName(Renter $renter, string $square): string
+    {
+        return ('0' === $square ? '' : $square.' кв.м ').$renter->getName();
     }
 
     public function resize(Space $space, string $square): void
@@ -58,7 +63,7 @@ final readonly class SpaceService
     public function area(RentalObject $object, ?int $exceptContractId = null): array
     {
         $area = $this->em->getConnection()->fetchAssociative(
-            'SELECT COALESCE(SUM(s.square), 0)::text AS occupied, (?::numeric - COALESCE(SUM(s.square), 0))::text AS available FROM spaces s WHERE NOT s.is_deleted AND s.object_id = ? AND EXISTS (SELECT 1 FROM contracts c WHERE NOT c.is_deleted AND c.space_id = s.id AND (?::int IS NULL OR c.id <> ?::int) AND LEAST(c.expiry_date, c.annulment_date) >= CURRENT_DATE AND LEAST(c.expiry_date, c.annulment_date) >= c.contract_date)',
+            'SELECT COALESCE(SUM(s.square), 0)::text AS occupied, (?::numeric - COALESCE(SUM(s.square), 0))::text AS available FROM spaces s WHERE NOT s.is_deleted AND s.object_id = ? AND EXISTS (SELECT 1 FROM contracts c JOIN contract_types t ON t.id = c.contract_type_id WHERE t.uses_area AND NOT c.is_deleted AND c.space_id = s.id AND (?::int IS NULL OR c.id <> ?::int) AND LEAST(c.expiry_date, c.annulment_date) >= CURRENT_DATE AND LEAST(c.expiry_date, c.annulment_date) >= c.contract_date)',
             [$object->getSquare(), $object->getId(), $exceptContractId, $exceptContractId],
         );
 

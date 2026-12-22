@@ -15,14 +15,17 @@ enum NotificationKind: int
     /** @return list<string> */
     public static function codes(): array
     {
-        return array_map(static fn (self $kind): string => $kind->code(), self::cases());
+        return [
+            ...array_map(static fn (self $kind): string => $kind->code(), self::cases()),
+            ContractNotificationEvent::Signing->value,
+        ];
     }
 
     public function code(): string
     {
         return match ($this) {
-            self::ContractExpiry => 'contract.expiry',
-            self::ContractIndexation => 'contract.indexation',
+            self::ContractExpiry => ContractNotificationEvent::Expiry->value,
+            self::ContractIndexation => ContractNotificationEvent::Indexation->value,
             self::MeterReading => 'meter.reading',
             self::SupplierContractExpiry => 'supplier_contract.expiry',
             self::UnsignedContract => 'contract.unsigned',

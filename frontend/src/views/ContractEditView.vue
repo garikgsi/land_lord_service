@@ -29,6 +29,8 @@ import useContractValidation from '../use/contractValidation';
 import type { Contract, SecurityDepositBalance } from '../types/models/Contract';
 import type { ContractDraft } from '../types/forms/Contract';
 import type { Renter } from '../types/models/Renter';
+import type { ContractType } from '../types/models/ContractType';
+import type { ReferenceOption } from '../types/components/ui/ReferenceInput';
 import type { NamedRecord } from '../types/models/NamedRecord';
 import type { RegistryList } from '../types/api/Registry';
 import type { ApiErrors } from '../types/use/Api';
@@ -49,7 +51,7 @@ const record = ref<Contract>();
 const previous = ref<Contract>();
 const initialObject = ref<NamedRecord>();
 const initialRenter = ref<Renter>();
-const contractTypes = ref<NamedRecord[]>([]);
+const contractTypes = ref<ContractType[]>([]);
 const loading = ref(true);
 const loadError = ref('');
 const error = ref('');
@@ -108,6 +110,12 @@ const signedFieldsLocked = computed(() => disabled.value || !!record.value?.isSi
 const initialContractType = computed(() =>
   contractTypes.value.find((type) => type.id === form.contractTypeId),
 );
+const usesArea = computed(() => initialContractType.value?.usesArea ?? false);
+const renewalTypeError = computed(() =>
+  previous.value && initialContractType.value && previous.value.contractType.usesArea !== usesArea.value
+    ? 'Для смены режима учёта площади оформите отдельный договор.'
+    : undefined,
+);
 const title = computed(() =>
   creating.value
     ? previous.value
@@ -117,11 +125,13 @@ const title = computed(() =>
       ? 'Договор № ' + record.value.contractNum
       : 'Загрузка…',
 );
-const generatedSpaceName = computed(() =>
-  form.square && initialRenter.value
+const generatedSpaceName = computed(() => {
+  if (!usesArea.value) return initialRenter.value?.name ?? 'Будет создано из названия арендатора';
+
+  return form.square && initialRenter.value
     ? form.square + ' кв.м ' + initialRenter.value.name
-    : 'Будет создано из площади и названия арендатора',
-);
+    : 'Будет создано из площади и названия арендатора';
+});
 const securityCurrency = new Intl.NumberFormat('ru-RU', {
   style: 'currency',
   currency: 'RUB',
@@ -168,7 +178,7 @@ const reminderCaption = computed(() => {
 });
 const spaceCaption = computed(() => record.value?.space.name ?? previous.value?.space.name ?? '');
 const areaLimit = computed(() => {
-  if (!availability.value || lockedSpace.value) return undefined;
+  if (!usesArea.value || !availability.value || lockedSpace.value) return undefined;
 
   if (record.value?.isSigned) {
     return signedAreaLimit(record.value.space.square, availability.value.availableSquare);
@@ -190,7 +200,7 @@ const areaLimit = computed(() => {
   return sameSpace ? undefined : availability.value.availableSquare;
 });
 const needsAvailability = computed(() => {
-  if (lockedSpace.value) return false;
+  if (!usesArea.value || lockedSpace.value) return false;
 
   const saved = record.value;
 
@@ -204,7 +214,7 @@ const needsAvailability = computed(() => {
   );
 });
 const validationErrors = computed(() =>
-  validation.contract(form, !lockedSpace.value, areaLimit.value, creating.value, creating.value),
+  validation.contract(form, usesArea.value && !lockedSpace.value, areaLimit.value, creating.value, creating.value),
 );
 const scheduledIndexationDate = computed({
   get: () => (form.indexationOnRenewal ? '' : form.increaseDate),
@@ -229,7 +239,7 @@ const payload = computed(() => ({
   hasHoliday: form.hasHoliday,
   holidayUntil: form.hasHoliday ? form.holidayUntil : null,
   securityPayment: form.securityPayment.trim().replace(',', '.'),
-  square: !lockedSpace.value ? form.square.trim().replace(',', '.') : null,
+  square: usesArea.value && !lockedSpace.value ? form.square.trim().replace(',', '.') : null,
   spaceName: newSpace.value ? form.spaceName.trim() : '',
   previousContractId: creating.value ? (previous.value?.id ?? null) : null,
   increaseDate: scheduledIndexationDate.value || null,
@@ -242,6 +252,8 @@ const canSave = computed(
   () =>
     !disabled.value &&
     !loading.value &&
+    !!initialContractType.value &&
+    !renewalTypeError.value &&
     (!needsAvailability.value || (!availabilityLoading.value && !availabilityError.value)) &&
     dirty.value &&
     !Object.keys(validationErrors.value).length &&
@@ -274,6 +286,7 @@ const signingMessage = computed(() => {
 let controller: AbortController | undefined;
 let renterController: AbortController | undefined;
 let availabilityController: AbortController | undefined;
+let typeController: AbortController | undefined;
 
 async function selectTab(tab: ContractTab) {
   if (meters.value?.saving || attachments.value?.saving) return;
@@ -300,7 +313,7 @@ async function loadAvailability(id: number | null) {
   availability.value = undefined;
   availabilityError.value = '';
 
-  if (!id || lockedSpace.value) {
+  if (!id || !usesArea.value || lockedSpace.value) {
     availabilityLoading.value = false;
 
     return;
@@ -329,6 +342,40 @@ async function loadAvailability(id: number | null) {
 function objectSelected(id: number | null) {
   clearErrors();
   void loadAvailability(id);
+}
+
+function rememberContractType(type: ReferenceOption) {
+  if ('usesArea' in type && typeof type.usesArea === 'boolean') {
+    contractTypes.value = [
+      ...contractTypes.value.filter((option) => option.id !== type.id),
+      { ...type, usesArea: type.usesArea },
+    ];
+  }
+}
+
+async function contractTypeSelected(id: number | null) {
+  typeController?.abort();
+  clearErrors();
+
+  if (id && !initialContractType.value) {
+    const current = new AbortController();
+
+    typeController = current;
+
+    try {
+      const type = await api<ContractType>('/api/contract-types/' + id, { signal: current.signal });
+
+      if (current.signal.aborted) return;
+
+      rememberContractType(type);
+    } catch (e) {
+      if (!current.signal.aborted) errors.value.contractTypeId = errorText(e);
+
+      return;
+    }
+  }
+
+  await loadAvailability(form.objectId);
 }
 
 async function renterSelected(id: number | null) {
@@ -361,7 +408,7 @@ async function load() {
 
   try {
     contractTypes.value = (
-      await api<RegistryList<NamedRecord>>('/api/contract-types', { signal: current.signal })
+      await api<RegistryList<ContractType>>('/api/contract-types', { signal: current.signal })
     ).items;
     let source: Contract | undefined;
 
@@ -384,8 +431,9 @@ async function load() {
     if (source) {
       form.objectId = source.space.object.id;
       form.renterId = source.renter.id;
+      rememberContractType(source.contractType);
       form.contractTypeId = source.contractType.id;
-      form.square = source.space.square;
+      form.square = source.contractType.usesArea ? source.space.square : '';
       form.spaceName = source.space.name;
       form.isSigned = creating.value ? true : source.isSigned;
       form.contractNum = creating.value ? '' : source.contractNum;
@@ -478,7 +526,7 @@ async function persist(confirmation?: string) {
   }
 
   record.value = result;
-  form.square = result.space.square;
+  form.square = result.contractType.usesArea ? result.space.square : '';
   initialObject.value = result.space.object;
   original.value = JSON.stringify(payload.value);
   await loadAvailability(form.objectId);
@@ -534,6 +582,7 @@ onBeforeUnmount(() => {
   controller?.abort();
   renterController?.abort();
   availabilityController?.abort();
+  typeController?.abort();
 });
 </script>
 
@@ -749,8 +798,9 @@ onBeforeUnmount(() => {
                     endpoint="/api/contract-types"
                     :initial="initialContractType"
                     :disabled="signedFieldsLocked"
-                    :error="errors.contractTypeId"
-                    @update:model-value="clearErrors"
+                    :error="errors.contractTypeId || renewalTypeError"
+                    @update:model-value="contractTypeSelected"
+                    @created="rememberContractType"
                   />
                 </div>
                 <div class="col-12 col-md-4">
@@ -759,7 +809,8 @@ onBeforeUnmount(() => {
                     v-model="form.square"
                     inputmode="decimal"
                     label="Площадь помещения, м²"
-                    required
+                    :required="usesArea"
+                    :disabled="!usesArea"
                     :readonly="disabled || lockedSpace"
                     :error="errors.square"
                     :validation-error="validationErrors.square"

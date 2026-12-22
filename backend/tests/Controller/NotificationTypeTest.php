@@ -65,39 +65,61 @@ final class NotificationTypeTest extends WebTestCase
     public function testSeededTypesUseAgreedDaysAndRoles(): void
     {
         $rows = static::getContainer()->get(NotificationTypeService::class)->list()['items'];
+        self::assertSame([null, null, null, null, null], array_column($rows, 'contractTypeId'));
         self::assertSame([[1, 2, 3, 4, 5], [30, 30, 7, 30, 7], [['ROLE_LAWYER'], ['ROLE_LAWYER'], ['ROLE_TECHNICIAN'], ['ROLE_LAWYER'], ['ROLE_LAWYER', 'ROLE_DIRECTOR']], [true, true, true, true, true]], [array_column($rows, 'id'), array_column($rows, 'days'), array_column($rows, 'roles'), array_column($rows, 'isActive')]);
+        self::assertSame(['contract.expiry', 'contract.indexation', null, null, null], array_column($rows, 'event'));
+        self::assertSame('Начавшийся неподписанный договор', $rows[4]['name']);
     }
 
-    public function testSettingsAreRestrictedToAdminAndDirectorIncludingWrites(): void
+    public function testDirectorCanViewSettingsAndOnlyAdministratorsCanWrite(): void
     {
         $statuses = [];
         $body = ['name' => 'Settings', 'days' => 0, 'roles' => [], 'isActive' => false];
         foreach ([['ROLE_ADMIN'], ['ROLE_SUPER_ADMIN'], ['ROLE_DIRECTOR'], ['ROLE_LAWYER'], ['ROLE_TECHNICIAN']] as $roles) {
             $user = $this->user($roles);
             $statuses[] = $this->call('GET', '/api/notification-types', $user);
-            $statuses[] = $this->call('PUT', '/api/notification-types/1', $user, $body);
+            $statuses[] = $this->call('PUT', '/api/notification-types/3', $user, $body);
         }
         $statuses[] = $this->call('GET', '/api/notification-types', null);
-        self::assertSame([200, 200, 200, 200, 200, 200, 403, 403, 403, 403, 401], $statuses);
+        self::assertSame([200, 200, 200, 200, 200, 403, 403, 403, 403, 403, 401], $statuses);
+    }
+
+    public function testAdministratorCanCreateAndEditContractNotification(): void
+    {
+        $admin = $this->user(['ROLE_ADMIN']);
+        $director = $this->user(['ROLE_DIRECTOR']);
+        $path = '/api/notification-types';
+        $input = ['name' => 'Окончание договора юрадреса', 'days' => 3, 'roles' => ['ROLE_LAWYER'], 'contractTypeId' => 2, 'event' => 'contract.expiry'];
+        self::assertSame(403, $this->call('POST', $path, $director, $input));
+        self::assertSame(422, $this->call('POST', $path, $admin, [...$input, 'event' => null]));
+        self::assertSame(422, $this->call('POST', $path, $admin, [...$input, 'contractTypeId' => 2147483647]));
+        self::assertSame(201, $this->call('POST', $path, $admin, $input));
+        $response = json_decode($this->client->getResponse()->getContent(), true, flags: JSON_THROW_ON_ERROR);
+        self::assertSame([2, 'contract.expiry', 3], [$response['contractTypeId'], $response['event'], $response['days']]);
+        self::assertSame(422, $this->call('POST', $path, $admin, $input));
+        $itemPath = $path.'/'.$response['id'];
+        self::assertSame(200, $this->call('GET', $itemPath, $director));
+        self::assertSame(403, $this->call('PUT', $itemPath, $director, $input));
+        self::assertSame(200, $this->call('PUT', $itemPath, $admin, [...$input, 'days' => 0]));
     }
 
     public function testInvalidSettingsAreRejectedAndZeroDaysIsAllowed(): void
     {
-        $user = $this->user(['ROLE_DIRECTOR']);
+        $user = $this->user(['ROLE_ADMIN']);
         $base = ['name' => 'Settings', 'days' => 0, 'roles' => ['ROLE_LAWYER'], 'isActive' => true];
         $statuses = [$this->call('PUT', '/api/notification-types/1', $user, $base)];
-        foreach ([['days' => -1], ['roles' => ['ROLE_UNKNOWN']], ['roles' => [123]], ['name' => ' ']] as $changes) { $statuses[] = $this->call('PUT', '/api/notification-types/1', $user, array_replace($base, $changes)); }
-        self::assertSame([200, 422, 422, 422, 422], $statuses);
+        foreach ([['days' => -1], ['roles' => ['ROLE_UNKNOWN']], ['roles' => [123]], ['name' => ' '], ['contractTypeId' => 1]] as $changes) { $statuses[] = $this->call('PUT', '/api/notification-types/1', $user, array_replace($base, $changes)); }
+        self::assertSame([200, 422, 422, 422, 422, 422], $statuses);
     }
 
     public function testRepeatIntervalMustBePositiveButLeadTimeCanBeZero(): void
     {
-        $user = $this->user(['ROLE_DIRECTOR']);
+        $user = $this->user(['ROLE_ADMIN']);
         $input = ['name' => 'Repeat', 'days' => 0, 'roles' => ['ROLE_LAWYER', 'ROLE_DIRECTOR'], 'isActive' => true];
         $invalid = $this->call('PUT', '/api/notification-types/5', $user, $input);
         $saved = $this->call('PUT', '/api/notification-types/5', $user, [...$input, 'days' => 7]);
         $body = json_decode($this->client->getResponse()->getContent(), true, flags: JSON_THROW_ON_ERROR);
-        $lead = $this->call('PUT', '/api/notification-types/1', $user, $input);
+        $lead = $this->call('PUT', '/api/notification-types/3', $user, $input);
 
         self::assertSame([422, 200, 'repeat', 7, 200], [$invalid, $saved, $body['timing'], $body['days'], $lead]);
     }

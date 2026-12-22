@@ -128,11 +128,72 @@ final class ContractRegistryTest extends WebTestCase
     {
         $input = $this->input(['contractDate' => date('Y-m-d', strtotime('+2 days'))]);
         $this->createSignedContract($input);
-        $input['contractTypeId'] = 2;
         $this->createSignedContract($input);
         $spaces = $this->call('GET', '/api/objects/'.$input['objectId'].'/spaces');
 
         self::assertSame([2, '80', '20'], [$spaces['total'], $spaces['occupiedSquare'], $spaces['availableSquare']]);
+    }
+
+    public function testAreaFreeContractUsesZeroAndDoesNotReserveAnAlreadyOccupiedObject(): void
+    {
+        $input = $this->input(['square' => '100', 'isSigned' => false]);
+        $this->call('POST', '/api/contracts', $input);
+        self::assertResponseStatusCodeSame(201);
+        $input['contractTypeId'] = 2;
+        unset($input['square']);
+        $created = $this->call('POST', '/api/contracts', $input);
+        self::assertResponseStatusCodeSame(201);
+        self::assertFalse($created['contractType']['usesArea']);
+        self::assertSame('0', $created['space']['square']);
+        $changed = $this->call('PUT', '/api/contracts/'.$created['id'], [...$input, 'square' => 'invalid']);
+        self::assertResponseIsSuccessful();
+        self::assertSame('0', $changed['space']['square']);
+        $spaces = $this->call('GET', '/api/objects/'.$input['objectId'].'/spaces');
+        self::assertSame(['100', '0'], [$spaces['occupiedSquare'], $spaces['availableSquare']]);
+    }
+
+    public function testLawyerCanChangeAreaForATypeWithoutContractsAndAdminCannot(): void
+    {
+        $lawyer = $this->token(['ROLE_LAWYER']);
+        $type = $this->call('POST', '/api/contract-types', ['name' => 'Custom type']);
+        self::assertResponseStatusCodeSame(201);
+        $path = '/api/contract-types/'.$type['id'];
+        $updated = $this->call('PUT', $path, ['name' => 'Custom type', 'usesArea' => true], $lawyer);
+        self::assertResponseIsSuccessful();
+        self::assertTrue($updated['usesArea']);
+        self::assertFalse($updated['areaLocked']);
+        $this->call('PUT', $path, ['name' => 'Custom type', 'usesArea' => false]);
+        self::assertResponseStatusCodeSame(403);
+    }
+
+    public function testSuperAdministratorCanEnableAreaOnCreationAndChangeItForAnUnusedType(): void
+    {
+        $superAdmin = $this->token(['ROLE_SUPER_ADMIN']);
+        $type = $this->call('POST', '/api/contract-types', ['name' => 'Area type', 'usesArea' => true], $superAdmin);
+        self::assertResponseStatusCodeSame(201);
+        self::assertTrue($type['usesArea']);
+        $updated = $this->call('PUT', '/api/contract-types/'.$type['id'], ['name' => 'Area type', 'usesArea' => false], $superAdmin);
+        self::assertResponseIsSuccessful();
+        self::assertFalse($updated['usesArea']);
+    }
+
+    public function testDeletedContractStillLocksTheAreaSetting(): void
+    {
+        $lawyer = $this->token(['ROLE_LAWYER']);
+        $type = $this->call('POST', '/api/contract-types', ['name' => 'Custom type'], $lawyer);
+        self::assertResponseStatusCodeSame(201);
+        $created = $this->call('POST', '/api/contracts', $this->input([
+            'contractTypeId' => $type['id'], 'isSigned' => false,
+        ]));
+        self::assertResponseStatusCodeSame(201);
+        $this->client->request('DELETE', '/api/contracts/'.$created['id'], server: [
+            'HTTP_AUTHORIZATION' => 'Bearer '.$this->token,
+        ]);
+        self::assertResponseStatusCodeSame(204);
+        $path = '/api/contract-types/'.$type['id'];
+        self::assertTrue($this->call('GET', $path)['areaLocked']);
+        $this->call('PUT', $path, ['name' => 'Custom type', 'usesArea' => true], $lawyer);
+        self::assertResponseStatusCodeSame(409);
     }
 
     public function testNextContractKeepsSpaceAndDoesNotCountItsAreaTwice(): void

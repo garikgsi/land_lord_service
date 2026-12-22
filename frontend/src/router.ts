@@ -114,6 +114,11 @@ export const router = createRouter({
           meta: { notificationSettings: true },
         },
         {
+          path: 'settings/notification-types/new',
+          component: () => import('./views/NotificationTypeEditView.vue'),
+          meta: { admin: true, notificationSettings: true },
+        },
+        {
           path: 'settings/notification-types/:id(\\d+)',
           component: () => import('./views/NotificationTypeEditView.vue'),
           meta: { notificationSettings: true },

@@ -6,6 +6,8 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import RentalContractsTable from './RentalContractsTable.vue';
 import DataTableFilters from './ui/DataTableFilters.vue';
 import DateRangeInput from './ui/DateRangeInput.vue';
+import ReferenceSelect from './ui/ReferenceSelect.vue';
+import { contractSigningLabel } from '../store/contracts';
 import { useAuthStore } from '../store/auth';
 import useApi from '../use/api';
 import type { Contract } from '../types/models/Contract';
@@ -20,14 +22,16 @@ const auth = useAuthStore();
 const { api, errorText } = useApi();
 const items = ref<Contract[]>([]);
 const query = ref('');
-const status = ref('active');
+const status = ref('all');
+const contractTypeId = ref<number | null>(null);
 const periodFrom = ref('');
 const periodTo = ref('');
 const filtered = computed(() =>
-  query.value.trim() !== '' || status.value !== 'active' || periodFrom.value !== '' || periodTo.value !== '',
+  query.value.trim() !== '' || status.value !== 'all' || contractTypeId.value !== null ||
+  periodFrom.value !== '' || periodTo.value !== '',
 );
 const emptyText = computed(() =>
-  filtered.value ? 'По выбранным фильтрам договоры не найдены.' : 'Действующих договоров пока нет.',
+  filtered.value ? 'По выбранным фильтрам договоры не найдены.' : 'Договоров пока нет.',
 );
 const page = ref(1);
 const { sortQuery, changeSort } = useServerTableSort(() => void reload(1));
@@ -62,6 +66,8 @@ async function reload(value = page.value) {
 
     if (query.value.trim()) params.set('query', query.value.trim());
 
+    if (contractTypeId.value !== null) params.set('contractTypeId', String(contractTypeId.value));
+
     if (periodFrom.value) params.set('periodFrom', periodFrom.value);
 
     if (periodTo.value) params.set('periodTo', periodTo.value);
@@ -94,7 +100,8 @@ function searchChanged() {
 
 function resetFilters() {
   query.value = '';
-  status.value = 'active';
+  status.value = 'all';
+  contractTypeId.value = null;
   periodFrom.value = '';
   periodTo.value = '';
   void reload(1);
@@ -177,6 +184,9 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canManag
             <option value="all">
               Все статусы
             </option>
+            <option value="signing">
+              {{ contractSigningLabel }}
+            </option>
             <option value="active">
               Действует
             </option>
@@ -190,6 +200,19 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canManag
               Отменён
             </option>
           </select>
+        </div>
+        <div>
+          <ReferenceSelect
+            id="object-contracts-type"
+            v-model="contractTypeId"
+            label="Тип договора"
+            endpoint="/api/contract-types"
+            placeholder="Все типы"
+            :required="false"
+            :allow-create="false"
+            :validate-on-blur="false"
+            @update:model-value="reload(1)"
+          />
         </div>
         <div>
           <DateRangeInput

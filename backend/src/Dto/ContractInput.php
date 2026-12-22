@@ -31,8 +31,6 @@ final readonly class ContractInput
         #[Assert\NotBlank]
         #[Assert\Regex(pattern: '/^[0-9]+(?:\.[0-9]+)?$/D', message: 'Введите неотрицательную сумму.')]
         public string $securityPayment = '0',
-        #[Assert\NotBlank(message: 'Введите положительную площадь.', allowNull: true)]
-        #[Assert\Regex(pattern: '/^(?=.*[1-9])[0-9]+(?:\.[0-9]+)?$/D', message: 'Введите положительную площадь.')]
         public ?string $square = null,
         public string $spaceName = '',
         #[Assert\Positive]
@@ -47,7 +45,7 @@ final readonly class ContractInput
         public ?bool $hasHoliday = null,
         #[Assert\Date(message: 'Укажите корректную дату.')]
         public ?string $holidayUntil = null,
-        #[Assert\Choice(choices: [ContractUtilityPayment::Agent->value, ContractUtilityPayment::Variable->value, ContractUtilityPayment::Independent->value], message: 'Выберите способ оплаты коммуналки.')]
+        #[Assert\Choice(choices: [ContractUtilityPayment::Agent->value, ContractUtilityPayment::Variable->value, ContractUtilityPayment::Independent->value, ContractUtilityPayment::NotAccrued->value], message: 'Выберите способ оплаты коммуналки.')]
         public ?string $utilityPayment = null,
     ) {
     }

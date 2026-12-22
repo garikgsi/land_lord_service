@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Tests\Controller;
 
+use App\Dto\NotificationTypeInput;
 use App\Entity\AccessToken;
 use App\Entity\Contract;
 use App\Entity\ContractType;
@@ -13,13 +14,17 @@ use App\Entity\RentalObject;
 use App\Entity\Renter;
 use App\Entity\Space;
 use App\Entity\User;
+use App\Notification\ContractNotificationEvent;
 use App\Notification\NotificationChannel;
+use App\Notification\NotificationKind;
 use App\Notification\NotificationSenderInterface;
 use App\Notification\PushNotificationSender;
 use App\Service\ContractNotificationService;
 use App\Service\ContractService;
 use App\Service\NotificationDeliveryService;
 use App\Service\NotificationService;
+use App\Service\NotificationTypeService;
+use App\Service\RoleCalendarService;
 use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psr\Log\NullLogger;
@@ -75,13 +80,13 @@ final class NotificationTest extends WebTestCase
         return json_decode($this->client->getResponse()->getContent(), true, flags: JSON_THROW_ON_ERROR);
     }
 
-    private function contract(string $end = '2027-03-31'): Contract
+    private function contract(string $end = '2027-03-31', int $typeId = 1): Contract
     {
         $owner = new LandLord('Owner');
         $object = new RentalObject($owner, '100', 'Object', 'Address');
         $space = new Space($object, 'Space', '50');
         $renter = new Renter($this->em->find(Ownership::class, 1), 'Renter');
-        $contract = new Contract($space, $renter, $owner, $this->em->find(ContractType::class, 1), '0', new \DateTimeImmutable($end), new \DateTimeImmutable('2026-01-01'), 'N-1', '100');
+        $contract = new Contract($space, $renter, $owner, $this->em->find(ContractType::class, $typeId), '0', new \DateTimeImmutable($end), new \DateTimeImmutable('2026-01-01'), 'N-1', '100');
         foreach ([$owner, $object, $space, $renter, $contract] as $entity) {
             $this->em->persist($entity);
         }
@@ -269,7 +274,9 @@ final class NotificationTest extends WebTestCase
     #[DataProvider('leadDays')]
     public function testConfiguredThirtyDayLeadUsesExactDays(string $due, string $notify): void
     {
-        self::assertSame($notify, $this->generator()->notificationDate(new \DateTimeImmutable($due))->format('Y-m-d'));
+        $types = static::getContainer()->get(NotificationTypeService::class);
+        $rule = $types->configuration(NotificationKind::ContractExpiry);
+        self::assertSame($notify, $types->notificationDate($rule, new \DateTimeImmutable($due))->format('Y-m-d'));
     }
 
     public static function leadDays(): iterable
@@ -300,6 +307,100 @@ final class NotificationTest extends WebTestCase
         $kinds = $this->em->getConnection()->fetchFirstColumn('SELECT kind FROM notifications WHERE user_id = ? ORDER BY id DESC', [$lawyer->getId()]);
 
         self::assertSame([0, 2, 2, 0, ['contract.expiry', 'contract.indexation']], [$early, $indexations, $expiries, $again, $kinds]);
+    }
+
+    #[DataProvider('customExpiryLead')]
+    public function testSharedAndCustomExpiryNotifyWithoutDuplicatingCalendarTasks(
+        int $customDays,
+        int $expectedLawyerNotifications,
+    ): void {
+        $lawyer = $this->user(['ROLE_LAWYER', 'ROLE_DIRECTOR']);
+        $director = $this->user(['ROLE_DIRECTOR']);
+        $firstDate = new \DateTimeImmutable('today');
+        $secondDate = $firstDate->modify('+25 days');
+        $due = $firstDate->modify('+30 days')->format('Y-m-d');
+        $contract = $this->contract($due, typeId: 2);
+        $rental = $this->contract($due);
+        $types = static::getContainer()->get(NotificationTypeService::class);
+        $types->save(new NotificationTypeInput('Окончание юрадреса', $customDays, ['ROLE_LAWYER', 'ROLE_DIRECTOR'], true, 2, ContractNotificationEvent::Expiry));
+        $calendar = static::getContainer()->get(RoleCalendarService::class);
+        $generator = $this->generator();
+
+        self::assertSame(2, $generator->generate($firstDate, $calendar));
+        self::assertSame(0, $generator->generate($firstDate, $calendar));
+        self::assertSame(0, $generator->generate($secondDate, $calendar));
+        self::assertSame(0, $generator->generate($secondDate, $calendar));
+
+        $db = $this->em->getConnection();
+        $path = '/contracts/'.$contract->getId();
+        $eventIds = $db->fetchFirstColumn(
+            "SELECT id FROM role_calendar_events WHERE subject_id = ? AND kind = 'contract.expiry'",
+            [$contract->getId()],
+        );
+        self::assertCount(1, $eventIds);
+        $lawyerNotices = array_filter(
+            $this->notifications->list($lawyer, new \App\Dto\NotificationListQuery())['items'],
+            static fn (array $item): bool => $path === $item['sourcePath'],
+        );
+        self::assertCount($expectedLawyerNotifications, $lawyerNotices);
+        foreach ($lawyerNotices as $notice) {
+            self::assertSame('/calendar?event='.$eventIds[0].'&date='.$due, $notice['taskPath']);
+        }
+        self::assertSame([$path], $db->fetchFirstColumn('SELECT source_path FROM notifications WHERE user_id = ?', [$director->getId()]));
+        self::assertSame(1, (int) $db->fetchOne(
+            'SELECT COUNT(*) FROM notifications WHERE user_id = ? AND source_path = ?',
+            [$lawyer->getId(), '/contracts/'.$rental->getId()],
+        ));
+    }
+
+    public static function customExpiryLead(): iterable
+    {
+        yield 'same lead date' => [30, 1];
+        yield 'different lead dates' => [5, 2];
+    }
+
+    public function testSigningRuleAppliesOnlyToTheSelectedContractType(): void
+    {
+        $types = static::getContainer()->get(NotificationTypeService::class);
+        $calendar = static::getContainer()->get(RoleCalendarService::class);
+        $lawyer = $this->user(['ROLE_LAWYER']);
+        $types->save(new NotificationTypeInput('Подписать юрадрес', 3, ['ROLE_LAWYER'], true, 2, ContractNotificationEvent::Signing));
+        $rental = $this->contract();
+        $address = $this->contract(typeId: 2);
+        $signed = $this->contract(typeId: 2);
+        foreach ([$rental, $address, $signed] as $contract) {
+            $contract->setContractDate(new \DateTimeImmutable('2027-03-01'));
+        }
+        $rental->setSigned(false);
+        $address->setSigned(false);
+        $this->em->flush();
+        $generator = $this->generator();
+        self::assertSame(0, $generator->generate(new \DateTimeImmutable('2027-02-25'), $calendar));
+        self::assertSame(1, $generator->generate(new \DateTimeImmutable('2027-02-26'), $calendar));
+        self::assertSame(0, $generator->generate(new \DateTimeImmutable('2027-02-26'), $calendar));
+        $row = $this->notifications->list($lawyer, new \App\Dto\NotificationListQuery())['items'][0];
+        $db = $this->em->getConnection();
+        $eventId = (int) $db->fetchOne('SELECT id FROM role_calendar_events WHERE event_key = ?', ['contract.signing:'.$address->getId().':2027-03-01']);
+        self::assertSame('contract.signing', $row['kind']);
+        self::assertSame('/contracts/'.$address->getId(), $row['sourcePath']);
+        self::assertSame('/calendar?event='.$eventId.'&date=2027-03-01', $row['taskPath']);
+        $path = '/api/contracts/'.$address->getId();
+        $signing = [
+            'objectId' => $address->getSpace()->getObject()->getId(),
+            'renterId' => $address->getRenter()->getId(),
+            'contractTypeId' => $address->getContractType()->getId(),
+            'contractNum' => $address->getContractNum(),
+            'contractDate' => $address->getContractDate()->format('Y-m-d'),
+            'expiryDate' => $address->getExpiryDate()->format('Y-m-d'),
+            'monthlyPayment' => $address->getMonthlyPayment(),
+            'securityPayment' => $address->getSecurityPayment(),
+            'isSigned' => true,
+        ];
+        $preview = $this->call('POST', $path.'/signing-preview', $lawyer, $signing);
+        self::assertResponseIsSuccessful();
+        $this->call('PUT', $path, $lawyer, [...$signing, 'signingConfirmation' => $preview['confirmation']]);
+        self::assertResponseIsSuccessful();
+        self::assertSame($lawyer->getId(), (int) $db->fetchOne('SELECT user_id FROM role_calendar_completions WHERE event_id = ?', [$eventId]));
     }
 
     public function testPeriodicIndexationCreatesRemindersWithoutChangingRent(): void

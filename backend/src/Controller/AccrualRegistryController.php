@@ -52,7 +52,7 @@ final class AccrualRegistryController extends AbstractController
     #[OA\Parameter(name: 'objectId', in: 'query', schema: new OA\Schema(type: 'integer', minimum: 1))]
     #[OA\Parameter(name: 'accrualType', description: 'Аренда или коммуналка. Для коммуналки выбираются договоры, по которым она предусмотрена или уже учитывалась в этом месяце.', in: 'query', schema: new OA\Schema(type: 'string', enum: ['rent', 'utility']))]
     #[OA\Parameter(name: 'noAccruals', description: 'Только договоры без действующего начисления выбранного типа. Когда тип не задан, должны отсутствовать оба начисления.', in: 'query', schema: new OA\Schema(type: 'boolean', default: false))]
-    #[OA\Parameter(name: 'discountOnly', description: 'Только строки, где итоговое начисление аренды меньше месячной платы, по которой оно рассчитано. Строки без начисления исключаются.', in: 'query', schema: new OA\Schema(type: 'boolean', default: false))]
+    #[OA\Parameter(name: 'discountOnly', description: 'Только строки, где итоговое начисление аренды меньше суммы «По договору». Строки без начисления исключаются.', in: 'query', schema: new OA\Schema(type: 'boolean', default: false))]
     #[OA\Parameter(name: 'sort', description: 'Столбцы contractNum, renterName, objectName, contractAmount, rent или utility. Префикс «-» задаёт убывание.', in: 'query', schema: new OA\Schema(type: 'string'))]
     #[OA\Response(response: 200, description: 'Отчет по начислениям', content: new OA\JsonContent(ref: '#/components/schemas/ContractAccrualReport'))]
     #[OA\Response(ref: '#/components/responses/Unauthorized', response: 401)]
@@ -84,7 +84,7 @@ final class AccrualRegistryController extends AbstractController
 
     #[Route('/api/accruals/report/summary', methods: ['GET'])]
     #[OA\Get(summary: 'Карточки отчета по начислениям')]
-    #[OA\Parameter(name: 'discountOnly', description: 'Только строки, где итоговое начисление аренды меньше месячной платы, по которой оно рассчитано. Строки без начисления исключаются.', in: 'query', schema: new OA\Schema(type: 'boolean', default: false))]
+    #[OA\Parameter(name: 'discountOnly', description: 'Только строки, где итоговое начисление аренды меньше суммы «По договору». Строки без начисления исключаются.', in: 'query', schema: new OA\Schema(type: 'boolean', default: false))]
     #[OA\Response(response: 200, description: 'Суммы и количество начислений, сравнение аренды по месяцам и суммы по арендаторам')]
     public function reportSummary(
         #[CurrentUser]

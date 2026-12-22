@@ -106,7 +106,7 @@ final readonly class ContractAccrualService
                            LIMIT 1
                        ), a.amount)::text AS previous_amount,
                        contract.id AS contract_id, contract.contract_num, contract.monthly_payment::text AS current_rate,
-                       object.name AS object_name, renter.name AS renter_name
+                       object.name AS object_name, renter.name AS renter_name, type.name AS contract_type_name
                 $source
                 ORDER BY $order
                 SQL;
@@ -145,6 +145,7 @@ final readonly class ContractAccrualService
                 'contract' => ['id' => $contractId, 'contractNum' => $row['contract_num'], 'monthlyPayment' => $row['current_rate']],
                 'objectName' => $row['object_name'],
                 'renterName' => $row['renter_name'],
+                'contractTypeName' => $row['contract_type_name'],
             ];
             if (null !== $utilityStatus) {
                 $items[] = [
@@ -488,6 +489,7 @@ final readonly class ContractAccrualService
         $source = <<<SQL
                 FROM contract_accruals a
                 JOIN contracts contract ON contract.id = a.contract_id
+                JOIN contract_types type ON type.id = contract.contract_type_id
                 JOIN spaces space ON space.id = contract.space_id
                 JOIN objects object ON object.id = space.object_id
                 JOIN renters renter ON renter.id = contract.renter_id
@@ -521,7 +523,8 @@ final readonly class ContractAccrualService
         $contracts = $connection->fetchAllAssociative(
             <<<SQL
                 SELECT contract.id, contract.contract_num, ($canAddRent OR $canAddUtility) AS can_add_accrual,
-                       renter.name AS renter_name, object.name AS object_name, $utilityRequired AS utility_required,
+                       renter.name AS renter_name, type.name AS contract_type_name,
+                       object.name AS object_name, $utilityRequired AS utility_required,
                        ($contractAmount)::text AS contract_amount,
                        COALESCE($rentAmount < $contractAmount, false) AS rent_below_monthly_payment
                 $source
@@ -541,6 +544,7 @@ final readonly class ContractAccrualService
                 'id' => $id,
                 'contractNum' => $contract['contract_num'],
                 'renterName' => $contract['renter_name'],
+                'contractTypeName' => $contract['contract_type_name'],
                 'objectName' => $contract['object_name'],
                 'contractAmount' => $contract['contract_amount'],
                 'periodMonth' => $periodMonth,
@@ -677,6 +681,7 @@ final readonly class ContractAccrualService
         $accruals = $this->accrualMonthJoins(':month');
         $source = <<<SQL
             FROM contracts contract
+            JOIN contract_types type ON type.id = contract.contract_type_id
             JOIN renters renter ON renter.id = contract.renter_id
             JOIN spaces space ON space.id = contract.space_id
             JOIN objects object ON object.id = space.object_id
@@ -710,8 +715,21 @@ final readonly class ContractAccrualService
             };
         }
 
-        $contractAmount = 'COALESCE(c.monthly_payment, a.monthly_payment, contract.monthly_payment)';
+        $monthlyPayment = 'COALESCE(c.monthly_payment, a.monthly_payment, contract.monthly_payment)';
         $rentAmount = 'COALESCE(c.amount, a.amount)';
+        $restoreLabel = self::CORRECTION_LABELS['restore'];
+        $recalculationLabel = self::CONTRACT_RECALCULATION_LABEL;
+        $contractAmount = <<<SQL
+            CASE
+                WHEN NOT a.is_holiday
+                    AND contract.contract_date >= a.period_month
+                    AND (a.period_start > a.period_month OR a.period_end < CAST(:month_end AS date))
+                    AND (c.id IS NULL OR c.comment IN ('$restoreLabel', '$recalculationLabel'))
+                    AND $rentAmount < $monthlyPayment
+                THEN $rentAmount
+                ELSE $monthlyPayment
+            END
+            SQL;
         if ($input->discountOnly) {
             $filter .= " AND $rentAmount < $contractAmount";
         }
@@ -746,8 +764,8 @@ final readonly class ContractAccrualService
     private function accrualMonthRules(string $month, string $monthEnd): array
     {
         $accountingStart = self::ACCOUNTING_START;
-        $independent = ContractUtilityPayment::Independent->value;
-        $utilityRequired = "(utility.id IS NOT NULL OR COALESCE(posted_contract.utility_payment, contract.utility_payment) <> '$independent')";
+        $accrualMethods = implode("', '", array_column(ContractUtilityPayment::accrualMethods(), 'value'));
+        $utilityRequired = "(utility.id IS NOT NULL OR COALESCE(posted_contract.utility_payment, contract.utility_payment) IN ('$accrualMethods'))";
         $canAddRent = <<<SQL
             (a.id IS NULL AND GREATEST(contract.contract_date, DATE '$accountingStart',
                 (date_trunc('month', contract.holiday_until::timestamp) + INTERVAL '1 month')::date, $month)
@@ -1455,9 +1473,7 @@ final readonly class ContractAccrualService
             if (!$contract->isSigned() && !$period['isHoliday']) {
                 throw new \LogicException('An unsigned contract can receive only holiday accruals.');
             }
-            if ($this->postRentAccrual($contract, $period, $actor)
-                && ContractUtilityPayment::Independent !== $contract->getUtilityPayment()
-            ) {
+            if ($this->postRentAccrual($contract, $period, $actor) && $contract->getUtilityPayment()->requiresAccrual()) {
                 $this->postUtilityAccrual(
                     $contract,
                     $period['periodMonth'],

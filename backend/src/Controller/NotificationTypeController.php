@@ -46,7 +46,24 @@ final class NotificationTypeController extends AbstractController
         return $this->json($types->present($type));
     }
 
+    #[Route('', methods: ['POST'])]
+    #[IsGranted('ROLE_ADMIN')]
+    #[OA\Post(summary: 'Создать уведомление для типа договора и события')]
+    #[OA\RequestBody(required: true, content: new OA\JsonContent(ref: new Model(type: NotificationTypeInput::class)))]
+    #[OA\Response(response: 201, description: 'Настройки сохранены', content: new OA\JsonContent(ref: '#/components/schemas/NotificationType'))]
+    #[OA\Response(ref: '#/components/responses/ValidationError', response: 422)]
+    #[OA\Response(ref: '#/components/responses/Forbidden', response: 403)]
+    public function create(
+        #[MapRequestPayload(acceptFormat: 'json')]
+        NotificationTypeInput $input,
+        NotificationTypeService $types,
+    ): JsonResponse
+    {
+        return $this->json($types->present($types->save($input)), 201);
+    }
+
     #[Route('/{id}', requirements: ['id' => '\d+'], methods: ['PUT'])]
+    #[IsGranted('ROLE_ADMIN')]
     #[OA\Put(description: 'Настройки считываются из БД при следующей генерации. Для timing=lead days — число дней до события (0 — день события); для timing=repeat — интервал повторения, минимум 1 день. Пустые roles исключают всех получателей. Уже созданные уведомления не удаляются.', summary: 'Изменить настройки типа уведомления')]
     #[OA\RequestBody(required: true, content: new OA\JsonContent(ref: new Model(type: NotificationTypeInput::class)))]
     #[OA\Response(response: 200, description: 'Настройки сохранены', content: new OA\JsonContent(ref: '#/components/schemas/NotificationType'))]
@@ -59,6 +76,6 @@ final class NotificationTypeController extends AbstractController
         NotificationTypeService $types
     ): JsonResponse
     {
-        return $this->json($types->present($types->update($type, $input)));
+        return $this->json($types->present($types->save($input, $type)));
     }
 }

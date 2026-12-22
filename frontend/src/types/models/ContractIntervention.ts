@@ -9,6 +9,7 @@ export interface ContractIntervention {
   id: string;
   contractId: number;
   contractType: InterventionContractType;
+  contractTypeLabel: string;
   isSigned: boolean | null;
   contractNum: string;
   interventionDate: string;

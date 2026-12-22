@@ -23,6 +23,7 @@ interface ContractAccrualDetails {
   contract: { id: number; contractNum: string; monthlyPayment: `${number}` };
   objectName: string;
   renterName: string;
+  contractTypeName: string;
   fullAccrual: { amount: `${number}`; correctionId: number } | null;
   payment: {
     fullyPaid: boolean;
@@ -71,6 +72,7 @@ export interface ContractAccrualReportRow {
   id: number;
   contractNum: string;
   renterName: string;
+  contractTypeName: string;
   objectName: string;
   contractAmount: `${number}`;
   periodMonth: string;

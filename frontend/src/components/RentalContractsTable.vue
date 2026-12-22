@@ -11,7 +11,7 @@ import { entityColor } from '../store/colors';
 import Badge from './ui/Badge.vue';
 import ContractActions from './ContractActions.vue';
 import { useAuthStore } from '../store/auth';
-import { contractStatusColors, contractStatusLabels } from '../store/contracts';
+import { contractSigningLabel, contractStatusColors, contractStatusLabels } from '../store/contracts';
 import type { Contract } from '../types/models/Contract';
 import type {
   LegalContractRow,
@@ -41,8 +41,8 @@ const rows = computed<LegalContractRow[]>(() =>
     objectLabel: item.space.object.name,
     renterLabel: item.renter.name,
     squareLabel: item.space.square,
-    statusLabel: contractStatusLabels[item.status],
-    statusColor: contractStatusColors[item.status],
+    statusLabel: item.isSigned ? contractStatusLabels[item.status] : contractSigningLabel,
+    statusColor: item.isSigned ? contractStatusColors[item.status] : 'orange',
     paymentLabel: item.monthlyPayment,
     expiryLabel: formatDate(item.effectiveEnd),
     indexationLabel: formatDate(item.attentionDates?.indexation ?? item.increaseDate),
@@ -115,6 +115,7 @@ function renterTitleClass(row: LegalContractRow) {
       #mobileMeta="{ row }"
     >
       <Badge
+        v-if="row.contractType.usesArea"
         color="blue"
         class="list-item-meta-badge flex-shrink-0"
         size="small"
@@ -135,6 +136,14 @@ function renterTitleClass(row: LegalContractRow) {
           </span>
         </template>
       </div>
+      <Badge
+        v-if="!row.isSigned"
+        :color="row.statusColor"
+        size="small"
+        wrap
+      >
+        {{ row.statusLabel }}
+      </Badge>
       <div class="d-flex flex-wrap align-items-baseline gap-1 fs-5">
         <span class="text-nowrap">
           <TableMoney :amount="row.paymentLabel" />&nbsp;руб.
@@ -156,6 +165,19 @@ function renterTitleClass(row: LegalContractRow) {
       >
         {{ row.objectLabel }}
       </Badge>
+      <div v-else-if="column.key === 'renterLabel' && !showObject">
+        <div>
+          {{ row.renterLabel }}
+        </div>
+        <div class="text-secondary">
+          {{ row.contractType.name }}
+        </div>
+      </div>
+      <template v-else-if="column.key === 'squareLabel'">
+        <template v-if="row.contractType.usesArea">
+          {{ row.squareLabel }}
+        </template>
+      </template>
       <Badge
         v-else-if="column.key === 'expiryLabel' && row.expiryAttention"
         color="orange"

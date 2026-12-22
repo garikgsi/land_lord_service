@@ -64,7 +64,7 @@ final class ContractReportRows
             yield [
                 $item['interventionDate'],
                 ('expiry' === $item['reason'] ? 'Продление договора' : 'Индексация').($item['overdue'] ? "\nПросрочено" : ''),
-                $item['contractNum']."\n".('rental' === $item['contractType'] ? 'Аренда' : 'Коммуналка'),
+                $item['contractNum']."\n".$item['contractTypeLabel'],
                 $item['object']['name'],
                 $item['space']['name'] ?? '—',
                 $item['renter']['name'] ?? $item['unityProvider']['name'] ?? '—',

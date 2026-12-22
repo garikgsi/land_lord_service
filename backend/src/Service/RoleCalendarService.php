@@ -42,6 +42,18 @@ final readonly class RoleCalendarService
         return false === $id ? null : (int) $id;
     }
 
+    /** @return array{id: int, createdOn: string}|null */
+    public function pendingPublication(string $key): ?array
+    {
+        $row = $this->db->fetchAssociative(
+            "SELECT id, (created_at AT TIME ZONE 'UTC')::date AS created_on FROM role_calendar_events e
+             WHERE event_key = ? AND NOT EXISTS (SELECT 1 FROM role_calendar_completions c WHERE c.event_id = e.id)",
+            [$key],
+        );
+
+        return false === $row ? null : ['id' => (int) $row['id'], 'createdOn' => $row['created_on']];
+    }
+
     public function list(CalendarScope $scope, User $user, ContractCalendarQuery $range): array
     {
         $scope->requireAccess($user);

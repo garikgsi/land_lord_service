@@ -19,6 +19,7 @@ use App\Entity\User;
 use App\Event\ContractHistoryAction;
 use App\Event\ContractHistoryEvent;
 use App\Exception\InputException;
+use App\Notification\ContractNotificationEvent;
 use Doctrine\DBAL\LockMode;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
@@ -85,6 +86,11 @@ final readonly class ContractService
         $today = new \DateTimeImmutable('today');
         $status = $end < $record->getContractDate() ? 'cancelled' : ($end < $today ? 'finished' : ($record->getContractDate() > $today ? 'upcoming' : 'active'));
 
+        $space = $this->spaces->present($record->getSpace());
+        if (!$record->getContractType()->usesArea()) {
+            $space['square'] = '0';
+        }
+
         return [...($record->isDeleted() ? ['isDeleted' => true] : []),
             'validFrom' => $record->getValidFrom()?->format('Y-m-d\TH:i:s.u\Z'),
             'isSigned' => $record->isSigned(),
@@ -101,7 +107,7 @@ final readonly class ContractService
             'increaseDate' => $record->getIncreaseDate()?->format('Y-m-d'), 'increasePercent' => $record->getIncreasePercent(),
             'increaseIntervalMonths' => $record->getIncreaseIntervalMonths(),
             'nextIndexationReminderDate' => $this->reminderDate($record, new \DateTimeImmutable('today'))?->format('Y-m-d'),
-            'space' => $this->spaces->present($record->getSpace()),
+            'space' => $space,
             'renter' => $this->renters->present($record->getRenter()),
             'landLord' => $this->landLords->present($record->getLandLord()),
             'contractType' => $this->types->present($record->getContractType()),
@@ -199,6 +205,16 @@ final readonly class ContractService
 
     public function signingPreview(ContractInput $input, ?Contract $record = null): array
     {
+        $type = $this->types->find($input->contractTypeId) ?? throw new InputException('contractTypeId', 'Тип договора не найден.');
+        if ($type->usesArea()) {
+            $this->validateSquare($input->square);
+        }
+
+        return $this->planSigning($input, $record, $type->usesArea());
+    }
+
+    private function planSigning(ContractInput $input, ?Contract $record, bool $usesArea): array
+    {
         if (!$input->isSigned || $record?->isSigned()) {
             throw new InputException('isSigned', 'Расчёт доступен только при подписании неподписанного договора.');
         }
@@ -215,9 +231,11 @@ final readonly class ContractService
         );
         $terms = (array) $input;
         unset($terms['signingConfirmation']);
+        $terms['square'] = $usesArea ? $input->square : '0';
         $plan['confirmation'] = hash_hmac('sha256', json_encode([
             'contractId' => $record?->getId(),
             'validFrom' => $record?->getValidFrom()?->format('Y-m-d H:i:s.u'),
+            'usesArea' => $usesArea,
             'terms' => $terms,
             'plan' => $plan,
         ], JSON_THROW_ON_ERROR), $this->signingSecret);
@@ -256,9 +274,6 @@ final readonly class ContractService
         if (null !== $input->previousContractId && null === $previous) {
             throw new InputException('previousContractId', 'Предыдущий договор не найден.');
         }
-        if (null === $record && null === $previous && (null === $input->square || '' === $input->square)) {
-            throw new InputException('square', 'Укажите площадь нового помещения.');
-        }
         $start = new \DateTimeImmutable($input->contractDate);
         $end = new \DateTimeImmutable($input->expiryDate);
 
@@ -294,16 +309,31 @@ final readonly class ContractService
                     throw new ConflictHttpException('Подписание договора нельзя отменить.');
                 }
             }
-            $space = $record?->getSpace() ?? $previous?->getSpace();
+            SoftDeletionGuard::assertActive($this->em, $type);
+            $usesArea = $type->usesArea();
             $wasSigned = $record?->isSigned() ?? false;
+            $sourceUsesArea = ($record ?? $previous)?->getContractType()->usesArea();
+            $areaModeChanged = null !== $sourceUsesArea && $sourceUsesArea !== $usesArea;
+            if ($areaModeChanged && ($wasSigned || null !== $previous)) {
+                throw new InputException('contractTypeId', 'Для смены режима учёта площади оформите отдельный договор.');
+            }
+            $space = $record?->getSpace() ?? $previous?->getSpace();
+            $square = $usesArea ? $input->square : (null === $space || $areaModeChanged ? '0' : null);
+            if ($usesArea) {
+                if (null === $square && (null === $space || $areaModeChanged)) {
+                    throw new InputException('square', 'Укажите площадь нового помещения.');
+                }
+                $this->validateSquare($square);
+            }
             $oldEnd = $record?->getEffectiveEnd();
+            $oldStart = $record?->getContractDate();
             $holidayUntil = $this->holidayUntil($input, $record);
             $sameSignedPeriod = $wasSigned && $start == $record->getContractDate() && $end == $record->getExpiryDate();
             $rentChanged = $wasSigned && (!$sameSignedPeriod || !$this->numbers->same($record->getMonthlyPayment(), $input->monthlyPayment));
             if ($wasSigned && null !== $input->signingConfirmation) {
                 throw new ConflictHttpException('Договор уже подписан. Обновите карточку перед изменением реквизитов.');
             }
-            $signingPlan = $input->isSigned && !$wasSigned ? $this->signingPreview($input, $record) : null;
+            $signingPlan = $input->isSigned && !$wasSigned ? $this->planSigning($input, $record, $usesArea) : null;
             if (null !== $signingPlan && $signingPlan['monthCount'] > 0 && !hash_equals($signingPlan['confirmation'], $input->signingConfirmation ?? '')) {
                 throw new InputException('signingConfirmation', 'Расчёт требует подтверждения. Проверьте сумму и подтвердите начисление.');
             }
@@ -311,7 +341,7 @@ final readonly class ContractService
             $resizing = false;
             if (null !== $space) {
                 $objectChanged = $space->getObject()->getId() !== $object->getId();
-                $squareChanged = null !== $input->square && (bool) $this->em->getConnection()->fetchOne('SELECT ?::numeric <> ?::numeric', [$input->square, $space->getSquare()]);
+                $squareChanged = null !== $square && !$this->numbers->same($square, $space->getSquare());
                 if ($wasSigned && $objectChanged) {
                     throw new InputException('objectId', 'Объект подписанного договора не меняется. Оформите новый договор.');
                 }
@@ -319,11 +349,11 @@ final readonly class ContractService
                     throw new InputException('square', 'При перезаключении используется текущая площадь помещения.');
                 }
                 if ($wasSigned && $squareChanged) {
-                    $this->spaces->resize($space, $input->square);
+                    $this->spaces->resize($space, $square);
                     $resizing = true;
                 } elseif (null !== $record && ($objectChanged || $squareChanged)) {
                     $this->validatePeriods($space, null, null, null, $record->getId());
-                    $space = $this->spaces->reviseForDraft($space, $record->getId(), $object, $input->square ?? $space->getSquare(), $record->getRenter(), $renter);
+                    $space = $this->spaces->reviseForDraft($space, $record->getId(), $object, $square ?? $space->getSquare(), $record->getRenter(), $renter);
                 }
             }
             if (null === $record && null !== $previous) {
@@ -335,7 +365,7 @@ final readonly class ContractService
                 }
             }
             if (null === $space) {
-                $space = $this->spaces->create($object, $renter, $input->square, $input->spaceName);
+                $space = $this->spaces->create($object, $renter, $square, $input->spaceName);
             } elseif (null !== $space->getId()) {
                 $this->validatePeriods($space, $start, $end, $record?->getAnnulmentDate(), $record?->getId());
             }
@@ -368,7 +398,7 @@ final readonly class ContractService
             }
             $this->em->persist($saved);
             $this->em->flush();
-            if (!$sameSignedPeriod) {
+            if ($usesArea && !$sameSignedPeriod) {
                 $newContractId = null === $record && null === $previous ? $saved->getId() : null;
                 $this->spaces->assertAvailable($object, $newContractId);
             }
@@ -391,6 +421,16 @@ final readonly class ContractService
             } elseif ($rentChanged) {
                 $this->accruals->recalculateRent($saved, $actor);
             }
+            if (!$wasSigned && null !== $oldStart && ($saved->isSigned() || $oldStart != $start)) {
+                $this->calendar->completeForChange(
+                    CalendarScope::Lawyer,
+                    ContractNotificationEvent::Signing->value,
+                    'contract',
+                    $saved->getId(),
+                    $actor,
+                    $oldStart,
+                );
+            }
             if (null !== $actor && !$wasSigned && $saved->isSigned()) {
                 if (null !== $record) {
                     $this->calendar->completeForChange(CalendarScope::Lawyer, 'contract.unsigned', 'contract', $saved->getId(), $actor);
@@ -403,6 +443,13 @@ final readonly class ContractService
 
             return $saved;
         });
+    }
+
+    private function validateSquare(?string $square): void
+    {
+        if (null !== $square && !preg_match('/^(?=.*[1-9])[0-9]+(?:\.[0-9]+)?$/D', $square)) {
+            throw new InputException('square', 'Введите положительную площадь.');
+        }
     }
 
     private function completePreviousRenewal(Contract $signed, ?Contract $previous, User $actor, bool $wasDraft): void
@@ -665,7 +712,9 @@ final readonly class ContractService
                 throw new ConflictHttpException('Помещение договора изменилось. Обновите договор.');
             }
             $result = $action();
-            $this->spaces->assertAvailable($object);
+            if ($record->getContractType()->usesArea()) {
+                $this->spaces->assertAvailable($object);
+            }
 
             return $result;
         });

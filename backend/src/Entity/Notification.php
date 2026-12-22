@@ -86,7 +86,7 @@ class Notification
 
     public function getTaskPath(): ?string
     {
-        if (null === $this->dueDate || !preg_match('/^personal:([1-9][0-9]*)$/D', $this->deduplicationKey ?? '', $matches)
+        if (null === $this->dueDate || !preg_match('/^personal:([1-9][0-9]*)(?::[0-9]{4}-[0-9]{2}-[0-9]{2})?$/D', $this->deduplicationKey ?? '', $matches)
             || !CalendarScope::Lawyer->allows($this->user)) {
             return null;
         }

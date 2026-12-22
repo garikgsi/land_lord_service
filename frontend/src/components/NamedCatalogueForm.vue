@@ -6,8 +6,10 @@ import ModalFormActions from './ui/ModalFormActions.vue';
 import FormBackButton from './ui/FormBackButton.vue';
 import { computed, ref } from 'vue';
 import TextInput from './ui/TextInput.vue';
+import Tooltip from './ui/Tooltip.vue';
 import { useAuthStore } from '../store/auth';
 import useApi, { ApiError } from '../use/api';
+import type { ContractType } from '../types/models/ContractType';
 import type { NamedRecord } from '../types/models/NamedRecord';
 import type { NamedCatalogueFormProps } from '../types/components/NamedCatalogueForm';
 
@@ -16,10 +18,23 @@ const emit = defineEmits<{ saved: [record: NamedRecord]; cancel: [] }>();
 const auth = useAuthStore();
 const { api, errorText } = useApi();
 const name = ref(props.initial?.name ?? '');
+const type = props.initial && 'usesArea' in props.initial ? props.initial : undefined;
+const usesArea = ref(type?.usesArea ?? false);
+const areaLockHint = type?.areaLocked
+  ? 'Для этого типа уже созданы договоры. Изменение параметра невозможно.'
+  : undefined;
+const canEditArea = computed(() =>
+  props.kind === 'contract-types' &&
+  !type?.areaLocked &&
+  (auth.isSuperAdmin || (auth.user?.roles.includes('ROLE_LAWYER') ?? false)),
+);
 const saving = ref(false);
 const error = ref('');
 const errors = ref<Record<string, string>>({});
-const payload = computed(() => ({ name: name.value.trim() }));
+const payload = computed(() => ({
+  name: name.value.trim(),
+  ...(canEditArea.value ? { usesArea: usesArea.value } : {}),
+}));
 const original = ref(JSON.stringify(payload.value));
 const dirty = computed(() => JSON.stringify(payload.value) !== original.value);
 const nameValidation = computed(() => (name.value.trim() ? '' : 'Укажите наименование.'));
@@ -97,6 +112,25 @@ defineExpose({ saving, dirty });
             :error="errors.name"
             :validation-error="nameValidation"
           />
+        </div>
+        <div
+          v-if="kind === 'contract-types'"
+          class="col-12"
+        >
+          <Tooltip :text="areaLockHint">
+            <label class="form-check mb-0">
+              <input
+                v-model="usesArea"
+                type="checkbox"
+                class="form-check-input"
+                :class="{ 'pe-none': type?.areaLocked }"
+                :disabled="disabled || !canEditArea"
+              />
+              <span class="form-check-label">
+                Указывать площадь
+              </span>
+            </label>
+          </Tooltip>
         </div>
       </div>
       <div

@@ -7,18 +7,35 @@ import { computed, onMounted, ref } from 'vue';
 import { RouterLink, useRoute, onBeforeRouteLeave } from 'vue-router';
 import TextInput from '../components/ui/TextInput.vue';
 import IntInput from '../components/ui/IntInput.vue';
+import ReferenceSelect from '../components/ui/ReferenceSelect.vue';
 import useApi, { ApiError } from '../use/api';
 import { useAuthStore } from '../store/auth';
 import { useRolesStore } from '../store/roles';
-import type { NotificationType } from '../types/models/NotificationType';
+import {
+  contractNotificationEvents,
+  type ContractNotificationEvent,
+  type NotificationType,
+} from '../types/models/NotificationType';
 import { DATA_SAVED_MESSAGE } from '../messages';
 
-const { returnAfterSave } = useCreateNavigation();
+const { returnAfterCreate, returnAfterSave } = useCreateNavigation();
+const listPath = '/settings/notification-types';
 const route = useRoute();
 const auth = useAuthStore();
 const rolesStore = useRolesStore();
 const { api, errorText } = useApi();
 const record = ref<NotificationType>();
+const creating = computed(() => !route.params.id);
+const custom = computed(() => creating.value || !!record.value?.contractTypeId);
+const contractTypeId = ref<number | null>(null);
+const event = ref<ContractNotificationEvent | ''>('');
+const contractType = computed(() => {
+  const value = record.value;
+
+  return value?.contractTypeId && value.contractTypeName
+    ? { id: value.contractTypeId, name: value.contractTypeName }
+    : undefined;
+});
 const name = ref('');
 const days = ref('');
 const roles = ref<string[]>([]);
@@ -30,12 +47,14 @@ const error = ref('');
 const errors = ref<Record<string, string>>({});
 const repeating = computed(() => record.value?.timing === 'repeat');
 const dayLabel = computed(() => (repeating.value ? 'Повторять через, дней' : 'За сколько дней'));
-const title = computed(() => record.value?.name ?? 'Настройки уведомления');
+const title = computed(() => creating.value ? 'Новое уведомление' : record.value?.name ?? 'Настройки уведомления');
+const readOnly = computed(() => saving.value || !auth.isAdmin);
 const payload = computed(() => ({
   name: name.value.trim(),
   days: Number(days.value),
   roles: roles.value,
   isActive: isActive.value,
+  ...(custom.value ? { contractTypeId: contractTypeId.value, event: event.value || null } : {}),
 }));
 const dayError = computed(() =>
   /^\d+$/.test(days.value) &&
@@ -50,7 +69,8 @@ const canSave = computed(
   () =>
     !loading.value &&
     !saving.value &&
-    auth.canManageNotificationTypes &&
+    auth.isAdmin &&
+    (!custom.value || !!(contractTypeId.value && event.value)) &&
     !!name.value.trim() &&
     !dayError.value &&
     !Object.values(errors.value).some(Boolean) &&
@@ -64,6 +84,8 @@ function assign(value: NotificationType) {
   days.value = String(value.days);
   roles.value = [...value.roles];
   isActive.value = value.isActive;
+  contractTypeId.value = value.contractTypeId;
+  event.value = value.event ?? '';
   original.value = JSON.stringify(payload.value);
 }
 
@@ -80,7 +102,8 @@ function clearErrors() {
 async function load() {
   try {
     await rolesStore.load();
-    assign(await api<NotificationType>('/api/notification-types/' + route.params.id));
+
+    if (!creating.value) assign(await api<NotificationType>('/api/notification-types/' + route.params.id));
   } catch (e) {
     error.value = errorText(e);
   } finally {
@@ -96,14 +119,16 @@ async function save() {
 
   try {
     assign(
-      await api<NotificationType>('/api/notification-types/' + route.params.id, {
-        method: 'PUT',
+      await api<NotificationType>(creating.value ? '/api/notification-types' : '/api/notification-types/' + route.params.id, {
+        method: creating.value ? 'POST' : 'PUT',
         body: JSON.stringify(payload.value),
       }),
     );
     showNotice(DATA_SAVED_MESSAGE);
     saving.value = false;
-    await returnAfterSave();
+
+    if (creating.value) await returnAfterCreate(listPath);
+    else await returnAfterSave();
   } catch (e) {
     error.value = errorText(e);
 
@@ -128,7 +153,7 @@ onMounted(load);
       </p>
     </div>
     <RouterLink
-      to="/settings/notification-types"
+      :to="listPath"
       class="btn"
     >
       К списку
@@ -145,7 +170,7 @@ onMounted(load);
     Загрузка…
   </p>
   <section
-    v-else-if="record"
+    v-else-if="rolesStore.loaded && (record || creating)"
     class="card"
   >
     <form
@@ -162,7 +187,7 @@ onMounted(load);
             v-model="name"
             label="Наименование"
             required
-            :readonly="saving"
+            :readonly="readOnly"
             :error="errors.name"
             maxlength="255"
           />
@@ -173,10 +198,64 @@ onMounted(load);
             v-model="days"
             :label="dayLabel"
             required
-            :readonly="saving"
+            :readonly="readOnly"
             :error="errors.days"
             :validation-error="dayError"
           />
+        </div>
+      </div>
+      <div
+        v-if="custom"
+        class="row g-3 mt-1"
+      >
+        <div class="col-12 col-md-6">
+          <ReferenceSelect
+            id="notification-contract-type"
+            v-model="contractTypeId"
+            label="Тип договора"
+            endpoint="/api/contract-types"
+            :initial="contractType"
+            :allow-create="false"
+            :disabled="readOnly"
+            :error="errors.contractTypeId"
+            @update:model-value="clearErrors"
+          />
+        </div>
+        <div class="col-12 col-md-6">
+          <label
+            for="notification-contract-event"
+            class="form-label required"
+          >
+            Событие
+          </label>
+          <select
+            id="notification-contract-event"
+            v-model="event"
+            class="form-select"
+            :class="{ 'is-invalid': errors.event }"
+            :disabled="readOnly"
+            required
+          >
+            <option
+              value=""
+              disabled
+            >
+              Выберите событие
+            </option>
+            <option
+              v-for="(label, code) in contractNotificationEvents"
+              :key="code"
+              :value="code"
+            >
+              {{ label }}
+            </option>
+          </select>
+          <div
+            v-if="errors.event"
+            class="invalid-feedback"
+          >
+            {{ errors.event }}
+          </div>
         </div>
       </div>
       <fieldset class="mt-4">
@@ -194,7 +273,7 @@ onMounted(load);
               type="checkbox"
               :value="role.code"
               class="form-check-input"
-              :disabled="saving"
+              :disabled="readOnly"
             />
             <span class="form-check-label">
               {{ role.label }}
@@ -216,7 +295,7 @@ onMounted(load);
           v-model="isActive"
           type="checkbox"
           class="form-check-input"
-          :disabled="saving"
+          :disabled="readOnly"
         />
         <span class="form-check-label">
           Уведомления включены
@@ -224,6 +303,7 @@ onMounted(load);
       </label>
       <div class="d-flex flex-wrap gap-2 mt-4">
         <button
+          v-if="auth.isAdmin"
           type="submit"
           class="btn btn-primary"
           :disabled="!canSave"
@@ -231,7 +311,7 @@ onMounted(load);
         >
           {{ saveLabel }}
         </button>
-        <FormBackButton to="/settings/notification-types" />
+        <FormBackButton :to="listPath" />
       </div>
     </form>
   </section>

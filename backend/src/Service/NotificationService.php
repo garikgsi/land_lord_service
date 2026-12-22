@@ -10,6 +10,7 @@ use App\Entity\Notification;
 use App\Entity\RentalObject;
 use App\Entity\UnityProviderContract;
 use App\Entity\User;
+use App\Notification\ContractNotificationEvent;
 use App\Notification\NotificationChannel;
 use App\Notification\NotificationKind;
 use Doctrine\ORM\EntityManagerInterface;
@@ -165,7 +166,7 @@ final readonly class NotificationService
         $category = match ($kind) {
             NotificationKind::ContractExpiry->code(), NotificationKind::SupplierContractExpiry->code() => 'contract-renewal',
             NotificationKind::ContractIndexation->code() => 'contract-indexation',
-            NotificationKind::UnsignedContract->code() => 'contract-signing',
+            NotificationKind::UnsignedContract->code(), ContractNotificationEvent::Signing->value => 'contract-signing',
             NotificationKind::MeterReading->code() => 'meter-reading',
             default => 'other',
         };
@@ -178,7 +179,8 @@ final readonly class NotificationService
                 $action = match ($kind) {
                     NotificationKind::ContractExpiry->code() => 'Заканчивается договор',
                     NotificationKind::ContractIndexation->code() => 'Индексация договора № '.$contract->getContractNum(),
-                    NotificationKind::UnsignedContract->code() => 'Не подписан договор аренды',
+                    NotificationKind::UnsignedContract->code() => 'Не подписан договор',
+                    ContractNotificationEvent::Signing->value => 'Подписать договор',
                     default => null,
                 };
                 if (null !== $action) {

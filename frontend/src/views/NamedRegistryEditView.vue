@@ -6,6 +6,7 @@ import { RouterLink, onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import NamedCatalogueForm from '../components/NamedCatalogueForm.vue';
 import useApi from '../use/api';
 import { useAuthStore } from '../store/auth';
+import type { ContractType } from '../types/models/ContractType';
 import type { NamedRecord } from '../types/models/NamedRecord';
 import type { NamedRegistryProps } from '../types/components/NamedRegistry';
 import type { FormState } from '../types/components/FormState';
@@ -16,7 +17,7 @@ const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
 const { api, errorText } = useApi();
-const record = ref<NamedRecord>();
+const record = ref<NamedRecord | ContractType>();
 const form = ref<FormState | null>(null);
 const loading = ref(true);
 const loadError = ref('');
@@ -37,7 +38,7 @@ async function load() {
 
   try {
     if (!creating.value)
-      record.value = await api<NamedRecord>('/api/' + props.kind + '/' + route.params.id, {
+      record.value = await api<NamedRecord | ContractType>('/api/' + props.kind + '/' + route.params.id, {
         signal: current.signal,
       });
   } catch (e) {

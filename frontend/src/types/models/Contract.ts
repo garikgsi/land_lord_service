@@ -1,9 +1,9 @@
 import type { Space } from './Space';
 import type { Renter } from './Renter';
 import type { LandLord } from './LandLord';
-import type { NamedRecord } from './NamedRecord';
+import type { ContractType } from './ContractType';
 
-export type ContractUtilityPayment = 'agent' | 'variable' | 'independent';
+export type ContractUtilityPayment = 'agent' | 'variable' | 'independent' | 'not_accrued';
 
 export type ContractStatus = 'active' | 'upcoming' | 'finished' | 'cancelled';
 
@@ -43,7 +43,7 @@ export interface Contract {
   space: Space;
   renter: Renter;
   landLord: LandLord;
-  contractType: NamedRecord;
+  contractType: ContractType;
   status: ContractStatus;
   canRecontract: boolean;
   attentionDates: ContractAttentionDates;

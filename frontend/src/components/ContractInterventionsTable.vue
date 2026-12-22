@@ -107,7 +107,6 @@ const rows = computed<ContractInterventionRow[]>(() =>
     dateLabel: formatDate(item.interventionDate),
     reasonLabel: reasonLabels[item.reason],
     partyLabel: item.renter?.name ?? item.unityProvider?.name ?? '—',
-    contractTypeLabel: item.contractType === 'rental' ? 'Аренда' : 'Коммуналка',
     editPath:
       (item.contractType === 'rental' ? '/contracts/' : '/unity-provider-contracts/') +
       item.contractId,

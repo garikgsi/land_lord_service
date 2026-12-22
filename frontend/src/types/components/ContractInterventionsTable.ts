@@ -5,6 +5,5 @@ export interface ContractInterventionRow extends ContractIntervention {
   reasonLabel: string;
   dateClass: string;
   partyLabel: string;
-  contractTypeLabel: string;
   editPath: string;
 }

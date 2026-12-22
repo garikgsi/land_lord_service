@@ -15,8 +15,10 @@ final readonly class ObjectContractListQuery
         public int $page = 1,
         #[Assert\Length(max: 120)]
         public string $query = '',
-        #[Assert\Choice(choices: ['all', 'active', 'upcoming', 'finished', 'cancelled'])]
-        public string $status = 'active',
+        #[Assert\Choice(choices: ['all', 'signing', 'active', 'upcoming', 'finished', 'cancelled'])]
+        public string $status = 'all',
+        #[Assert\Positive]
+        public ?int $contractTypeId = null,
         #[Assert\Date]
         public ?string $periodFrom = null,
         #[Assert\Date]

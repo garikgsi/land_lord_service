@@ -23,6 +23,8 @@ class ContractType implements VersionedEntity
     public function __construct(
         #[ORM\Column(name: 'name', type: Types::TEXT)]
         private string $name,
+        #[ORM\Column(name: 'uses_area', options: ['default' => false])]
+        private bool $usesArea = false,
     ) {
     }
 
@@ -34,6 +36,16 @@ class ContractType implements VersionedEntity
     public function getName(): string
     {
         return $this->name;
+    }
+
+    public function usesArea(): bool
+    {
+        return $this->usesArea;
+    }
+
+    public function setUsesArea(bool $usesArea): void
+    {
+        $this->usesArea = $usesArea;
     }
 
     public function setName(string $name): void

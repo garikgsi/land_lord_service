@@ -104,7 +104,7 @@ nelmio_api_doc:
               type: integer
         NotificationType:
           type: object
-          required: [id, name, days, roles, isActive, timing]
+          required: [id, name, days, roles, isActive, timing, contractTypeId, contractTypeName, event]
           properties:
             id:
               type: integer
@@ -124,6 +124,16 @@ nelmio_api_doc:
                 type: string
             isActive:
               type: boolean
+            contractTypeId:
+              type: integer
+              nullable: true
+            contractTypeName:
+              type: string
+              nullable: true
+            event:
+              type: string
+              nullable: true
+              enum: [contract.expiry, contract.signing, contract.indexation, null]
         NotificationTypeList:
           type: object
           required: [items]
@@ -138,6 +148,7 @@ nelmio_api_doc:
             - id
             - contractId
             - contractType
+            - contractTypeLabel
             - isSigned
             - unityProvider
             - contractNum
@@ -157,6 +168,9 @@ nelmio_api_doc:
             contractType:
               type: string
               enum: [rental, utility]
+            contractTypeLabel:
+              type: string
+              description: Наименование из справочника для договора аренды. Для договора поставщика используется «Коммуналка».
             isSigned:
               type: boolean
               nullable: true
@@ -644,6 +658,15 @@ nelmio_api_doc:
               type: string
               minLength: 1
               description: 'Обязательное непустое наименование; пробелы по краям удаляются.'
+        ContractTypeInput:
+          allOf:
+            - $ref: '#/components/schemas/NamedRecordInput'
+            - type: object
+              properties:
+                usesArea:
+                  type: boolean
+                  nullable: true
+                  description: При создании по умолчанию false. При обновлении пропуск сохраняет значение. Менять признак может юрист или суперадминистратор, если нет договоров этого типа, включая удалённые.
         RenterContactInput:
           type: object
           required: [name]
@@ -723,6 +746,29 @@ nelmio_api_doc:
               type: "integer"
             pageSize:
               type: "integer"
+        ContractType:
+          allOf:
+            - $ref: '#/components/schemas/NamedRecord'
+            - type: object
+              required: [usesArea]
+              properties:
+                usesArea:
+                  type: boolean
+                  description: Площадь обязательна и резервируется на объекте.
+                areaLocked:
+                  type: boolean
+                  description: В отдельной записи справочника показывает наличие договора этого типа, включая удалённые договоры.
+        ContractTypeList:
+          type: object
+          required: [items, total, page, pageSize]
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/ContractType'
+            total: { type: integer }
+            page: { type: integer }
+            pageSize: { type: integer }
         Renter:
           type: "object"
           required: ["id", "name", "inn", "ownership"]
@@ -944,9 +990,9 @@ nelmio_api_doc:
           properties:
             utilityPayment:
               type: string
-              enum: [agent, variable, independent]
+              enum: [agent, variable, independent, not_accrued]
               default: variable
-              description: Способ оплаты коммуналки. При обновлении пропущенное поле сохраняет прежнее значение.
+              description: Способ оплаты коммуналки. При independent и not_accrued коммунальные начисления не создаются. При обновлении пропущенное поле сохраняет прежнее значение.
             hasHoliday:
               type: boolean
               default: false
@@ -967,7 +1013,7 @@ nelmio_api_doc:
             isSigned:
               type: boolean
               default: true
-              description: 'Подписан. Подписание доступно юристу и администратору. Черновик может иметь только договорные каникулярные начисления и исключён из долгов. Площадь резервируется сразу. После подписания снять отметку нельзя (409).'
+              description: 'Подписан. Подписание доступно юристу и администратору. Черновик может иметь только договорные каникулярные начисления и исключён из долгов. Площадь резервируется сразу при usesArea=true. После подписания снять отметку нельзя (409).'
             objectId:
               type: "integer"
               minimum: 1
@@ -978,7 +1024,7 @@ nelmio_api_doc:
               type: "integer"
               minimum: 1
               default: 1
-              description: "Тип аренда по умолчанию. Оба типа занимают площадь."
+              description: "Тип аренда по умолчанию. Площадь учитывается при usesArea=true."
             contractNum:
               type: "string"
               minLength: 1
@@ -1002,7 +1048,7 @@ nelmio_api_doc:
             square:
               type: "string"
               nullable: true
-              description: "Обязательна для первого договора. До подписания объект и площадь можно исправлять; null оставляет прежнюю площадь. Подписанный договор не меняет Space. Отрицательный остаток площади запрещён (422)."
+              description: "Для нового помещения обязательна положительная площадь при usesArea=true. Для прежнего помещения null сохраняет площадь. Отрицательный остаток запрещён (422). При usesArea=false переданное значение игнорируется, площадь договора равна 0."
             spaceName:
               type: "string"
               description: "Пустое значение: площадь + кв.м + Renter.name."
@@ -1031,7 +1077,7 @@ nelmio_api_doc:
               description: Начисленная сумма, долг и доступный остаток на момент запроса карточки.
             utilityPayment:
               type: string
-              enum: [agent, variable, independent]
+              enum: [agent, variable, independent, not_accrued]
             hasHoliday:
               type: boolean
             holidayUntil:
@@ -1118,7 +1164,7 @@ nelmio_api_doc:
             landLord:
               $ref: "#/components/schemas/LandLord"
             contractType:
-              $ref: "#/components/schemas/NamedRecord"
+              $ref: "#/components/schemas/ContractType"
             status:
               type: "string"
               enum: ["active", "upcoming", "finished", "cancelled"]
@@ -1325,7 +1371,7 @@ nelmio_api_doc:
               type: array
               items:
                 type: object
-                required: [id, contractNum, renterName, objectName, contractAmount, periodMonth, rent, utility, utilityRequired, rentBelowMonthlyPayment, canAddAccrual]
+                required: [id, contractNum, renterName, contractTypeName, objectName, contractAmount, periodMonth, rent, utility, utilityRequired, rentBelowMonthlyPayment, canAddAccrual]
                 properties:
                   id:
                     type: integer
@@ -1334,11 +1380,14 @@ nelmio_api_doc:
                     type: string
                   renterName:
                     type: string
+                  contractTypeName:
+                    type: string
+                    description: Наименование типа договора из справочника.
                   objectName:
                     type: string
                   contractAmount:
                     type: string
-                    description: Месячная плата, по которой рассчитано начисление. При отсутствии начисления используется действующая плата договора.
+                    description: Месячная плата, по которой рассчитано начисление. За неполный первый месяц без скидок и каникул используется начисленная сумма за дни аренды. При отсутствии начисления используется действующая плата договора.
                   periodMonth:
                     type: string
                     format: date
@@ -1354,7 +1403,7 @@ nelmio_api_doc:
                     type: boolean
                   rentBelowMonthlyPayment:
                     type: boolean
-                    description: Итоговое начисление меньше месячной ставки начисления за выбранный период.
+                    description: Итоговое начисление меньше суммы contractAmount за выбранный период.
                   canAddAccrual:
                     type: boolean
                     description: Можно создать недостающую аренду или предусмотренную договором коммуналку за выбранный месяц.
@@ -1385,7 +1434,7 @@ nelmio_api_doc:
               type: array
               items:
                 type: object
-                required: [id, periodMonth, accrualType, amount, utility, adjustment, isHoliday, isSecurityDeposit, depositCreditAmount, canCorrect, discount, contract, objectName, renterName, fullAccrual, remainingAmount, payment, payments, deletablePayments]
+                required: [id, periodMonth, accrualType, amount, utility, adjustment, isHoliday, isSecurityDeposit, depositCreditAmount, canCorrect, discount, contract, objectName, renterName, contractTypeName, fullAccrual, remainingAmount, payment, payments, deletablePayments]
                 properties:
                   id:
                     type: integer
@@ -1456,6 +1505,9 @@ nelmio_api_doc:
                     type: string
                   renterName:
                     type: string
+                  contractTypeName:
+                    type: string
+                    description: Наименование типа договора из справочника.
                   fullAccrual:
                     type: object
                     nullable: true

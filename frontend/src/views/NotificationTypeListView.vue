@@ -5,13 +5,23 @@ import Badge from '../components/ui/Badge.vue';
 import { computed, onMounted, ref } from 'vue';
 import DataTable from '../components/ui/DataTable.vue';
 import useApi from '../use/api';
+import useCreateNavigation from '../use/createNavigation';
+import { useAuthStore } from '../store/auth';
 import { useRolesStore } from '../store/roles';
 import type { NotificationTypeList } from '../types/api/NotificationTypeList';
-import type { NotificationType } from '../types/models/NotificationType';
-import type { TableColumn } from '../types/components/ui/DataTable';
+import { contractNotificationEvents, type NotificationType } from '../types/models/NotificationType';
+import type { TableColumn, TableCreateAction } from '../types/components/ui/DataTable';
 
 const { api, errorText } = useApi();
 const roles = useRolesStore();
+const auth = useAuthStore();
+const { fromTable } = useCreateNavigation();
+const createAction = computed<TableCreateAction | undefined>(() => auth.isAdmin ? {
+  label: 'Добавить уведомление',
+  text: 'Добавить',
+  mobileText: 'Добавить',
+  to: fromTable('/settings/notification-types/new'),
+} : undefined);
 const items = ref<NotificationType[]>([]);
 const loading = ref(true);
 const { sortQuery, changeSort } = useServerTableSort(() => void load());
@@ -19,6 +29,9 @@ const error = ref('');
 const rows = computed(() =>
   items.value.map((item) => ({
     ...item,
+    contractTypeName:
+      item.contractTypeName ?? (item.event || item.timing === 'repeat' ? 'Все кроме комуналки' : '—'),
+    eventLabel: item.event ? contractNotificationEvents[item.event] : '—',
     roleLabels: item.roles
       .map((role) => roles.labels[role as keyof typeof roles.labels] ?? role)
       .join(', '),
@@ -29,7 +42,9 @@ const rows = computed(() =>
   })),
 );
 const columns: TableColumn<(typeof rows.value)[number]>[] = [
-  { key: 'name', label: 'Тип уведомления' },
+  { key: 'name', label: 'Наименование' },
+  { key: 'contractTypeName', label: 'Тип договора' },
+  { key: 'eventLabel', label: 'Событие', sortable: false },
   { key: 'dayLabel', label: 'Срок / периодичность' },
   { key: 'roleLabels', label: 'Получатели' },
   { key: 'statusLabel', label: 'Состояние' },
@@ -76,6 +91,7 @@ onMounted(load);
   />
   <section class="card">
     <DataTable
+      :create-action="createAction"
       server-sorting
       @sort-change="changeSort"
       :rows="rows"
