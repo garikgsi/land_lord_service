@@ -68,6 +68,8 @@ services:
     restart: unless-stopped
     ports:
       - ${HTTP_BIND:-127.0.0.1}:${HTTP_PORT:-18081}:80
+    extra_hosts:
+      - lls-webhook:host-gateway
     volumes:
       - ./var/production/mobile:/srv/mobile:ro
     depends_on:

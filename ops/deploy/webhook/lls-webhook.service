@@ -1,0 +1,22 @@
+[Unit]
+Description=LandLordService GitHub webhook receiver
+After=network.target
+
+[Service]
+Type=exec
+DynamicUser=yes
+StateDirectory=lls-webhook
+StateDirectoryMode=0700
+LoadCredential=github-secret:/etc/lls-webhook/github.secret
+Environment=LLS_WEBHOOK_LISTEN=127.0.0.1:18083
+ExecStart=/usr/local/libexec/lls-webhook -listen ${LLS_WEBHOOK_LISTEN} -inbox /var/lib/lls-webhook/inbox
+Restart=on-failure
+UMask=0077
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+PrivateTmp=yes
+MemoryMax=128M
+
+[Install]
+WantedBy=multi-user.target

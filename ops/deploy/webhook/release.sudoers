@@ -1,0 +1,5 @@
+# Visible only inside the lls-webhook-release systemd mount namespace.
+Defaults env_reset, verifypw=never
+Defaults secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+igor ALL=(root) NOPASSWD: /usr/bin/docker, /var/www/LandLordService/bin/deploy, /usr/bin/env LLS_BUILD_X25519=1 ./bin/deploy
+igor ALL=(root) NOPASSWD: /usr/bin/test ! -e /var/backups/lls/restart.json, /usr/bin/test -s /var/www/LandLordService/var/production/postgresql/18/docker/PG_VERSION

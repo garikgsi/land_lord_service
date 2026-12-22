@@ -512,7 +512,12 @@ onBeforeUnmount(() => {
               />
             </div>
           </div>
-          <fieldset class="mb-3">
+          <!-- Let Vue update the checkbox array on change before clearing form errors. -->
+          <fieldset
+            class="mb-3"
+            @input.stop
+            @change="clearServerErrors"
+          >
             <legend class="form-label">
               Роли доступа
             </legend>

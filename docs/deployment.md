@@ -19,6 +19,23 @@ Git нужен, если исходники доставляются через 
 
 На новом сервере после `ssh lls` выполняйте `~/publish.sh --check` для проверки и `~/publish.sh` для согласованного релиза от igor. Обёртка установлена в домашней папке. Перенос выполнен 17.12.2026. Проверочный проект удалён. Рабочая БД подключена, проверка ~/publish.sh --check прошла. Первый запуск создаёт метаданные Git для проверенного комплекта c015585. Далее выполняются fetch и merge --ff-only из origin/main с проверкой SHA, bin/deploy --check, bin/deploy и проверки API и обработчика. Проверка не обновляет исходники. Подробно см. [техническую справку](lls-recovery-reference.md), раздел 14.
 
+## Приём событий GitHub на CRM
+
+Маршрут `POST /webhooks/github` на существующем домене CRM проксируется из Nginx к отдельной службе `lls-webhook` по внутреннему порту 18083. Контейнер находит машину Docker по имени `lls-webhook`, которое Compose связывает с `host-gateway`. На CRM в drop-in службы задаётся `LLS_WEBHOOK_LISTEN` с адресом этого шлюза. Synology доставляет запрос по действующему правилу `crm.borkaborka.ru`. [Исходники и unit](../ops/deploy/webhook/).
+
+В GitHub подписка использует событие Push, формат `application/json` и проверку TLS. Служба получает секрет через `LoadCredential` из `/etc/lls-webhook/github.secret`, проверяет `X-Hub-Signature-256` и сохраняет SHA обычного push в `main` в закрытом каталоге `/var/lib/lls-webhook/inbox`. Ответ 202 подтверждает запись события, а `ping` возвращает 204. Неподписанный POST возвращает 401.
+
+`lls-webhook-release.path` запускает `lls-webhook-release.service` при появлении записи. Служба проверяет SHA `origin/main`, пропускает устаревшие события и вызывает штатный `~/publish.sh` от `igor`. Скрипт сверяет SHA перед выкладкой и проверяет наличие маршрута в целевой ревизии. При занятой блокировке публикации или бэкапе запись остаётся в очереди. Правила `sudo` для службы загружаются в отдельном пространстве монтирования systemd. SHA и результат последней попытки хранятся в `/var/lib/lls-webhook-release/status.json`.
+
+Первый push для рабочего автодеплоя должен включать маршрут из `docker/nginx/production.conf` и привязку `lls-webhook:host-gateway` в `compose.production.yaml`. Состояние очереди и журнал запуска видны на CRM.
+
+```sh
+systemctl status lls-webhook.service lls-webhook-release.path
+sudo journalctl -u lls-webhook-release.service -n 100 --no-pager
+```
+
+Если выкладка завершилась ошибкой после запуска, проверьте журнал и состояние БД перед повтором. Повторная доставка того же SHA автоматически не запустит ещё одну попытку.
+
 ## IP клиента и журнал входа
 
 18.12.2026 на CRM проверены три запроса к `/api/healthz`. Nginx принимает соединение от
