@@ -56,14 +56,13 @@ test('editing either field after picking offers the corrected credentials', asyn
   }
 });
 
-test('cancel, empty list and provider failure preserve manual input and unlock the form', async () => {
+test('cancel, empty list and provider failure leave the empty form ready for manual input', async () => {
   const { form, manager } = setup();
 
-  form.email.value = 'manual@example.test';
-  form.password.value = 'manual password';
   manager.pick.mock.mockImplementationOnce(async () => undefined);
   await form.pick();
   assert.equal(form.hint.value, '');
+  assert.equal(form.picking.value, false);
 
   for (const code of ['EMPTY', 'UNAVAILABLE']) {
     manager.pick.mock.mockImplementationOnce(async () => {
@@ -72,10 +71,13 @@ test('cancel, empty list and provider failure preserve manual input and unlock t
     await form.pick();
     assert.match(form.hint.value, code === 'EMPTY' ? /Нет сохранённых/ : /недоступен/);
     assert.equal(form.picking.value, false);
-    assert.equal(form.email.value, 'manual@example.test');
-    assert.equal(form.password.value, 'manual password');
+    assert.equal(form.email.value, '');
+    assert.equal(form.password.value, '');
   }
 
+  form.email.value = 'manual@example.test';
+  form.password.value = 'manual password';
+  assert.equal(form.hint.value, '');
   manager.save.mock.mockImplementation(async () => {
     throw new Error('Provider unavailable');
   });
@@ -85,7 +87,7 @@ test('cancel, empty list and provider failure preserve manual input and unlock t
   assert.equal(manager.save.mock.callCount(), 2);
 });
 
-test('a second tap while the picker is open does not start another request', async () => {
+test('refocusing while the picker is open does not start another request', async () => {
   const { form, manager } = setup();
   const first = form.pick();
 
@@ -94,11 +96,40 @@ test('a second tap while the picker is open does not start another request', asy
   assert.equal(manager.pick.mock.callCount(), 1);
 });
 
+test('refocusing a partially filled form leaves manual input intact', async () => {
+  for (const [field, value] of Object.entries(credentials)) {
+    const { form, manager } = setup();
+
+    form[field].value = value;
+
+    await form.pick();
+
+    assert.equal(manager.pick.mock.callCount(), 0);
+    assert.equal(form[field].value, value);
+  }
+});
+
+test('manual input entered while looking up credentials takes precedence', async () => {
+  const { form, manager, login } = setup();
+  const pending = form.pick();
+
+  form.email.value = 'manual@example.test';
+  await pending;
+
+  assert.equal(form.email.value, 'manual@example.test');
+  assert.equal(form.password.value, '');
+  assert.equal(form.picking.value, false);
+  assert.equal(manager.pick.mock.callCount(), 1);
+  assert.equal(login.mock.callCount(), 0);
+});
+
 test('web login does not require a native manager', async () => {
   const login = mock.fn(async () => {});
   const form = useLoginForm(login);
 
-  assert.equal(form.canPick, false);
+  await form.pick();
+  assert.equal(form.picking.value, false);
+  assert.equal(form.hint.value, '');
   form.email.value = credentials.email;
   form.password.value = credentials.password;
   await form.signIn();

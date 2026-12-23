@@ -35,7 +35,7 @@ export default function useLoginForm(
   );
 
   async function pick() {
-    if (!manager || picking.value) return;
+    if (!manager || picking.value || email.value || password.value) return;
 
     picking.value = true;
     hint.value = '';
@@ -43,7 +43,7 @@ export default function useLoginForm(
     try {
       const saved = await manager.pick();
 
-      if (!saved) return;
+      if (!saved || email.value || password.value) return;
 
       visible.value = false;
       email.value = saved.email;
@@ -71,5 +71,5 @@ export default function useLoginForm(
     if (offerSave) await offerPasswordSave(username, secret, manager);
   }
 
-  return { email, password, visible, picking, hint, pick, signIn, canPick: !!manager };
+  return { email, password, visible, picking, hint, pick, signIn };
 }

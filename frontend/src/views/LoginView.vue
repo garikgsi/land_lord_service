@@ -11,16 +11,13 @@ import useLoginForm from '../use/loginForm';
 const auth = useAuthStore();
 
 const { errorText } = useApi();
-const { email, password, visible, picking, hint, pick, signIn, canPick } = useLoginForm(auth.login);
+const { email, password, visible, picking, hint, pick, signIn } = useLoginForm(auth.login);
 const submitting = ref(false);
 const busy = computed(() => submitting.value || picking.value);
 const error = ref('');
 const route = useRoute();
 const router = useRouter();
 
-const pickerLabel = computed(() =>
-  picking.value ? 'Открываем менеджер паролей…' : 'Заполнить из менеджера паролей',
-);
 const submitLabel = computed(() => (submitting.value ? 'Входим…' : 'Войти'));
 
 const passwordType = computed(() => (visible.value ? 'text' : 'password'));
@@ -89,15 +86,6 @@ async function submit() {
       :message="hint"
     />
     <form @submit.prevent="submit">
-      <button
-        v-if="canPick"
-        type="button"
-        class="btn btn-outline-primary w-100 mb-3"
-        :disabled="busy"
-        @click="pick"
-      >
-        {{ pickerLabel }}
-      </button>
       <label
         class="form-label"
         for="login-email"
@@ -111,7 +99,8 @@ async function submit() {
         autocomplete="username"
         required
         maxlength="254"
-        :disabled="busy"
+        :disabled="submitting"
+        @focus="pick"
       />
       <label
         class="form-label"

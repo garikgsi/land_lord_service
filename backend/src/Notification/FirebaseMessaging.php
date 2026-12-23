@@ -30,6 +30,31 @@ final class FirebaseMessaging
     /** False means the registration is no longer valid. */
     public function send(#[\SensitiveParameter] string $token, \App\Entity\Notification $notification): bool
     {
+        $notificationId = $notification->getId();
+
+        return $this->post([
+            'token' => $token,
+            'notification' => ['title' => 'Land Lord Service', 'body' => 'Откройте напоминание по договору.'],
+            'data' => array_filter([
+                'notificationId' => (string) $notificationId,
+                'sourcePath' => $notification->getSourcePath(),
+                'taskPath' => $notification->getTaskPath(),
+            ]),
+            'android' => ['notification' => ['tag' => 'lls-'.$notificationId]],
+        ]);
+    }
+
+    public function sendBuildResult(#[\SensitiveParameter] string $token, string $revision, string $body, bool $validateOnly): bool
+    {
+        return $this->post([
+            'token' => $token,
+            'notification' => ['title' => 'Сборка LLS', 'body' => $body],
+            'android' => ['notification' => ['tag' => 'lls-build-'.$revision]],
+        ], $validateOnly);
+    }
+
+    private function post(#[\SensitiveParameter] array $message, bool $validateOnly = false): bool
+    {
         if (time() >= $this->expires) {
             $key = json_decode(file_get_contents($this->credentials), true, flags: JSON_THROW_ON_ERROR);
             $account = new ServiceAccountCredentials('https://www.googleapis.com/auth/firebase.messaging', $key);
@@ -39,23 +64,17 @@ final class FirebaseMessaging
             $this->expires = time() + $auth['expires_in'] - 60;
         }
 
-        $notificationId = $notification->getId();
+        $payload = ['message' => $message];
+        if ($validateOnly) {
+            $payload['validate_only'] = true;
+        }
         $response = $this->client->post($this->endpoint, [
             'headers' => ['Authorization' => 'Bearer '.$this->bearer],
             'http_errors' => false,
-            'json' => ['message' => [
-                'token' => $token,
-                'notification' => ['title' => 'Land Lord Service', 'body' => 'Откройте напоминание по договору.'],
-                'data' => array_filter([
-                    'notificationId' => (string) $notificationId,
-                    'sourcePath' => $notification->getSourcePath(),
-                    'taskPath' => $notification->getTaskPath(),
-                ]),
-                'android' => ['notification' => ['tag' => 'lls-'.$notificationId]],
-            ]],
+            'json' => $payload,
         ]);
         $body = json_decode((string) $response->getBody(), true, flags: JSON_THROW_ON_ERROR);
-        if (200 === $response->getStatusCode() && !empty($body['name'])) {
+        if (200 === $response->getStatusCode() && ($validateOnly || !empty($body['name']))) {
             return true;
         }
         if (401 === $response->getStatusCode()) {

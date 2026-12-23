@@ -466,6 +466,36 @@ final class NotificationTest extends WebTestCase
         $this->assertDeliverySequence($row['id']);
     }
 
+    public function testBuildPushSelectsDevicesOfActiveRecipientOnly(): void
+    {
+        $devices = new \App\Service\PushDeviceService($this->em->getConnection());
+        $owner = $this->user();
+        $other = $this->user();
+        $sessions = [];
+        foreach ([$owner, $owner, $other] as $user) {
+            $session = new AccessToken($user, bin2hex(random_bytes(32)), new \DateTimeImmutable('+1 hour'));
+            $this->em->persist($session);
+            $sessions[] = $session;
+        }
+        $this->em->flush();
+        foreach ($sessions as $i => $session) {
+            $devices->register($session->getId(), 'test-device-'.$i);
+        }
+        self::assertEqualsCanonicalizing(['test-device-0', 'test-device-1'], array_values($devices->forActiveUser($owner->getId())));
+        $owner->setBlocked(true);
+        $this->em->flush();
+        self::assertSame([], $devices->forActiveUser($owner->getId()));
+        $owner->setBlocked(false);
+        $owner->setActive(false);
+        $this->em->flush();
+        self::assertSame([], $devices->forActiveUser($owner->getId()));
+        $owner->setActive(true);
+        $this->em->flush();
+        $devices->unregister($sessions[0]->getId());
+        $devices->register($sessions[2]->getId(), 'test-device-1');
+        self::assertSame([], $devices->forActiveUser($owner->getId()));
+    }
+
     public function testFcmSendsBothLinksAndRecognizesExpiredDevice(): void
     {
         $message = $this->notifications->notify(
@@ -480,6 +510,8 @@ final class NotificationTest extends WebTestCase
             $responses = new \GuzzleHttp\Handler\MockHandler([
                 new \GuzzleHttp\Psr7\Response(200, [], '{"access_token":"fake","expires_in":3600,"token_type":"Bearer"}'),
                 new \GuzzleHttp\Psr7\Response(200, [], '{"name":"projects/test/messages/1"}'),
+                new \GuzzleHttp\Psr7\Response(200, [], '{}'),
+                new \GuzzleHttp\Psr7\Response(200, [], '{"name":"projects/test/messages/2"}'),
                 new \GuzzleHttp\Psr7\Response(404, [], '{"error":{"details":[{"errorCode":"UNREGISTERED"}]}}'),
                 new \GuzzleHttp\Psr7\Response(503, [], '{}'),
             ]);
@@ -490,6 +522,17 @@ final class NotificationTest extends WebTestCase
             self::assertStringNotContainsString('Private', (string) $request->getBody());
             self::assertSame(['notificationId' => (string) $message->getId(), 'sourcePath' => '/contracts/34',
                 'taskPath' => '/calendar?event=99&date=2027-03-31'], json_decode((string) $request->getBody(), true)['message']['data']);
+            $revision = str_repeat('a', 40);
+            $expected = ['message' => [
+                'token' => 'build-device',
+                'notification' => ['title' => 'Сборка LLS', 'body' => 'Результат'],
+                'android' => ['notification' => ['tag' => 'lls-build-'.$revision]],
+            ]];
+            foreach ([true, false] as $check) {
+                self::assertTrue($firebase->sendBuildResult('build-device', $revision, 'Результат', $check));
+                self::assertSame($expected + ($check ? ['validate_only' => true] : []),
+                    json_decode((string) $responses->getLastRequest()->getBody(), true, flags: JSON_THROW_ON_ERROR));
+            }
             self::assertFalse($firebase->send('expired', $message));
             $this->expectException(\RuntimeException::class);
             $firebase->send('retry', $message);

@@ -13,6 +13,8 @@ PROJECT = Path("/var/www/LandLordService")
 INBOX = Path("/var/lib/lls-webhook/inbox")
 STATE = Path("/var/lib/lls-webhook-release/status.json")
 PUBLISH = "/home/igor/publish.sh"
+PUSH_USER = Path("/etc/lls-webhook/build-push-user")
+PUSH_DIR = Path("/usr/local/libexec/lls-build-push")
 ORIGIN = "https://github.com/garikgsi/land_lord_service.git"
 BRANCH = "refs/heads/main"
 SHA = re.compile(r"[0-9a-f]{40}")
@@ -49,7 +51,33 @@ def record(state, revision, status):
     os.replace(pending, state)
 
 
-def process(inbox, state, current_revision, publish, wait):
+def notify_result(revision, status, seconds):
+    minutes, seconds = divmod(seconds, 60)
+    result = "успешно" if status == "published" else "ошибка"
+    text = f"push в main · {revision[:7]} · {result} · {minutes} мин {seconds:02d} с"
+    print(f"Сборка LLS · {text}", flush=True)
+    if not PUSH_USER.is_file():
+        return
+    recipient = PUSH_USER.read_text(encoding="ascii").strip()
+    if not re.fullmatch(r"[1-9][0-9]{0,9}", recipient):
+        raise ValueError("Invalid build push recipient")
+    run_push(PUSH_DIR, "send", recipient, revision, text)
+
+
+def run_push(directory, *args):
+    # A failed deployment may leave the normal worker stopped. Use the local
+    # notifications image with its read-only FCM mount, without starting services.
+    run_as_owner(
+        "/usr/bin/sudo", "-n", "/usr/bin/docker", "compose", "--env-file", ".env.production",
+        "-f", "compose.production.yaml", "-f", str(directory / "compose.push.yaml"),
+        "run", "--rm", "--no-deps",
+        "-T", "-v", f"{directory}:/run/build-push:ro", "notifications",
+        "php", "/run/build-push/notify.php", *args,
+        timeout=40, check=True,
+    )
+
+
+def process(inbox, state, current_revision, publish, wait, notify=notify_result):
     batch = list(inbox.iterdir())
     if not batch:
         return 0
@@ -89,7 +117,12 @@ def process(inbox, state, current_revision, publish, wait):
 
     record(state, revision, "running")
     print(f"Publishing origin/main {revision}", flush=True)
-    result = publish(revision)
+    started = time.monotonic()
+    try:
+        result = publish(revision)
+    except (OSError, subprocess.SubprocessError) as error:
+        print(f"Publisher failed: {type(error).__name__}", flush=True)
+        result = 1
     if result == RETRY:
         record(state, revision, "deferred")
         wait()
@@ -98,6 +131,11 @@ def process(inbox, state, current_revision, publish, wait):
     record(state, revision, status)
     candidate.unlink(missing_ok=True)
     print(f"{revision}: {status}", flush=True)
+    # Delivery is best effort. A failure here must never replay a deployment.
+    try:
+        notify(revision, status, int(time.monotonic() - started))
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        print(f"Build notification failed: {type(error).__name__}", flush=True)
     return result
 
 
@@ -113,10 +151,13 @@ def publish(revision):
 
 
 def main():
+    if sys.argv[1:] == ["--check-push"]:
+        run_push(PUSH_DIR if PUSH_DIR.is_dir() else Path(__file__).resolve().parent, "check")
+        return 0
     if sys.argv[1:] == ["--check"]:
         return run_as_owner(PUBLISH, "--check").returncode
     if sys.argv[1:]:
-        raise SystemExit("Expected --check or no arguments")
+        raise SystemExit("Expected --check, --check-push or no arguments")
     return process(INBOX, STATE, origin_revision, publish, lambda: time.sleep(30))
 
 

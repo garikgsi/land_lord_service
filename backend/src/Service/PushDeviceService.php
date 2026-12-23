@@ -29,6 +29,17 @@ final readonly class PushDeviceService
     }
 
     /** @return array<int, string> */
+    public function forActiveUser(int $userId): array
+    {
+        return $this->db->fetchAllKeyValue(<<<'SQL'
+            SELECT d.id, d.token FROM push_devices d
+            JOIN access_tokens a ON a.id = d.access_token_id
+            JOIN users u ON u.id = a.user_id
+            WHERE u.id = ? AND u.active AND NOT u.blocked
+            SQL, [$userId]);
+    }
+
+    /** @return array<int, string> */
     public function pending(int $userId, int $deliveryId): array
     {
         return $this->db->fetchAllKeyValue(<<<'SQL'
