@@ -1,6 +1,7 @@
 [Unit]
 Description=LandLordService GitHub webhook receiver
-After=network.target
+Wants=docker.service
+After=network.target docker.service
 
 [Service]
 Type=exec
@@ -11,6 +12,7 @@ LoadCredential=github-secret:/etc/lls-webhook/github.secret
 Environment=LLS_WEBHOOK_LISTEN=127.0.0.1:18083
 ExecStart=/usr/local/libexec/lls-webhook -listen ${LLS_WEBHOOK_LISTEN} -inbox /var/lib/lls-webhook/inbox
 Restart=on-failure
+RestartSec=10s
 UMask=0077
 NoNewPrivileges=yes
 ProtectHome=yes

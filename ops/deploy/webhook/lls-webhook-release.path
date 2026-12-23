@@ -1,6 +1,5 @@
 [Unit]
 Description=Watch the LandLordService GitHub push queue
-After=lls-webhook.service
 
 [Path]
 DirectoryNotEmpty=/var/lib/lls-webhook/inbox

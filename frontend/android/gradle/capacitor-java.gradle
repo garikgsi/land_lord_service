@@ -1,0 +1,44 @@
+// Build the locked Capacitor sources with local fixes until upstream ships them.
+// Keep npm ci, cap sync and Android Studio builds independent of mutable node_modules.
+def prepareJava = { Project module, Map fixes ->
+    module.pluginManager.withPlugin('com.android.library') {
+        def sources = module.layout.buildDirectory.dir('generated/capacitorJava')
+        def prepared = module.tasks.register('prepareCapacitorJava', Sync) {
+            inputs.property('fixes', fixes)
+            from module.file('src/main/java')
+            into sources
+            filteringCharset = 'UTF-8'
+            fixes.each { path, replacements ->
+                filesMatching(path) {
+                    filter { String line ->
+                        replacements.getOrDefault(line.trim(), line)
+                    }
+                }
+            }
+        }
+        module.android.sourceSets.main.java.setSrcDirs([sources])
+        module.tasks.named('preBuild') { dependsOn prepared }
+    }
+}
+
+prepareJava(project(':capacitor-android'), [
+    'com/getcapacitor/BridgeWebChromeClient.java': [
+        'private ActivityResultLauncher permissionLauncher;': '    private ActivityResultLauncher<String[]> permissionLauncher;',
+        'private ActivityResultLauncher activityLauncher;': '    private ActivityResultLauncher<Intent> activityLauncher;',
+    ],
+    'com/getcapacitor/Plugin.java': [
+        'CopyOnWriteArrayList<PluginCall> listenersCopy = new CopyOnWriteArrayList(listeners);':
+            '        CopyOnWriteArrayList<PluginCall> listenersCopy = new CopyOnWriteArrayList<>(listeners);',
+    ],
+])
+
+// Both extras bundles carry arbitrary keys and mixed types. Android's typed getters
+// would drop values. Limit the exception to the two raw reads, never the whole plugin.
+prepareJava(project(':capacitor-push-notifications'), [
+    'com/capacitorjs/plugins/pushnotifications/PushNotificationsPlugin.java': [
+        'dataObject.put(key, bundle.get(key));': '''                    @SuppressWarnings("deprecation") Object extra = bundle.get(key);
+                    dataObject.put(key, extra);''',
+        'extras.put(key, notification.extras.get(key));': '''                    @SuppressWarnings("deprecation") Object extra = notification.extras.get(key);
+                    extras.put(key, extra);''',
+    ],
+])

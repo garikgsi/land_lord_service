@@ -1,5 +1,4 @@
 include ':app'
-include ':capacitor-cordova-android-plugins'
-project(':capacitor-cordova-android-plugins').projectDir = new File('./capacitor-cordova-android-plugins/')
 
+// Only Capacitor plugins are installed. The generated Cordova module is empty.
 apply from: 'capacitor.settings.gradle'

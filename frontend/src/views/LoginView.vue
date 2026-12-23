@@ -6,30 +6,34 @@ import { useRoute, useRouter, RouterLink } from 'vue-router';
 import AuthCard from '../components/AuthCard.vue';
 import { useAuthStore } from '../store/auth';
 import useApi from '../use/api';
+import useLoginForm from '../use/loginForm';
 
 const auth = useAuthStore();
 
 const { errorText } = useApi();
-const email = ref('');
-const password = ref('');
-const visible = ref(false);
-const busy = ref(false);
+const { email, password, visible, picking, hint, pick, signIn, canPick } = useLoginForm(auth.login);
+const submitting = ref(false);
+const busy = computed(() => submitting.value || picking.value);
 const error = ref('');
 const route = useRoute();
 const router = useRouter();
 
-const submitLabel = computed(() => (busy.value ? 'Входим…' : 'Войти'));
+const pickerLabel = computed(() =>
+  picking.value ? 'Открываем менеджер паролей…' : 'Заполнить из менеджера паролей',
+);
+const submitLabel = computed(() => (submitting.value ? 'Входим…' : 'Войти'));
 
 const passwordType = computed(() => (visible.value ? 'text' : 'password'));
 const visibilityLabel = computed(() => (visible.value ? 'Скрыть' : 'Показать'));
 
 async function submit() {
-  busy.value = true;
+  if (busy.value) return;
+
+  submitting.value = true;
   error.value = '';
 
   try {
-    await auth.login(email.value, password.value);
-    password.value = '';
+    await signIn();
     const next = route.query.redirect;
 
     const destination =
@@ -50,7 +54,7 @@ async function submit() {
   } catch (e) {
     error.value = errorText(e);
   } finally {
-    busy.value = false;
+    submitting.value = false;
   }
 }
 </script>
@@ -79,7 +83,21 @@ async function submit() {
       v-if="error"
       :message="error"
     />
+    <ReportNotice
+      v-if="hint"
+      tone="info"
+      :message="hint"
+    />
     <form @submit.prevent="submit">
+      <button
+        v-if="canPick"
+        type="button"
+        class="btn btn-outline-primary w-100 mb-3"
+        :disabled="busy"
+        @click="pick"
+      >
+        {{ pickerLabel }}
+      </button>
       <label
         class="form-label"
         for="login-email"
@@ -115,6 +133,7 @@ async function submit() {
         <button
           type="button"
           class="btn"
+          :disabled="busy"
           :aria-pressed="visible"
           :title="visibilityLabel"
           @click="visible = !visible"

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { useRouter } from 'vue-router';
+import { offerPasswordSave } from '../use/loginForm';
 import { useAuthStore } from '../store/auth';
 import useApi, { ApiError } from '../use/api';
 import type { ApiErrors } from '../types/use/Api';
@@ -51,11 +52,14 @@ async function save() {
   saving.value = true;
 
   try {
+    const email = auth.user?.email;
     const changed = await auth.changePassword(currentPassword.value, newPassword.value, confirmPassword.value);
 
     emit('close');
 
     if (changed) {
+      if (email) await offerPasswordSave(email, newPassword.value);
+
       await router.replace({ path: '/login', query: { reset: '1', redirect: '/profile' } });
     }
   } catch (failure) {
