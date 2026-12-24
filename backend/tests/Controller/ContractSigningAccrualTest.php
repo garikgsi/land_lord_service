@@ -546,6 +546,51 @@ final class ContractSigningAccrualTest extends WebTestCase
         self::assertResponseStatusCodeSame(422);
     }
 
+    public function testChangingPaymentDayUpdatesTheCurrentRentDebtOnBothContractEndpoints(): void
+    {
+        $this->clock->modify('2027-01-24 23:59:59 +03:00');
+        $body = [...$this->body(), 'isSigned' => true];
+        $preview = $this->call('POST', '/api/contracts/signing-preview', $body);
+        $contract = $this->call('POST', '/api/contracts', [...$body, 'signingConfirmation' => $preview['confirmation']]);
+        self::assertResponseStatusCodeSame(201);
+        $contractPath = '/api/contracts/'.$contract['id'];
+        $actor = $this->token('ROLE_DIRECTOR');
+        $scope = 'periodMonth=2027-01-01&objectId='.$body['objectId'];
+        $reportPath = '/api/accruals?'.$scope;
+        $oldPeriod = $this->call('GET', $contractPath.'/accruals?periodMonth=2026-12-01')['items'][0];
+        $original = $this->call('GET', $reportPath.'&debtOnly=1', token: $actor)['items'][0];
+        self::assertSame('2027-01-05', $original['paymentDueDate']);
+        $this->call('POST', $contractPath.'/accruals/'.$original['id'].'/payments', ['amount' => '1500', 'paymentDate' => '2027-01-24'], $actor);
+        self::assertResponseStatusCodeSame(201);
+
+        $this->call('PUT', $contractPath, [...$body, 'paymentDueDay' => 25]);
+        self::assertResponseIsSuccessful();
+        $before = $this->call('GET', $reportPath.'&unpaidOnly=1', token: $actor)['items'][0];
+        self::assertSame('2027-01-25', $before['paymentDueDate']);
+        self::assertEquals(8500, $before['remainingAmount']);
+        self::assertEquals(0, $before['debtAmount']);
+        self::assertSame([], $this->call('GET', $reportPath.'&debtOnly=1', token: $actor)['items']);
+        $summary = $this->call('GET', '/api/accruals/debt-summary?'.$scope, token: $actor);
+        self::assertEquals(0, $summary['rentDue']);
+        $historical = $this->call('GET', $contractPath.'/accruals?periodMonth=2026-12-01')['items'][0];
+        self::assertSame($oldPeriod['paymentDueDate'], $historical['paymentDueDate']);
+
+        $this->clock->sleep(1);
+        $onDueDay = $this->call('GET', $reportPath.'&debtOnly=1', token: $actor)['items'][0];
+        self::assertTrue($onDueDay['paymentDueReached']);
+        self::assertEquals(8500, $onDueDay['debtAmount']);
+
+        $this->call('PUT', $contractPath.'/amendment', [
+            'renterId' => $body['renterId'], 'monthlyPayment' => $body['monthlyPayment'],
+            'expiryDate' => $body['expiryDate'], 'paymentDueDay' => 26,
+        ]);
+        self::assertResponseIsSuccessful();
+        $amended = $this->call('GET', $reportPath.'&unpaidOnly=1', token: $actor)['items'][0];
+        self::assertSame('2027-01-26', $amended['paymentDueDate']);
+        self::assertEquals(0, $amended['debtAmount']);
+        self::assertEquals(8500, $amended['remainingAmount']);
+    }
+
     public function testDebtTableTotalsSumMonetaryRowsAcrossFilteredPages(): void
     {
         $body = [...$this->body(),

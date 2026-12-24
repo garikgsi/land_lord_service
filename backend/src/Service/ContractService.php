@@ -404,7 +404,9 @@ final readonly class ContractService
                 $saved->setUtilityPayment(ContractUtilityPayment::from($input->utilityPayment));
             }
             $saved->setHolidayUntil($holidayUntil);
-            $saved->setPaymentTerms($this->paymentTerms($input, $record));
+            $previousPaymentTerms = $record?->getPaymentTerms();
+            $paymentTerms = $this->paymentTerms($input, $record);
+            $saved->setPaymentTerms($paymentTerms);
             $saved->setRenter($renter);
             $saved->setContractType($type);
             $saved->setContractNum(trim($input->contractNum));
@@ -449,6 +451,9 @@ final readonly class ContractService
                 $this->accruals->postPlannedAccruals($saved, $periods, $actor);
             } elseif ($rentChanged) {
                 $this->accruals->recalculateRent($saved, $actor, $oldEnd);
+            }
+            if ($wasSigned && $previousPaymentTerms != $paymentTerms) {
+                $this->accruals->refreshOpenPaymentDeadlines($saved);
             }
             if (!$wasSigned && null !== $oldStart && ($saved->isSigned() || $oldStart != $start)) {
                 $this->calendar->completeForChange(
@@ -551,7 +556,9 @@ final readonly class ContractService
             $record->setRenter($renter);
             $record->setExpiryDate($end);
             $record->setMonthlyPayment($input->monthlyPayment);
-            $record->setPaymentTerms($this->paymentTerms($input, $record));
+            $previousPaymentTerms = $record->getPaymentTerms();
+            $paymentTerms = $this->paymentTerms($input, $record);
+            $record->setPaymentTerms($paymentTerms);
             if (null !== $input->indexationOnRenewal && $input->indexationOnRenewal !== $record->isIndexationOnRenewal()) {
                 if (!$input->indexationOnRenewal && null === $record->getIncreaseDate() && null !== $record->getIncreasePercent()) {
                     throw new InputException('indexationOnRenewal', 'Снимите отметку в карточке договора и укажите дату индексации либо очистите процент.');
@@ -566,6 +573,9 @@ final readonly class ContractService
             $this->recordVersion($record, $version, $actor);
             if ($rentChanged) {
                 $this->accruals->recalculateRent($record, $actor, $oldEnd);
+            }
+            if ($record->isSigned() && $previousPaymentTerms != $paymentTerms) {
+                $this->accruals->refreshOpenPaymentDeadlines($record);
             }
             if ($record->isSigned() && $record->getEffectiveEnd() > $oldEnd) {
                 $this->calendar->completeForChange(CalendarScope::Lawyer, 'contract.expiry', 'contract', $record->getId(), $actor, $oldEnd);

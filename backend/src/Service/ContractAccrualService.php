@@ -52,6 +52,15 @@ final readonly class ContractAccrualService
         ) c ON true
         SQL;
 
+    private const ACTIVE_PAYMENTS_JOIN = <<<'SQL'
+        LEFT JOIN LATERAL (
+            SELECT SUM(allocation.amount) AS amount
+            FROM contract_payment_allocations allocation
+            JOIN contract_payments payment ON payment.id = allocation.contract_payment_id
+            WHERE allocation.contract_accrual_id = a.id AND NOT payment.is_deleted
+        ) paid ON true
+        SQL;
+
     public function __construct(
         private EntityManagerInterface $em,
         private ClockInterface $clock,
@@ -439,14 +448,7 @@ final readonly class ContractAccrualService
         $paid = '';
         $difference = 'COALESCE(c.amount, a.amount)';
         if ($paymentsAvailable) {
-            $paid = <<<'SQL'
-                LEFT JOIN LATERAL (
-                    SELECT SUM(allocation.amount) AS amount
-                    FROM contract_payment_allocations allocation
-                    JOIN contract_payments payment ON payment.id = allocation.contract_payment_id
-                    WHERE allocation.contract_accrual_id = a.id AND NOT payment.is_deleted
-                ) paid ON true
-                SQL;
+            $paid = self::ACTIVE_PAYMENTS_JOIN;
             if (null === $contract) {
                 $difference .= ' - COALESCE(paid.amount, 0)';
             }
@@ -1388,6 +1390,9 @@ final readonly class ContractAccrualService
 
     private function paymentTermsAt(Contract $contract, \DateTimeImmutable $period): ContractPaymentTerms
     {
+        if ($period >= $contract->getPaymentPeriod()->start($this->today())) {
+            return $contract->getPaymentTerms();
+        }
         $version = $this->history->stateAt(Contract::class, $contract->getId(), $period);
         if (!$version || !$version['is_signed']) {
             return $contract->getPaymentTerms();
@@ -1624,6 +1629,43 @@ final readonly class ContractAccrualService
                     $period['isHoliday'],
                     $actor,
                 );
+            }
+        }
+    }
+
+    /** Called with the signed contract locked, after the new terms are flushed. */
+    public function refreshOpenPaymentDeadlines(Contract $contract): void
+    {
+        $connection = $this->em->getConnection();
+        $terms = $contract->getPaymentTerms();
+        $corrections = self::LATEST_CORRECTION_JOIN;
+        $payments = self::ACTIVE_PAYMENTS_JOIN;
+        $rows = $connection->fetchAllAssociative(
+            <<<SQL
+                SELECT a.id, a.period_month, a.payment_due_date
+                FROM contract_accruals a
+                $corrections
+                $payments
+                WHERE a.contract_id = ? AND a.period_month >= ?
+                    AND NOT a.is_security_deposit AND a.utility_status IS NULL
+                    AND COALESCE(c.amount, a.amount) > COALESCE(paid.amount, 0)
+                SQL,
+            [$contract->getId(), $terms->period->start($this->today())->format('Y-m-d')],
+        );
+        if ([] === $rows) {
+            return;
+        }
+
+        $signedAt = $connection->fetchOne(
+            'SELECT MIN(valid_from) FROM (SELECT valid_from FROM contracts_history WHERE id = ? AND is_signed UNION ALL SELECT valid_from FROM contracts WHERE id = ? AND is_signed) versions',
+            [$contract->getId(), $contract->getId()],
+        );
+        $signedDay = null === $signedAt || false === $signedAt ? null : (new \DateTimeImmutable($signedAt, new \DateTimeZone('UTC')))
+            ->setTimezone(new \DateTimeZone(self::TIME_ZONE))->setTime(0, 0);
+        foreach ($rows as $row) {
+            $deadline = $this->rentalDueDate($contract, $row['period_month'], $terms, $signedDay)->format('Y-m-d');
+            if ($deadline !== $row['payment_due_date']) {
+                $connection->update('contract_accruals', ['payment_due_date' => $deadline], ['id' => $row['id']]);
             }
         }
     }
