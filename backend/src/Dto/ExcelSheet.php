@@ -7,10 +7,10 @@ namespace App\Dto;
 final readonly class ExcelSheet
 {
     /**
-     * @param list<string>                                   $headers
-     * @param iterable<list<string|\DateTimeInterface|null>> $rows
-     * @param list<string>                                   $moneyHeaders
-     * @param array<string, string>                          $dateFormats
+     * @param list<string>                                             $headers
+     * @param iterable<list<string|\DateTimeInterface|ExcelDate|null>> $rows
+     * @param list<string>                                             $moneyHeaders
+     * @param array<string, string>                                    $dateFormats
      */
     public function __construct(
         public string $name,

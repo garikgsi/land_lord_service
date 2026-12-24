@@ -17,7 +17,7 @@ import type {
   ContractActionDraft,
   ContractActionsProps,
 } from '../types/components/ContractActions';
-import { contractActionItems } from '../store/contracts';
+import { contractActionItems, contractPaymentAmountLabels } from '../store/contracts';
 import type { ApiErrors } from '../types/use/Api';
 
 const props = defineProps<ContractActionsProps>();
@@ -273,7 +273,7 @@ defineExpose({ busy, open });
               id="amend-payment"
               v-model="form.monthlyPayment"
               inputmode="decimal"
-              label="Ежемесячный платёж, ₽"
+              :label="contractPaymentAmountLabels[contract.paymentPeriod ?? 'month'] + ', ₽'"
               required
               :readonly="busy"
               :error="errors.monthlyPayment"
@@ -351,7 +351,7 @@ defineExpose({ busy, open });
             <TextInput
               id="index-current"
               :model-value="contract.monthlyPayment"
-              label="Текущий ежемесячный платёж, ₽"
+              label="Текущий платёж за период, ₽"
               readonly
             />
           </div>
@@ -360,7 +360,7 @@ defineExpose({ busy, open });
               id="index-new"
               :model-value="form.newMonthlyPayment"
               inputmode="decimal"
-              label="Новый ежемесячный платёж, ₽"
+              label="Новый платёж за период, ₽"
               required
               :readonly="busy"
               :error="errors.newMonthlyPayment"

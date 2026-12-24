@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Service;
 
+use App\Dto\ExcelDate;
 use App\Dto\ExcelSheet;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\ResponseHeaderBag;
@@ -27,6 +28,17 @@ final class ExcelWorkbook
             $writer = new class extends \XLSXWriter {
                 protected function writeCell(\XLSXWriter_BuffererWriter &$file, $row_number, $column_number, $value, $num_format_type, $cell_style_idx): void
                 {
+                    if ($value instanceof ExcelDate) {
+                        $num_format_type = 'n_datetime' === $num_format_type ? 'n_datetime' : 'n_date';
+                        if (null !== $value->displayFormat) {
+                            $formatIndex = self::add_to_list_get_index($this->number_formats, $value->displayFormat);
+                            // XLSXWriter stores each style as its number format index followed by its other properties.
+                            $styleProperties = strstr($this->cell_styles[$cell_style_idx], ';');
+                            $cell_style_idx = self::add_to_list_get_index($this->cell_styles, $formatIndex.$styleProperties);
+                        }
+                        $value = $value->value;
+                    }
+
                     // The library autodetects formulas even for columns declared as text.
                     if (is_string($value) && str_starts_with($value, '=')) {
                         $cell = self::xlsCell($row_number, $column_number);
@@ -75,9 +87,13 @@ final class ExcelWorkbook
     private function writeSheet(\XLSXWriter $writer, ExcelSheet $sheet): void
     {
         $columnTypes = [];
+        $dateColumns = [];
         $headerStyle = [];
         $rowStyle = [];
-        foreach ($sheet->headers as $header) {
+        foreach ($sheet->headers as $index => $header) {
+            if (isset($sheet->dateFormats[$header])) {
+                $dateColumns[] = $index;
+            }
             $isMoney = in_array($header, $sheet->moneyHeaders, true);
             $alignment = $isMoney ? ['halign' => 'right'] : [];
             $columnTypes[$header] = $sheet->dateFormats[$header] ?? ($isMoney ? '#,##0.00;[Red]-#,##0.00' : 'string');
@@ -88,6 +104,11 @@ final class ExcelWorkbook
         $headerStyle['freeze_rows'] = 1;
         $writer->writeSheetHeader($sheet->name, $columnTypes, $headerStyle);
         foreach ($sheet->rows as $row) {
+            foreach ($dateColumns as $index) {
+                if (isset($row[$index]) && !$row[$index] instanceof ExcelDate) {
+                    $row[$index] = new ExcelDate($row[$index]);
+                }
+            }
             $writer->writeSheetRow($sheet->name, $row, $rowStyle);
         }
     }

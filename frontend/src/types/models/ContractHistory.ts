@@ -1,4 +1,4 @@
-import type { ContractUtilityPayment } from './Contract';
+import type { ContractPaymentOrder, ContractPaymentPeriod, ContractUtilityPayment } from './Contract';
 
 export interface ContractHistoryState {
   contractNum: string;
@@ -6,6 +6,9 @@ export interface ContractHistoryState {
   contractDate: string;
   expiryDate: string;
   monthlyPayment: string;
+  paymentOrder: ContractPaymentOrder;
+  paymentPeriod: ContractPaymentPeriod;
+  paymentDueDay: number | null;
   utilityPayment: ContractUtilityPayment;
   indexationOnRenewal: boolean;
   securityPayment: string;

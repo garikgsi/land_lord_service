@@ -145,7 +145,7 @@ final class ContractSigningAccrualTest extends WebTestCase
 
         $summary = $this->call('GET', '/api/accruals/debt-summary?unpaidOnly=1'.$scope, token: $director);
         self::assertResponseIsSuccessful();
-        self::assertEquals(10000, $summary['rentDue']);
+        self::assertEquals(0, $summary['rentDue']);
         self::assertEquals(30000, $summary['depositDue']);
         self::assertEquals(80000, $summary['charged']);
         self::assertEquals(40000, $summary['paid']);
@@ -154,7 +154,7 @@ final class ContractSigningAccrualTest extends WebTestCase
         self::assertSame('2027-02-01', $summary['days'][0]['date']);
         self::assertNull($summary['receivedChangePercent']);
         self::assertSame([$body['objectId']], array_column($summary['objectDebts'], 'id'));
-        self::assertEquals(40000, $summary['objectDebts'][0]['amount']);
+        self::assertEquals(30000, $summary['objectDebts'][0]['amount']);
 
         $historical = static::getContainer()->get(ContractPaymentService::class)->securityBalanceAt($draft['id'], $beforeReceipts);
         self::assertSame('50000', $historical['debt']);
@@ -494,6 +494,58 @@ final class ContractSigningAccrualTest extends WebTestCase
         self::assertResponseStatusCodeSame(403);
     }
 
+    public function testQuarterlyDebtStartsOnCreditDeadlineAndNeverCreatesUtility(): void
+    {
+        $this->clock->modify('2026-12-20 12:00:00 +03:00');
+        $body = [...$this->body(),
+            'isSigned' => true,
+            'contractDate' => '2027-01-01',
+            'expiryDate' => '2027-06-30',
+            'monthlyPayment' => '90000',
+            'paymentOrder' => 'credit',
+            'paymentPeriod' => 'quarter',
+            'paymentDueDay' => 5,
+            'utilityPayment' => 'variable',
+        ];
+        $signed = $this->call('POST', '/api/contracts', $body);
+        self::assertResponseStatusCodeSame(201);
+        self::assertSame('quarter', $signed['paymentPeriod']);
+        $contract = '/api/contracts/'.$signed['id'];
+        self::assertSame([], $this->call('GET', $contract.'/accruals')['items']);
+
+        $this->clock->modify('2027-01-01 12:00:00 +03:00');
+        $command = new CommandTester((new Application(self::$kernel))->find('app:accruals:monthly'));
+        self::assertSame(0, $command->execute([]));
+        self::assertSame(0, $command->execute([]));
+        $items = $this->call('GET', $contract.'/accruals')['items'];
+        self::assertCount(1, $items);
+        self::assertSame('rent', $items[0]['accrualType']);
+        self::assertSame(3, $items[0]['billingMonths']);
+        self::assertSame('2027-03-31', $items[0]['periodEnd']);
+        self::assertSame('2027-04-05', $items[0]['paymentDueDate']);
+
+        $scope = 'periodMonth=2027-02-01&objectId='.$body['objectId'];
+        $registry = '/api/accruals?'.$scope;
+        $actor = $this->token('ROLE_DIRECTOR');
+        $this->clock->modify('2027-04-04 23:59:59 +03:00');
+        $before = $this->call('GET', $registry.'&unpaidOnly=1', token: $actor);
+        self::assertCount(1, $before['items']);
+        self::assertEquals(90000, $before['items'][0]['remainingAmount']);
+        self::assertEquals(0, $before['items'][0]['debtAmount']);
+        self::assertSame([], $this->call('GET', $registry.'&debtOnly=1', token: $actor)['items']);
+
+        $this->clock->modify('2027-04-05 00:00:00 +03:00');
+        $debts = $this->call('GET', $registry.'&debtOnly=1', token: $actor);
+        self::assertCount(1, $debts['items']);
+        self::assertEquals(90000, $debts['items'][0]['debtAmount']);
+        self::assertEquals(90000, $debts['totals']['remaining']);
+        $summary = $this->call('GET', '/api/accruals/debt-summary?'.$scope, token: $actor);
+        self::assertEquals(90000, $summary['rentDue']);
+
+        $this->call('PUT', $contract, [...$body, 'paymentPeriod' => 'month']);
+        self::assertResponseStatusCodeSame(422);
+    }
+
     public function testDebtTableTotalsSumMonetaryRowsAcrossFilteredPages(): void
     {
         $body = [...$this->body(),
@@ -539,11 +591,11 @@ final class ContractSigningAccrualTest extends WebTestCase
         $second = $this->call('GET', $path.'&unpaidOnly=0&page=2', token: $director);
         self::assertCount(20, $first['items']);
         self::assertCount(3, $second['items']);
-        self::assertSame(['charged' => '1110.67', 'paid' => '120.06', 'remaining' => '990.61'], $first['totals']);
+        self::assertSame(['charged' => '1110.67', 'paid' => '120.06', 'remaining' => '190.53'], $first['totals']);
         self::assertSame($first['totals'], $second['totals']);
 
         $unpaid = $this->call('GET', $path.'&unpaidOnly=1', token: $director);
-        self::assertSame(['charged' => '1010.66', 'paid' => '20.05', 'remaining' => '990.61'], $unpaid['totals']);
+        self::assertSame(['charged' => '1010.66', 'paid' => '20.05', 'remaining' => '190.53'], $unpaid['totals']);
         $selectedPeriod = $this->call('GET', '/api/accruals?periodMonth=2027-02-01&accrualType=rent&objectId='.$body['objectId'], token: $director);
         self::assertSame(['charged' => '90.07', 'paid' => '20.05', 'remaining' => '70.02'], $selectedPeriod['totals']);
         $utility = $this->call('GET', $path.'&accrualType=utility', token: $director);
@@ -566,7 +618,7 @@ final class ContractSigningAccrualTest extends WebTestCase
             $xml = new \DOMXPath($sheet);
             $xml->registerNamespace('s', 'http://schemas.openxmlformats.org/spreadsheetml/2006/main');
 
-            foreach (['A' => '1090.17', 'B' => '120.06', 'C' => '970.11'] as $column => $total) {
+            foreach (['A' => '1090.17', 'B' => '120.06', 'C' => '170.03'] as $column => $total) {
                 $cells = $xml->query(sprintf('//s:row[@r > 1]/s:c[starts-with(@r, "%s") and @t="n"]/s:v', $column));
                 self::assertSame(11, $cells->length);
                 $sum = '0';
@@ -579,6 +631,7 @@ final class ContractSigningAccrualTest extends WebTestCase
             self::assertSame('Начислено, руб', $xml->evaluate('string(//s:c[@r="A1"])'));
             self::assertSame('Оплачено, руб', $xml->evaluate('string(//s:c[@r="B1"])'));
             self::assertSame('Долг, руб', $xml->evaluate('string(//s:c[@r="C1"])'));
+            self::assertSame('Оплатить до', $xml->evaluate('string(//s:c[@r="D1"])'));
             self::assertFalse($zip->getFromName('xl/worksheets/sheet2.xml'));
             self::assertSame(1.0, $xml->evaluate('count(//s:row[@r > 1]/s:c[2][@t="n" and s:v="20.05"])'));
             $zip->close();

@@ -38,22 +38,28 @@ function input(event: Event) {
       *
     </span>
   </label>
-  <input
-    :id="id"
-    v-bind="$attrs"
-    :value="model"
-    type="text"
-    inputmode="numeric"
-    pattern="[0-9]*"
-    class="form-control"
-    :class="{ 'is-invalid': message }"
-    :required="required"
-    :aria-invalid="!!message"
-    :aria-describedby="errorId"
-    @beforeinput="beforeInput"
-    @input="input"
-    @blur="touched = true"
-  />
+  <div :class="{ 'd-flex align-items-center gap-2': $slots.prepend || $slots.append }">
+    <slot name="prepend">
+    </slot>
+    <input
+      :id="id"
+      v-bind="$attrs"
+      :value="model"
+      type="text"
+      inputmode="numeric"
+      pattern="[0-9]*"
+      class="form-control"
+      :class="{ 'is-invalid': message }"
+      :required="required"
+      :aria-invalid="!!message"
+      :aria-describedby="errorId"
+      @beforeinput="beforeInput"
+      @input="input"
+      @blur="touched = true"
+    />
+    <slot name="append">
+    </slot>
+  </div>
   <div
     :id="errorId"
     class="invalid-feedback"

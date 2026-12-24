@@ -5,6 +5,9 @@ import type { ContractType } from './ContractType';
 
 export type ContractUtilityPayment = 'agent' | 'variable' | 'independent' | 'not_accrued';
 
+export type ContractPaymentOrder = 'advance' | 'credit';
+export type ContractPaymentPeriod = 'month' | 'quarter' | 'year';
+
 export type ContractStatus = 'active' | 'upcoming' | 'finished' | 'cancelled';
 
 export interface ContractAttentionDates {
@@ -29,6 +32,10 @@ export interface Contract {
   annulmentDate: string | null;
   effectiveEnd: string;
   monthlyPayment: string;
+  paymentOrder: ContractPaymentOrder;
+  paymentPeriod: ContractPaymentPeriod;
+  paymentDueDay: number | null;
+  paymentDueLastDay: boolean;
   utilityPayment: ContractUtilityPayment;
   hasHoliday: boolean;
   holidayUntil: string | null;

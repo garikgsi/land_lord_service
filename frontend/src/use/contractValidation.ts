@@ -47,6 +47,10 @@ function contract(
       errors.holidayUntil = 'Дата окончания каникул должна быть в пределах срока аренды.';
   }
 
+  if (value.paymentDueLastDay === false &&
+      (!/^\d+$/.test(value.paymentDueDay) || Number(value.paymentDueDay) < 1 || Number(value.paymentDueDay) > 31))
+    errors.paymentDueDay = 'Укажите число месяца от 1 до 31.';
+
   if (!decimal(value.monthlyPayment.replace(',', '.')))
     errors.monthlyPayment = 'Введите неотрицательную сумму.';
 

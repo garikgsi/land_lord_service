@@ -14,6 +14,11 @@ interface DeletableContractAccrualPayment extends ContractAccrualPayment {
 interface ContractAccrualDetails {
   id: number;
   periodMonth: string;
+  periodStart: string;
+  periodEnd: string;
+  billingMonths: number;
+  paymentDueDate: string | null;
+  paymentDueReached: boolean;
   adjustment: 'discount' | 'holiday' | null;
   isHoliday: boolean;
   isSecurityDeposit: boolean;
@@ -41,6 +46,7 @@ export interface UtilityContractAccrual extends ContractAccrualDetails {
   utility: { status: UtilityAccrualStatus; canRecordPayment: boolean; canCancel: boolean };
   amount: null;
   remainingAmount: null;
+  debtAmount: null;
 }
 
 export interface MonetaryContractAccrual extends ContractAccrualDetails {
@@ -48,6 +54,7 @@ export interface MonetaryContractAccrual extends ContractAccrualDetails {
   utility: null;
   amount: `${number}`;
   remainingAmount: `${number}`;
+  debtAmount: `${number}`;
 }
 
 export type ContractAccrual = MonetaryContractAccrual | UtilityContractAccrual;
@@ -75,6 +82,7 @@ export interface ContractAccrualReportRow {
   contractTypeName: string;
   objectName: string;
   contractAmount: `${number}`;
+  rentAmount?: `${number}` | null;
   periodMonth: string;
   utilityRequired: boolean;
   rentBelowMonthlyPayment: boolean;

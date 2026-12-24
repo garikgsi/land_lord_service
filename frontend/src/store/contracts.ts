@@ -1,7 +1,7 @@
 import { IconFileX, IconPencil, IconTrendingUp } from '@tabler/icons-vue';
 import type { ContractAction } from '../types/components/ContractActions';
 import type { ActionMenuItem } from '../types/components/ui/ActionMenu';
-import type { ContractStatus } from '../types/models/Contract';
+import type { ContractPaymentOrder, ContractPaymentPeriod, ContractStatus } from '../types/models/Contract';
 import type { ContractAccrualType } from '../types/models/ContractAccrual';
 
 export const contractStatusLabels: Record<ContractStatus, string> = {
@@ -25,6 +25,23 @@ export const contractActionItems: ActionMenuItem<ContractAction>[] = [
   { value: 'termination', label: 'Расторжение', icon: IconFileX, iconColor: 'danger' },
   { value: 'indexation', label: 'Индексация', icon: IconTrendingUp, iconColor: 'success' },
 ];
+
+export const contractPaymentOrderLabels = {
+  advance: 'Авансовый',
+  credit: 'Кредитный',
+} satisfies Record<ContractPaymentOrder, string>;
+
+export const contractPaymentPeriodLabels = {
+  month: 'Месяц',
+  quarter: 'Квартал',
+  year: 'Год',
+} satisfies Record<ContractPaymentPeriod, string>;
+
+export const contractPaymentAmountLabels = {
+  month: 'Ежемесячный платёж',
+  quarter: 'Платёж за квартал',
+  year: 'Платёж за год',
+} satisfies Record<ContractPaymentPeriod, string>;
 
 export const contractUtilityPaymentLabels = {
   agent: 'Агентский договор',

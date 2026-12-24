@@ -78,6 +78,42 @@ class Contract implements VersionedEntity
     #[ORM\Column(name: 'utility_payment', length: 16, enumType: ContractUtilityPayment::class, options: ['default' => 'variable'])]
     private ContractUtilityPayment $utilityPayment = ContractUtilityPayment::Variable;
 
+    #[ORM\Column(name: 'payment_order', length: 7, enumType: ContractPaymentOrder::class, options: ['default' => 'advance'])]
+    private ContractPaymentOrder $paymentOrder = ContractPaymentOrder::Advance;
+
+    #[ORM\Column(name: 'payment_period', length: 7, enumType: ContractPaymentPeriod::class, options: ['default' => 'month'])]
+    private ContractPaymentPeriod $paymentPeriod = ContractPaymentPeriod::Month;
+
+    #[ORM\Column(name: 'payment_due_day', nullable: true, options: ['default' => 5])]
+    private ?int $paymentDueDay = 5;
+
+    public function getPaymentOrder(): ContractPaymentOrder
+    {
+        return $this->paymentOrder;
+    }
+
+    public function getPaymentPeriod(): ContractPaymentPeriod
+    {
+        return $this->paymentPeriod;
+    }
+
+    public function getPaymentDueDay(): ?int
+    {
+        return $this->paymentDueDay;
+    }
+
+    public function getPaymentTerms(): ContractPaymentTerms
+    {
+        return new ContractPaymentTerms($this->paymentOrder, $this->paymentPeriod, $this->paymentDueDay);
+    }
+
+    public function setPaymentTerms(ContractPaymentTerms $terms): void
+    {
+        $this->paymentOrder = $terms->order;
+        $this->paymentPeriod = $terms->period;
+        $this->paymentDueDay = $terms->day;
+    }
+
     public function getUtilityPayment(): ContractUtilityPayment
     {
         return $this->utilityPayment;

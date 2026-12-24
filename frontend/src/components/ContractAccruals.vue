@@ -9,7 +9,8 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import ActionMenu from './ui/ActionMenu.vue';
 import Badge from './ui/Badge.vue';
 import EntityPreviewBadge from './ui/EntityPreviewBadge.vue';
-import { contractAccrualTypeLabels } from '../store/contracts';
+import ContractAccrualDueDate from './ContractAccrualDueDate.vue';
+import { contractAccrualTypeLabels, contractPaymentAmountLabels } from '../store/contracts';
 import ContractAccrualActionModal from './ContractAccrualActionModal.vue';
 import ContractAccrualPaymentsModal from './ContractAccrualPaymentsModal.vue';
 import ConfirmModal from './ui/ConfirmModal.vue';
@@ -34,7 +35,7 @@ import type {
 import type { TableAction, TableColumn, TableCreateAction } from '../types/components/ui/DataTable';
 import type { ActionMenuItem } from '../types/components/ui/ActionMenu';
 import type { ContractAccrual, ContractAccrualList, ContractAccrualReport, ContractAccrualReportRow, ContractAccrualType, MonetaryContractAccrual, UtilityAccrualStatus, UtilityContractAccrual } from '../types/models/ContractAccrual';
-import type { SecurityDepositBalance } from '../types/models/Contract';
+import type { ContractPaymentPeriod, SecurityDepositBalance } from '../types/models/Contract';
 import { DATA_SAVED_MESSAGE } from '../messages';
 
 const props = defineProps<{
@@ -42,6 +43,7 @@ const props = defineProps<{
   accrualId?: string;
   mobileList?: boolean;
   monthlyPayment?: string;
+  paymentPeriod?: ContractPaymentPeriod;
   draft?: boolean;
   caption?: string;
   accrualReport?: boolean;
@@ -216,8 +218,13 @@ function updateExportColumns(keys: string[]) {
 const rubles = new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB' });
 const rate = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 20 });
 const monthlyPaymentLabel = computed(
-  () => 'Ежемесячный платёж ' + rate.format((props.monthlyPayment ?? '0') as `${number}`) + ' руб.',
+  () => contractPaymentAmountLabels[props.paymentPeriod ?? 'month'] + ' ' + rate.format((props.monthlyPayment ?? '0') as `${number}`) + ' руб.',
 );
+const contractBillingMonths = computed(() => {
+  if (props.paymentPeriod === 'year') return 12;
+
+  return props.paymentPeriod === 'quarter' ? 3 : 1;
+});
 const month = new Intl.DateTimeFormat('ru-RU', { month: 'long', timeZone: 'UTC' });
 const percent = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 });
 const utilityDebt = {
@@ -233,7 +240,7 @@ const typeColumn: TableColumn<ContractAccrual> = {
 const periodColumn: TableColumn<ContractAccrual> = {
   key: 'periodMonth',
   label: 'Период',
-  value: (row) => row.accrualType === 'securityDeposit' ? '—' : period(row.periodMonth),
+  value: (row) => row.accrualType === 'securityDeposit' ? '—' : period(row.periodMonth, row.billingMonths),
 };
 const columns = computed<TableColumn<ContractAccrual>[]>(() => [
   ...(registry.value
@@ -274,7 +281,7 @@ const utilityAccrualBadges = {
   cancelled: { text: 'не начислять', mobileText: 'Не начислять', color: 'blue' },
 } as const;
 const reportTableRows = computed(() => reportRows.value.map((row) => {
-  const rentMatchesContract = !!row.rent && compareDecimal(row.rent.amount, row.contractAmount) === 0;
+  const rentMatchesContract = !!row.rent && compareDecimal(row.rentAmount ?? row.rent.amount, row.contractAmount) === 0;
   const rentAmountClass = row.rent && row.rentBelowMonthlyPayment && compareDecimal(row.rent.amount, '0') >= 0
     ? 'text-orange fw-semibold'
     : undefined;
@@ -326,8 +333,18 @@ const hasActions = computed(() => canRecordPayment.value || canCorrect.value);
 let controller: AbortController | undefined;
 let expiryTimer: ReturnType<typeof setTimeout> | undefined;
 
-function period(value: string): string {
-  return month.format(new Date(value)) + ' ' + value.slice(0, 4);
+function period(value: string, months = 1): string {
+  const year = value.slice(0, 4);
+
+  if (months === 12) return year + ' год';
+
+  if (months === 3) {
+    const quarter = Math.ceil(Number(value.slice(5, 7)) / 3);
+
+    return quarter + '-й квартал ' + year;
+  }
+
+  return month.format(new Date(value)) + ' ' + year;
 }
 
 function discountDetails(discount: ContractAccrual['discount']): string {
@@ -836,7 +853,7 @@ const tableActions = computed<TableAction[]>(() => registry.value ? [
               Аренда
             </span>
             <span :class="row.mobileRentAmountClass">
-              <TableMoney :amount="row.rent.amount" />
+              <TableMoney :amount="row.rentAmount ?? row.rent.amount" />
               <template v-if="row.rentMatchesContract">
                 руб.
               </template>
@@ -858,16 +875,16 @@ const tableActions = computed<TableAction[]>(() => registry.value ? [
                 Не начислена
               </Badge>
             </template>
-            <span class="text-secondary">
-              Коммуналка:
-            </span>
-            <Badge
-              size="small"
-              :color="row.utilityBadge.color"
-              wrap
-            >
-              {{ row.utilityBadge.mobileText }}
-            </Badge>
+            <template v-if="row.utilityRequired || row.utility">
+              <span class="text-secondary">
+                Коммуналка:
+              </span>
+              <Badge size="small"
+                     :color="row.utilityBadge.color"
+                     wrap>
+                {{ row.utilityBadge.mobileText }}
+              </Badge>
+            </template>
           </div>
           <template #actions>
             <ActionMenu
@@ -926,7 +943,7 @@ const tableActions = computed<TableAction[]>(() => registry.value ? [
       <template v-else-if="column.key === 'rent'">
         <TableMoney
           v-if="row.rent"
-          :amount="row.rent.amount"
+          :amount="row.rentAmount ?? row.rent.amount"
           :class="row.rentAmountClass"
         />
         <template v-else>
@@ -1043,10 +1060,11 @@ const tableActions = computed<TableAction[]>(() => registry.value ? [
           v-for="row in items"
           :key="row.id"
           :accrual="row"
-          :period="period(row.periodMonth)"
+          :period="period(row.periodMonth, row.billingMonths)"
           :to="listAccrualRoute(row)"
           :within-contract="contract"
           :show-contract-type="debtReport"
+          :show-due-date="debtReport"
         >
           <template #actions>
             <ActionMenu
@@ -1101,7 +1119,7 @@ const tableActions = computed<TableAction[]>(() => registry.value ? [
           </Badge>
         </template>
         <div
-          v-else-if="row.adjustment === 'holiday'"
+          v-else-if="row.adjustment === 'holiday' && !debtReport"
           class="text-red fw-semibold"
         >
           КАНИКУЛЫ
@@ -1116,6 +1134,12 @@ const tableActions = computed<TableAction[]>(() => registry.value ? [
           :details="discountDetails(row.discount)"
           details-class="text-orange fw-semibold"
         >
+          <template
+            v-if="debtReport"
+            #afterAmount
+          >
+            <ContractAccrualDueDate :accrual="row" />
+          </template>
           <template #icon>
             <IconAlertTriangle
               :size="14"
@@ -1124,6 +1148,16 @@ const tableActions = computed<TableAction[]>(() => registry.value ? [
             />
           </template>
         </TableMoneyWithDetails>
+        <ContractAccrualDueDate
+          v-if="debtReport && row.adjustment !== 'discount'"
+          :accrual="row"
+        />
+        <div
+          v-if="row.isHoliday || (debtReport && row.adjustment === 'holiday')"
+          class="small text-secondary"
+        >
+          Каникулы
+        </div>
       </template>
       <template v-else-if="column.key === 'payment'">
         <Badge
@@ -1179,15 +1213,15 @@ const tableActions = computed<TableAction[]>(() => registry.value ? [
           </template>
         </template>
         <Badge
-          v-else-if="compareDecimal(row.remainingAmount, '0') === 0"
+          v-else-if="compareDecimal(row.debtAmount, '0') === 0"
           color="green"
         >
           Нет
         </Badge>
         <TableMoney
           v-else
-          :amount="row.remainingAmount"
-          :class="{ 'table-money-negative': debtReport && compareDecimal(row.remainingAmount, '0') > 0 }"
+          :amount="row.debtAmount"
+          :class="{ 'table-money-negative': debtReport }"
         />
       </template>
       <EntityPreviewBadge
@@ -1244,7 +1278,7 @@ const tableActions = computed<TableAction[]>(() => registry.value ? [
             :key="option"
             :value="option"
           >
-            {{ period(option) }}
+            {{ period(option, contractBillingMonths) }}
           </option>
         </select>
       </div>
@@ -1280,7 +1314,7 @@ const tableActions = computed<TableAction[]>(() => registry.value ? [
   <ContractAccrualActionModal
     v-if="action"
     :action="action"
-    :period="period(action.row.periodMonth)"
+    :period="period(action.row.periodMonth, action.row.billingMonths)"
     :draft="draft"
     :saving="saving"
     :error="actionError"
@@ -1289,7 +1323,7 @@ const tableActions = computed<TableAction[]>(() => registry.value ? [
   />
   <ContractAccrualPaymentsModal
     v-else-if="canRecordPayment && paymentsAccrual"
-    :period="period(paymentsAccrual.periodMonth)"
+    :period="period(paymentsAccrual.periodMonth, paymentsAccrual.billingMonths)"
     :security-deposit="paymentsAccrual.isSecurityDeposit"
     :payments="paymentsAccrual.payments"
     :deletable-payments="deletablePayments(paymentsAccrual)"

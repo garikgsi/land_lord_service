@@ -988,6 +988,25 @@ nelmio_api_doc:
           type: "object"
           required: ["objectId", "renterId", "contractNum", "contractDate", "expiryDate", "monthlyPayment"]
           properties:
+            paymentOrder:
+              type: string
+              enum: [advance, credit]
+              default: advance
+            paymentPeriod:
+              type: string
+              enum: [month, quarter, year]
+              default: month
+              description: Календарный расчётный период. После создания договора не изменяется.
+            paymentDueDay:
+              type: integer
+              minimum: 1
+              maximum: 31
+              nullable: true
+              example: 5
+            paymentDueLastDay:
+              type: boolean
+              default: false
+              description: При true срок приходится на последний день месяца и paymentDueDay не используется.
             utilityPayment:
               type: string
               enum: [agent, variable, independent, not_accrued]
@@ -1038,7 +1057,7 @@ nelmio_api_doc:
               type: "string"
               pattern: "^[0-9]+(?:\\.[0-9]+)?$"
               example: "50000.00"
-              description: "Точное десятичное значение; не float."
+              description: "Точное десятичное значение арендной платы за выбранный период."
             securityPayment:
               type: "string"
               pattern: "^[0-9]+(?:\\.[0-9]+)?$"
@@ -1071,6 +1090,25 @@ nelmio_api_doc:
           type: "object"
           required: ["id", "isSigned", "utilityPayment", "hasHoliday", "holidayUntil", "indexationOnRenewal", "contractNum", "contractDate", "expiryDate", "annulmentDate", "effectiveEnd", "monthlyPayment", "securityPayment", "increaseDate", "increasePercent", "space", "renter", "landLord", "contractType", "status", "canRecontract", "validFrom", "increaseIntervalMonths", "nextIndexationReminderDate", "lastIndexationDate", "attentionDates"]
           properties:
+            paymentOrder:
+              type: string
+              enum: [advance, credit]
+              default: advance
+            paymentPeriod:
+              type: string
+              enum: [month, quarter, year]
+              default: month
+              description: Календарный расчётный период. После создания договора не изменяется.
+            paymentDueDay:
+              type: integer
+              minimum: 1
+              maximum: 31
+              nullable: true
+              example: 5
+            paymentDueLastDay:
+              type: boolean
+              default: false
+              description: При true срок приходится на последний день месяца и paymentDueDay не используется.
             isDeleted: { type: boolean, default: false, description: "Помечена на удаление. В списках доступна администратору при showDeleted=1." }
             securityBalance:
               $ref: '#/components/schemas/SecurityDepositBalance'
@@ -1188,6 +1226,25 @@ nelmio_api_doc:
           type: object
           required: [renterId, expiryDate, monthlyPayment]
           properties:
+            paymentOrder:
+              type: string
+              enum: [advance, credit]
+              default: advance
+            paymentPeriod:
+              type: string
+              enum: [month, quarter, year]
+              default: month
+              description: Календарный расчётный период. После создания договора не изменяется.
+            paymentDueDay:
+              type: integer
+              minimum: 1
+              maximum: 31
+              nullable: true
+              example: 5
+            paymentDueLastDay:
+              type: boolean
+              default: false
+              description: При true срок приходится на последний день месяца и paymentDueDay не используется.
             indexationOnRenewal:
               type: boolean
               description: Режим индексации при перезаключении договора.
@@ -1434,7 +1491,7 @@ nelmio_api_doc:
               type: array
               items:
                 type: object
-                required: [id, periodMonth, accrualType, amount, utility, adjustment, isHoliday, isSecurityDeposit, depositCreditAmount, canCorrect, discount, contract, objectName, renterName, contractTypeName, fullAccrual, remainingAmount, payment, payments, deletablePayments]
+                required: [id, periodMonth, periodStart, periodEnd, billingMonths, paymentDueDate, paymentDueReached, debtAmount, accrualType, amount, utility, adjustment, isHoliday, isSecurityDeposit, depositCreditAmount, canCorrect, discount, contract, objectName, renterName, contractTypeName, fullAccrual, remainingAmount, payment, payments, deletablePayments]
                 properties:
                   id:
                     type: integer
@@ -1442,6 +1499,26 @@ nelmio_api_doc:
                     type: string
                     format: date
                     example: '2026-12-01'
+                  periodStart:
+                    type: string
+                    format: date
+                  periodEnd:
+                    type: string
+                    format: date
+                  billingMonths:
+                    type: integer
+                    enum: [1, 3, 12]
+                  paymentDueDate:
+                    type: string
+                    format: date
+                    nullable: true
+                  paymentDueReached:
+                    type: boolean
+                    description: Срок оплаты уже наступил по московской дате.
+                  debtAmount:
+                    type: string
+                    nullable: true
+                    description: Просроченный остаток. До срока равен нулю, для коммуналки возвращает null.
                   accrualType:
                     $ref: '#/components/schemas/ContractAccrualType'
                   amount:

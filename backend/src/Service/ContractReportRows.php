@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Service;
 
+use App\Dto\ExcelDate;
 use App\Dto\ExcelSheet;
 use App\Entity\ContractAccrualType;
 use App\Entity\UtilityAccrualStatus;
@@ -19,6 +20,7 @@ final class ContractReportRows
     private const ACCRUAL_HEADERS = [
         ...self::ACCRUAL_IDENTITY_HEADERS,
         ...self::ACCRUAL_MONEY_HEADERS,
+        'paymentDueDate' => 'Оплатить до',
     ];
     private const DETAILED_ACCRUAL_HEADERS = [
         ...self::ACCRUAL_IDENTITY_HEADERS,
@@ -76,7 +78,10 @@ final class ContractReportRows
     {
         $headers = self::ACCRUAL_HEADERS;
         $dateFormats = [self::ACCRUAL_IDENTITY_HEADERS['periodMonth'] => ExcelWorkbook::MONTH_FORMAT];
-        $requiredColumns = [];
+        $requiredColumns = ['paymentDueDate'];
+        if (!$paymentDetails) {
+            $dateFormats[$headers['paymentDueDate']] = ExcelWorkbook::DATE_FORMAT;
+        }
         if ($paymentDetails) {
             $headers = self::DETAILED_ACCRUAL_HEADERS;
             $dateFormats[$headers['paymentDate']] = ExcelWorkbook::DATE_FORMAT;
@@ -113,12 +118,12 @@ final class ContractReportRows
                     UtilityAccrualStatus::Paid => 'Нет',
                     UtilityAccrualStatus::Cancelled => '—',
                 };
-                yield $paymentDetails ? [...$row, null, $remaining, null] : [...$row, $remaining];
+                yield $paymentDetails ? [...$row, null, $remaining, null] : [...$row, $remaining, null];
                 continue;
             }
 
             if (!$paymentDetails) {
-                yield [...$identity, $item['amount'], $item['payment']['amount'] ?? '0', $item['remainingAmount']];
+                yield [...$identity, $item['amount'], $item['payment']['amount'] ?? '0', $item['debtAmount'], $item['paymentDueDate']];
                 continue;
             }
 
@@ -132,7 +137,7 @@ final class ContractReportRows
                     $firstRow ? $item['amount'] : null,
                     $payment['amount'],
                     $payment['date'],
-                    $firstRow ? $item['remainingAmount'] : null,
+                    $firstRow ? $item['debtAmount'] : null,
                     $comment,
                 ];
             }
@@ -147,8 +152,20 @@ final class ContractReportRows
             'objectName' => $item['objectName'],
             'renterName' => $item['renterName'],
             'accrualType' => $type->label(),
-            'periodMonth' => ContractAccrualType::SecurityDeposit === $type ? null : $item['periodMonth'],
+            'periodMonth' => ContractAccrualType::SecurityDeposit === $type ? null : $this->excelPeriod($item['periodMonth'], $item['billingMonths']),
         ];
+    }
+
+    private function excelPeriod(string $start, int $months): string|ExcelDate
+    {
+        return match ($months) {
+            3 => new ExcelDate(
+                $start,
+                displayFormat: sprintf('"%d-й квартал "yyyy', intdiv((int) substr($start, 5, 2) - 1, 3) + 1),
+            ),
+            12 => new ExcelDate($start, displayFormat: 'yyyy" год"'),
+            default => $start,
+        };
     }
 
     private function accrualComment(array $item): string

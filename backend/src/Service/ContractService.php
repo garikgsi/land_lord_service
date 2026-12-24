@@ -12,6 +12,9 @@ use App\Dto\ContractListQuery;
 use App\Dto\ObjectContractListQuery;
 use App\Dto\RegistryListQuery;
 use App\Entity\Contract;
+use App\Entity\ContractPaymentOrder;
+use App\Entity\ContractPaymentPeriod;
+use App\Entity\ContractPaymentTerms;
 use App\Entity\ContractUtilityPayment;
 use App\Entity\RentalObject;
 use App\Entity\Space;
@@ -98,6 +101,10 @@ final readonly class ContractService
             'holidayUntil' => $record->getHolidayUntil()?->format('Y-m-d'),
             'indexationOnRenewal' => $record->isIndexationOnRenewal(),
             'utilityPayment' => $record->getUtilityPayment()->value,
+            'paymentOrder' => $record->getPaymentOrder()->value,
+            'paymentPeriod' => $record->getPaymentPeriod()->value,
+            'paymentDueDay' => $record->getPaymentDueDay(),
+            'paymentDueLastDay' => null === $record->getPaymentDueDay(),
             'id' => $record->getId(), 'contractNum' => $record->getContractNum(),
             'contractDate' => $record->getContractDate()->format('Y-m-d'), 'expiryDate' => $record->getExpiryDate()->format('Y-m-d'),
             'annulmentDate' => $record->getAnnulmentDate()?->format('Y-m-d'), 'effectiveEnd' => $end->format('Y-m-d'),
@@ -228,6 +235,7 @@ final readonly class ContractService
             $input->monthlyPayment,
             $this->holidayUntil($input, $record),
             includeHolidayPeriods: null === $record,
+            terms: $this->paymentTerms($input, $record),
         );
         $terms = (array) $input;
         unset($terms['signingConfirmation']);
@@ -241,6 +249,23 @@ final readonly class ContractService
         ], JSON_THROW_ON_ERROR), $this->signingSecret);
 
         return $plan;
+    }
+
+    private function paymentTerms(ContractInput|ContractAmendmentInput $input, ?Contract $record): ContractPaymentTerms
+    {
+        $current = $record?->getPaymentTerms() ?? new ContractPaymentTerms();
+        $period = null === $input->paymentPeriod ? $current->period : ContractPaymentPeriod::from($input->paymentPeriod);
+        if (null !== $record && $period !== $current->period) {
+            throw new InputException('paymentPeriod', 'Периодичность сохранённого договора изменить нельзя.');
+        }
+        $order = null === $input->paymentOrder ? $current->order : ContractPaymentOrder::from($input->paymentOrder);
+        $day = match ($input->paymentDueLastDay) {
+            true => null,
+            false => $input->paymentDueDay ?? throw new InputException('paymentDueDay', 'Укажите число месяца.'),
+            null => $input->paymentDueDay ?? $current->day,
+        };
+
+        return new ContractPaymentTerms($order, $period, $day);
     }
 
     private function holidayUntil(ContractInput $input, ?Contract $record): ?\DateTimeImmutable
@@ -379,6 +404,7 @@ final readonly class ContractService
                 $saved->setUtilityPayment(ContractUtilityPayment::from($input->utilityPayment));
             }
             $saved->setHolidayUntil($holidayUntil);
+            $saved->setPaymentTerms($this->paymentTerms($input, $record));
             $saved->setRenter($renter);
             $saved->setContractType($type);
             $saved->setContractNum(trim($input->contractNum));
@@ -414,12 +440,15 @@ final readonly class ContractService
             }
             if (null !== $signingPlan) {
                 $this->accruals->chargeSecurityDeposit($saved, $actor);
+                if (null !== $record && null !== $holidayUntil) {
+                    $this->accruals->finalizeHolidayDueDates($saved);
+                }
                 $this->accruals->postPlannedAccruals($saved, $signingPlan['periods'], $actor);
             } elseif (null === $record && null !== $holidayUntil) {
-                $periods = $this->accruals->holidayPeriods($start, $holidayUntil, $input->monthlyPayment);
+                $periods = $this->accruals->holidayPeriods($start, $holidayUntil, $input->monthlyPayment, $saved->getPaymentPeriod());
                 $this->accruals->postPlannedAccruals($saved, $periods, $actor);
             } elseif ($rentChanged) {
-                $this->accruals->recalculateRent($saved, $actor);
+                $this->accruals->recalculateRent($saved, $actor, $oldEnd);
             }
             if (!$wasSigned && null !== $oldStart && ($saved->isSigned() || $oldStart != $start)) {
                 $this->calendar->completeForChange(
@@ -522,6 +551,7 @@ final readonly class ContractService
             $record->setRenter($renter);
             $record->setExpiryDate($end);
             $record->setMonthlyPayment($input->monthlyPayment);
+            $record->setPaymentTerms($this->paymentTerms($input, $record));
             if (null !== $input->indexationOnRenewal && $input->indexationOnRenewal !== $record->isIndexationOnRenewal()) {
                 if (!$input->indexationOnRenewal && null === $record->getIncreaseDate() && null !== $record->getIncreasePercent()) {
                     throw new InputException('indexationOnRenewal', 'Снимите отметку в карточке договора и укажите дату индексации либо очистите процент.');
@@ -535,7 +565,7 @@ final readonly class ContractService
             $this->em->flush();
             $this->recordVersion($record, $version, $actor);
             if ($rentChanged) {
-                $this->accruals->recalculateRent($record, $actor);
+                $this->accruals->recalculateRent($record, $actor, $oldEnd);
             }
             if ($record->isSigned() && $record->getEffectiveEnd() > $oldEnd) {
                 $this->calendar->completeForChange(CalendarScope::Lawyer, 'contract.expiry', 'contract', $record->getId(), $actor, $oldEnd);
@@ -555,7 +585,7 @@ final readonly class ContractService
             }
             $current = $record->getMonthlyPayment();
             if (!$this->numbers->same($current, $input->currentMonthlyPayment)) {
-                throw new ConflictHttpException('Ежемесячный платёж изменился. Откройте индексацию заново.');
+                throw new ConflictHttpException('Платёж за период изменился. Откройте индексацию заново.');
             }
             $amount = 'percent' === $input->calculationMode
                 ? $this->numbers->amount($current, $input->increasePercent)
@@ -588,7 +618,7 @@ final readonly class ContractService
             $this->em->flush();
             $this->recordVersion($record, $version, $actor);
             if ($oldEnd != $record->getEffectiveEnd()) {
-                $this->accruals->recalculateRent($record, $actor);
+                $this->accruals->recalculateRent($record, $actor, $oldEnd);
             }
             if ($record->getEffectiveEnd() == $date) {
                 $this->calendar->completeForChange(CalendarScope::Lawyer, 'contract.termination', 'contract', $record->getId(), $actor, $date);

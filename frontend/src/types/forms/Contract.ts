@@ -1,4 +1,4 @@
-import type { ContractUtilityPayment } from '../models/Contract';
+import type { ContractPaymentOrder, ContractPaymentPeriod, ContractUtilityPayment } from '../models/Contract';
 
 export interface ContractDraft {
   objectId: number | null;
@@ -9,6 +9,10 @@ export interface ContractDraft {
   contractDate: string;
   expiryDate: string;
   monthlyPayment: string;
+  paymentOrder: ContractPaymentOrder;
+  paymentPeriod: ContractPaymentPeriod;
+  paymentDueDay: string;
+  paymentDueLastDay: boolean;
   utilityPayment: ContractUtilityPayment;
   hasHoliday: boolean;
   holidayUntil: string;

@@ -10,6 +10,7 @@ import useCreateNavigation from '../use/createNavigation';
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router';
 import TextInput from '../components/ui/TextInput.vue';
+import IntInput from '../components/ui/IntInput.vue';
 import ConfirmModal from '../components/ui/ConfirmModal.vue';
 import type { ContractSigningPreview } from '../types/api/ContractSigningPreview';
 import ReferenceSelect from '../components/ui/ReferenceSelect.vue';
@@ -20,7 +21,7 @@ import ContractMeters from '../components/ContractMeters.vue';
 import ContractAccruals from '../components/ContractAccruals.vue';
 import type { ContractTab } from '../types/components/ContractTabs';
 import { useAuthStore } from '../store/auth';
-import { contractStatusColors, contractStatusLabels, contractUtilityPaymentLabels } from '../store/contracts';
+import { contractPaymentAmountLabels, contractPaymentOrderLabels, contractPaymentPeriodLabels, contractStatusColors, contractStatusLabels, contractUtilityPaymentLabels } from '../store/contracts';
 import useApi, { ApiError } from '../use/api';
 import { compareDecimal, signedAreaLimit } from '../use/decimal';
 import type { SpaceAvailability } from '../types/api/SpaceAvailability';
@@ -90,6 +91,10 @@ const form = reactive<ContractDraft>({
   contractDate: '',
   expiryDate: '',
   monthlyPayment: '',
+  paymentOrder: 'advance',
+  paymentPeriod: 'month',
+  paymentDueDay: '5',
+  paymentDueLastDay: false,
   utilityPayment: 'variable',
   hasHoliday: false,
   holidayUntil: '',
@@ -99,6 +104,10 @@ const form = reactive<ContractDraft>({
   spaceName: '',
   increaseDate: '',
   increasePercent: '',
+});
+const utilityPayment = computed({
+  get: () => form.paymentPeriod === 'month' ? form.utilityPayment : 'not_accrued',
+  set: (value: ContractDraft['utilityPayment']) => { form.utilityPayment = value; },
 });
 const { monthlyPayment, securityMatchesMonthly, loadPayments } = useContractPayments(form);
 const newSpace = computed(() => creating.value && !previous.value);
@@ -235,7 +244,11 @@ const payload = computed(() => ({
   contractDate: form.contractDate,
   expiryDate: form.expiryDate,
   monthlyPayment: form.monthlyPayment.trim().replace(',', '.'),
-  utilityPayment: form.utilityPayment,
+  paymentOrder: form.paymentOrder,
+  paymentPeriod: form.paymentPeriod,
+  paymentDueDay: form.paymentDueLastDay ? null : Number(form.paymentDueDay),
+  paymentDueLastDay: form.paymentDueLastDay,
+  utilityPayment: utilityPayment.value,
   hasHoliday: form.hasHoliday,
   holidayUntil: form.hasHoliday ? form.holidayUntil : null,
   securityPayment: form.securityPayment.trim().replace(',', '.'),
@@ -271,17 +284,7 @@ const signingMessage = computed(() => {
   const [whole = '0', fraction = '00'] = signingPreview.value.totalAmount.split('.');
   const amount = whole.replace(/\B(?=(\d{3})+(?!\d))/g, '\u00a0') + ',' + fraction;
 
-  const message = signingPreview.value.periods.some((period) => period.isHoliday)
-    ? 'По договору будут созданы начисления за '
-    : 'По договору будет начислена задолженность за ';
-
-  return (
-    message +
-    signingPreview.value.monthCount +
-    ' мес. в размере ' +
-    amount +
-    ' руб. Продолжить?'
-  );
+  return 'По договору будут созданы начисления на сумму ' + amount + ' руб. Продолжить?';
 });
 let controller: AbortController | undefined;
 let renterController: AbortController | undefined;
@@ -445,6 +448,10 @@ async function load() {
       form.hasHoliday = !creating.value && source.hasHoliday;
       form.holidayUntil = creating.value ? '' : (source.holidayUntil ?? '');
       form.utilityPayment = creating.value ? 'variable' : source.utilityPayment;
+      form.paymentOrder = source.paymentOrder ?? 'advance';
+      form.paymentPeriod = source.paymentPeriod ?? 'month';
+      form.paymentDueDay = String(source.paymentDueDay ?? 5);
+      form.paymentDueLastDay = source.paymentDueLastDay ?? false;
       form.indexationOnRenewal = !creating.value && source.indexationOnRenewal;
       form.increaseDate = creating.value ? '' : (source.increaseDate ?? '');
       form.increasePercent = creating.value ? '' : (source.increasePercent ?? '');
@@ -850,7 +857,7 @@ onBeforeUnmount(() => {
                       id="contract-monthly"
                       v-model="monthlyPayment"
                       inputmode="decimal"
-                      label="Ежемесячный платёж, ₽"
+                      :label="contractPaymentAmountLabels[form.paymentPeriod] + ', ₽'"
                       required
                       :readonly="signedFieldsLocked"
                       :error="errors.monthlyPayment"
@@ -866,7 +873,7 @@ onBeforeUnmount(() => {
                         :disabled="disabled"
                       />
                       <span class="form-check-label">
-                        Обеспечительный платёж равен ежемесячному
+                        Обеспечительный платёж равен платежу за период
                       </span>
                     </label>
                   </div>
@@ -891,12 +898,12 @@ onBeforeUnmount(() => {
                     </label>
                     <select
                       id="contract-utility-payment"
-                      v-model="form.utilityPayment"
+                      v-model="utilityPayment"
                       class="form-select"
                       :class="{ 'is-invalid': errors.utilityPayment }"
                       :aria-invalid="!!errors.utilityPayment"
                       aria-describedby="contract-utility-payment-error"
-                      :disabled="disabled"
+                      :disabled="disabled || form.paymentPeriod !== 'month'"
                     >
                       <option
                         v-for="(label, value) in contractUtilityPaymentLabels"
@@ -938,6 +945,87 @@ onBeforeUnmount(() => {
                       :error="errors.holidayUntil"
                       :validation-error="validationErrors.holidayUntil"
                     />
+                  </div>
+                </div>
+                <div class="row g-3 mt-1">
+                  <div class="col-12 col-md-6 col-lg-4">
+                    <label class="form-label"
+                           for="contract-payment-order">
+                      Порядок оплаты
+                    </label>
+                    <select
+                      id="contract-payment-order"
+                      v-model="form.paymentOrder"
+                      class="form-select"
+                      :class="{ 'is-invalid': errors.paymentOrder }"
+                      :disabled="disabled"
+                    >
+                      <option v-for="(label, value) in contractPaymentOrderLabels"
+                              :key="value"
+                              :value="value">
+                        {{ label }}
+                      </option>
+                    </select>
+                    <div v-if="errors.paymentOrder"
+                         class="invalid-feedback">
+                      {{ errors.paymentOrder }}
+                    </div>
+                  </div>
+                  <div class="col-12 col-md-6 col-lg-4">
+                    <label class="form-label"
+                           for="contract-payment-period">
+                      Периодичность
+                    </label>
+                    <select
+                      id="contract-payment-period"
+                      v-model="form.paymentPeriod"
+                      class="form-select"
+                      :class="{ 'is-invalid': errors.paymentPeriod }"
+                      :disabled="disabled || !creating"
+                    >
+                      <option v-for="(label, value) in contractPaymentPeriodLabels"
+                              :key="value"
+                              :value="value">
+                        {{ label }}
+                      </option>
+                    </select>
+                    <div v-if="errors.paymentPeriod"
+                         class="invalid-feedback">
+                      {{ errors.paymentPeriod }}
+                    </div>
+                  </div>
+                  <div class="col-12 col-lg-4">
+                    <IntInput
+                      id="contract-payment-due-day"
+                      class="contract-payment-day"
+                      v-model="form.paymentDueDay"
+                      label="Оплатить до"
+                      maxlength="2"
+                      :required="!form.paymentDueLastDay"
+                      :disabled="disabled || form.paymentDueLastDay"
+                      :error="errors.paymentDueDay"
+                      :validation-error="validationErrors.paymentDueDay"
+                    >
+                      <template #prepend>
+                        <label class="d-flex align-items-center gap-2 mb-0">
+                          <input
+                            v-model="form.paymentDueLastDay"
+                            type="checkbox"
+                            aria-label="Последнее число месяца"
+                            class="form-check-input m-0 flex-shrink-0"
+                            :disabled="disabled"
+                          />
+                          <span class="form-check-label">
+                            Последнее
+                          </span>
+                        </label>
+                      </template>
+                      <template #append>
+                        <span>
+                          число месяца
+                        </span>
+                      </template>
+                    </IntInput>
                   </div>
                 </div>
               </fieldset>
@@ -1062,6 +1150,7 @@ onBeforeUnmount(() => {
             :contract-id="record.id"
             mobile-list
             :monthly-payment="record.monthlyPayment"
+            :payment-period="record.paymentPeriod"
             :draft="!record.isSigned"
             @balance-change="updateSecurityBalance"
           />
@@ -1132,5 +1221,13 @@ onBeforeUnmount(() => {
 .contract-divider::before,
 .contract-divider::after {
   height: 0.5px;
+}
+
+:deep(.contract-payment-day) {
+  flex: none;
+  inline-size: calc(2ch + 1.5rem + 2 * var(--tblr-border-width));
+  padding-inline: .75rem;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
 }
 </style>

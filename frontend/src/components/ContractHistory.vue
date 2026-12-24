@@ -2,7 +2,7 @@
 import { formatDate, formatDateTime } from '../use/dateFormat';
 import ReportNotice from '../components/ui/ReportNotice.vue';
 import { useServerTableSort } from '../use/tableSort';
-import { contractUtilityPaymentLabels } from '../store/contracts';
+import { contractPaymentOrderLabels, contractPaymentPeriodLabels, contractUtilityPaymentLabels } from '../store/contracts';
 import type { ContractUtilityPayment } from '../types/models/Contract';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import DataTable from './ui/DataTable.vue';
@@ -62,7 +62,10 @@ const labels = {
   square: 'Площадь помещения, м²',
   contractDate: 'Начало аренды',
   expiryDate: 'Окончание аренды',
-  monthlyPayment: 'Ежемесячный платёж, ₽',
+  monthlyPayment: 'Платёж за период, ₽',
+  paymentOrder: 'Порядок оплаты',
+  paymentPeriod: 'Периодичность',
+  paymentDueDay: 'Оплатить до',
   utilityPayment: 'Оплата коммуналки',
   securityPayment: 'Обеспечительный платёж, ₽',
   annulmentDate: 'Дата аннулирования',
@@ -134,9 +137,15 @@ function display(
   value: ContractHistory['previousData'][keyof ContractHistory['previousData']],
   field: keyof typeof labels,
 ) {
+  if (field === 'paymentDueDay' && value === null) return 'Последний день месяца';
+
   if (value === null || value === undefined) return '—';
 
   if (field === 'utilityPayment') return contractUtilityPaymentLabels[value as ContractUtilityPayment];
+
+  if (field === 'paymentOrder') return contractPaymentOrderLabels[value as keyof typeof contractPaymentOrderLabels];
+
+  if (field === 'paymentPeriod') return contractPaymentPeriodLabels[value as keyof typeof contractPaymentPeriodLabels];
 
   if (typeof value === 'boolean') return value ? 'Да' : 'Нет';
 

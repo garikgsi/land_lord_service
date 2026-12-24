@@ -11,6 +11,9 @@ use App\Dto\ContractAccrualListQuery;
 use App\Dto\ContractPaymentInput;
 use App\Entity\Contract;
 use App\Entity\ContractAccrualType;
+use App\Entity\ContractPaymentOrder;
+use App\Entity\ContractPaymentPeriod;
+use App\Entity\ContractPaymentTerms;
 use App\Entity\ContractUtilityPayment;
 use App\Entity\LandLord;
 use App\Entity\User;
@@ -81,6 +84,8 @@ final readonly class ContractAccrualService
         $holidayAvailable = $withActions && (bool) $connection->fetchOne("SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'contract_accruals'::regclass AND attname = 'is_holiday' AND NOT attisdropped)");
         $holidayColumns = $holidayAvailable ? 'a.is_holiday, a.amount::text AS base_amount, contract.holiday_until,' : '';
         $paidAmountSql = $paymentsAvailable ? 'COALESCE(paid.amount, 0)' : '0';
+        $dueDate = $this->dueDateSql($depositFlag);
+        $debt = $this->debtSql('COALESCE(c.amount, a.amount) - '.$paidAmountSql, $depositFlag, $today);
         $accrualTypeOrder = "CASE WHEN a.utility_status IS NOT NULL THEN 1 WHEN $depositFlag THEN 2 ELSE 0 END";
         $order = ListSort::sql($filters->sort, [
             'contract' => 'LOWER(contract.contract_num)', 'objectName' => 'LOWER(object.name)',
@@ -89,12 +94,14 @@ final readonly class ContractAccrualService
             'accrualType' => $accrualTypeOrder,
             'amount' => 'COALESCE(c.amount, a.amount)',
             'payment' => "ROW(CASE a.utility_status WHEN 'partial' THEN 1 WHEN 'paid' THEN 2 WHEN 'cancelled' THEN -1 ELSE CASE WHEN $paidAmountSql = 0 THEN 0 WHEN $paidAmountSql < COALESCE(c.amount, a.amount) THEN 1 ELSE 2 END END, $paidAmountSql)",
-            'remainingAmount' => "CASE WHEN a.utility_status IS NULL THEN GREATEST(COALESCE(c.amount, a.amount) - $paidAmountSql, 0) END",
+            'remainingAmount' => "CASE WHEN a.utility_status IS NULL THEN $debt END",
         ], "a.period_month DESC, ($difference) DESC NULLS LAST, a.id DESC");
         $sql = <<<SQL
                 SELECT a.id, a.period_month, a.period_start AS base_start, a.period_end AS base_end,
                        $holidayColumns
-                       $depositFlag AS is_security_deposit, a.utility_status,
+                       $depositFlag AS is_security_deposit, a.utility_status, a.billing_months,
+                       CASE WHEN a.utility_status IS NULL THEN $dueDate END AS due_date,
+                       ($debt)::text AS debt_amount,
                        a.monthly_payment::text AS base_rate, COALESCE(c.amount, a.amount)::text AS amount,
                        c.id AS correction_id, c.comment AS correction_comment,
                        COALESCE((
@@ -140,6 +147,11 @@ final readonly class ContractAccrualService
             $base = [
                 'id' => (int) $row['id'],
                 'periodMonth' => $row['period_month'],
+                'periodStart' => $row['base_start'],
+                'periodEnd' => $row['base_end'],
+                'billingMonths' => (int) $row['billing_months'],
+                'paymentDueDate' => $row['due_date'],
+                'paymentDueReached' => null !== $row['due_date'] && $row['due_date'] <= $todayDate,
                 'accrualType' => $accrualType->value,
                 'isHoliday' => (bool) ($row['is_holiday'] ?? false),
                 'contract' => ['id' => $contractId, 'contractNum' => $row['contract_num'], 'monthlyPayment' => $row['current_rate']],
@@ -163,6 +175,7 @@ final readonly class ContractAccrualService
                     'discount' => null,
                     'fullAccrual' => null,
                     'remainingAmount' => null,
+                    'debtAmount' => null,
                     'payment' => null,
                     'payments' => [],
                     'deletablePayments' => [],
@@ -217,6 +230,7 @@ final readonly class ContractAccrualService
                 'discount' => 'discount' === $adjustment ? $this->discount($row['previous_amount'], $row['amount']) : null,
                 'fullAccrual' => $fullAccrual,
                 'remainingAmount' => $remainingAmount,
+                'debtAmount' => $row['debt_amount'],
                 'payment' => null === $latest ? null : [
                     'fullyPaid' => $fullyPaid,
                     'amount' => $totalPaid,
@@ -236,7 +250,7 @@ final readonly class ContractAccrualService
                     SELECT COUNT(*) AS total,
                            COALESCE(SUM(COALESCE(c.amount, a.amount)) $moneyOnly, 0)::text AS charged,
                            COALESCE(SUM($paidAmountSql) $moneyOnly, 0)::text AS paid,
-                           COALESCE(SUM(GREATEST($difference, 0)) $moneyOnly, 0)::text AS remaining
+                           COALESCE(SUM($debt) $moneyOnly, 0)::text AS remaining
                     $source
                     SQL,
                 $params,
@@ -286,12 +300,13 @@ final readonly class ContractAccrualService
         $connection = $this->em->getConnection();
         $amount = 'GREATEST(COALESCE(c.amount, a.amount), 0)';
         $balance = "GREATEST($difference, 0)";
+        $debt = $this->debtSql($difference, $depositFlag, $today);
         $debts = $connection->fetchAllAssociative(
             <<<SQL
                 WITH debts AS (
                     SELECT object.id AS object_id, object.name AS object_name, object.land_lord_id,
-                           COALESCE(SUM($balance) FILTER (WHERE a.utility_status IS NULL AND NOT ($depositFlag)), 0) AS rent_due,
-                           COALESCE(SUM($balance) FILTER (WHERE a.utility_status IS NULL AND ($depositFlag)), 0) AS deposit_due,
+                           COALESCE(SUM($debt) FILTER (WHERE a.utility_status IS NULL AND NOT ($depositFlag)), 0) AS rent_due,
+                           COALESCE(SUM($debt) FILTER (WHERE a.utility_status IS NULL AND ($depositFlag)), 0) AS deposit_due,
                            COALESCE(SUM($amount) FILTER (WHERE a.utility_status IS NULL), 0) AS charged,
                            COALESCE(SUM(GREATEST($amount - $balance, 0)) FILTER (WHERE a.utility_status IS NULL), 0) AS paid,
                            COUNT(*) FILTER (WHERE a.utility_status = 'unpaid') AS utility_unpaid,
@@ -443,7 +458,7 @@ final readonly class ContractAccrualService
             $paramTypes[] = ParameterType::INTEGER;
         }
         if ($filters instanceof ContractAccrualListQuery && null !== $filters->periodMonth) {
-            $filter .= ' AND a.period_month = ?';
+            $filter .= ' AND (?::date <@ daterange(a.period_month, (a.period_month + make_interval(months => a.billing_months))::date))';
             $params[] = $filters->periodMonth;
             $paramTypes[] = ParameterType::STRING;
         }
@@ -457,7 +472,8 @@ final readonly class ContractAccrualService
         if ($filters instanceof AccrualRegistryQuery) {
             if (!$filters->allPeriods) {
                 $month = $filters->periodMonth ?? $today->format('Y-m-01');
-                $filter .= " AND (a.period_month = ? OR ($depositFlag AND a.period_month <= ? AND ($difference) > 0))";
+                $filter .= " AND (?::date <@ daterange(a.period_month, (a.period_month + make_interval(months => a.billing_months))::date)
+                    OR ($depositFlag AND a.period_month <= ? AND ($difference) > 0))";
                 $params[] = $month;
                 $params[] = $month;
                 $paramTypes[] = ParameterType::STRING;
@@ -472,7 +488,8 @@ final readonly class ContractAccrualService
                 $filter .= " AND (($difference) > 0 OR a.utility_status IN ('unpaid', 'partial'))";
             }
             if (null === $filters->unpaidOnly && true === $filters->debtOnly) {
-                $filter .= " AND a.utility_status IS NULL AND CASE WHEN $depositFlag THEN a.period_start ELSE a.period_month + 4 END <= ?::date";
+                $dueDate = $this->dueDateSql($depositFlag);
+                $filter .= " AND a.utility_status IS NULL AND $dueDate <= ?::date";
                 $params[] = $today->format('Y-m-d');
                 $paramTypes[] = ParameterType::STRING;
             }
@@ -504,6 +521,19 @@ final readonly class ContractAccrualService
         ];
     }
 
+    private function dueDateSql(string $depositFlag): string
+    {
+        return "COALESCE(a.payment_due_date, CASE WHEN $depositFlag THEN a.period_start ELSE a.period_month + 4 END)";
+    }
+
+    private function debtSql(string $balance, string $depositFlag, \DateTimeImmutable $today): string
+    {
+        $due = $this->dueDateSql($depositFlag);
+        $date = $today->format('Y-m-d');
+
+        return "CASE WHEN contract.is_signed AND a.utility_status IS NULL AND $due <= DATE '$date' THEN GREATEST($balance, 0) ELSE 0 END";
+    }
+
     public function accrualReport(AccrualReportQuery $input, User $actor): array
     {
         [$source, $filter, $params, $contractAmount, $rentAmount, $utilityRequired, $utilityAccrued, $canAddRent, $canAddUtility] =
@@ -525,7 +555,7 @@ final readonly class ContractAccrualService
                 SELECT contract.id, contract.contract_num, ($canAddRent OR $canAddUtility) AS can_add_accrual,
                        renter.name AS renter_name, type.name AS contract_type_name,
                        object.name AS object_name, $utilityRequired AS utility_required,
-                       ($contractAmount)::text AS contract_amount,
+                       ($contractAmount)::text AS contract_amount, ($rentAmount)::text AS rent_amount,
                        COALESCE($rentAmount < $contractAmount, false) AS rent_below_monthly_payment
                 $source
                 $latestCorrection
@@ -547,6 +577,7 @@ final readonly class ContractAccrualService
                 'contractTypeName' => $contract['contract_type_name'],
                 'objectName' => $contract['object_name'],
                 'contractAmount' => $contract['contract_amount'],
+                'rentAmount' => $contract['rent_amount'],
                 'periodMonth' => $periodMonth,
                 'utilityRequired' => (bool) $contract['utility_required'],
                 'rentBelowMonthlyPayment' => (bool) $contract['rent_below_monthly_payment'],
@@ -568,7 +599,9 @@ final readonly class ContractAccrualService
             foreach ($accruals['items'] as $accrual) {
                 $id = $accrual['contract']['id'];
                 $type = $accrual['accrualType'];
-                $items[$id][$type] = $accrual;
+                if ('rent' !== $type || null === $items[$id]['rent'] || !$accrual['isHoliday']) {
+                    $items[$id][$type] = $accrual;
+                }
             }
         }
 
@@ -716,12 +749,23 @@ final readonly class ContractAccrualService
         }
 
         $monthlyPayment = 'COALESCE(c.monthly_payment, a.monthly_payment, contract.monthly_payment)';
-        $rentAmount = 'COALESCE(c.amount, a.amount)';
+        $rentAmount = <<<SQL
+            CASE WHEN contract.payment_period = 'month' THEN COALESCE(c.amount, a.amount)
+                 ELSE (SELECT SUM(COALESCE(correction.amount, rent.amount))
+                       FROM contract_accruals rent
+                       LEFT JOIN LATERAL (
+                           SELECT amount FROM contract_accruals_correction
+                           WHERE contract_accrual_id = rent.id ORDER BY created_at DESC, id DESC LIMIT 1
+                       ) correction ON true
+                       WHERE rent.contract_id = contract.id AND rent.period_month = a.period_month
+                           AND NOT rent.is_security_deposit AND rent.utility_status IS NULL)
+            END
+            SQL;
         $restoreLabel = self::CORRECTION_LABELS['restore'];
         $recalculationLabel = self::CONTRACT_RECALCULATION_LABEL;
         $contractAmount = <<<SQL
             CASE
-                WHEN NOT a.is_holiday
+                WHEN contract.payment_period = 'month' AND NOT a.is_holiday
                     AND contract.contract_date >= a.period_month
                     AND (a.period_start > a.period_month OR a.period_end < CAST(:month_end AS date))
                     AND (c.id IS NULL OR c.comment IN ('$restoreLabel', '$recalculationLabel'))
@@ -742,8 +786,13 @@ final readonly class ContractAccrualService
         $accrualCreated = ContractHistoryAction::AccrualCreated->value;
 
         return <<<SQL
-            LEFT JOIN contract_accruals a ON a.contract_id = contract.id AND a.period_month = $month
-                AND a.utility_status IS NULL AND NOT a.is_security_deposit
+            LEFT JOIN LATERAL (
+                SELECT rent.* FROM contract_accruals rent
+                WHERE rent.contract_id = contract.id AND NOT rent.is_security_deposit AND rent.utility_status IS NULL
+                    AND rent.period_month = date_trunc(contract.payment_period, ($month)::timestamp)::date
+                ORDER BY rent.is_holiday, rent.id
+                LIMIT 1
+            ) a ON true
             LEFT JOIN contract_accruals utility ON utility.contract_id = contract.id AND utility.period_month = $month
                 AND utility.utility_status IS NOT NULL
             LEFT JOIN LATERAL (
@@ -765,11 +814,14 @@ final readonly class ContractAccrualService
     {
         $accountingStart = self::ACCOUNTING_START;
         $accrualMethods = implode("', '", array_column(ContractUtilityPayment::accrualMethods(), 'value'));
-        $utilityRequired = "(utility.id IS NOT NULL OR COALESCE(posted_contract.utility_payment, contract.utility_payment) IN ('$accrualMethods'))";
+        $utilityRequired = "(contract.payment_period = 'month' AND (utility.id IS NOT NULL OR COALESCE(posted_contract.utility_payment, contract.utility_payment) IN ('$accrualMethods')))";
         $canAddRent = <<<SQL
-            (a.id IS NULL AND GREATEST(contract.contract_date, DATE '$accountingStart',
-                (date_trunc('month', contract.holiday_until::timestamp) + INTERVAL '1 month')::date, $month)
-            <= LEAST(contract.expiry_date, contract.annulment_date, $monthEnd))
+            ((a.id IS NULL OR (contract.payment_period <> 'month' AND a.is_holiday))
+                AND GREATEST(contract.contract_date, DATE '$accountingStart',
+                    CASE WHEN contract.payment_period = 'month' THEN (date_trunc('month', contract.holiday_until::timestamp) + INTERVAL '1 month')::date
+                         ELSE contract.holiday_until + 1 END,
+                    $month)
+                <= LEAST(contract.expiry_date, contract.annulment_date, $monthEnd))
             SQL;
         $utilityCreated = ContractHistoryAction::UtilityAccrualCreated->value;
         $utilityCancelled = ContractHistoryAction::UtilityAccrualCancelled->value;
@@ -801,10 +853,19 @@ final readonly class ContractAccrualService
                 SELECT contract.id FROM contracts contract
                 $accruals
                 WHERE contract.is_signed AND NOT contract.is_deleted
-                    AND contract.contract_date <= :month_end
-                    AND LEAST(contract.expiry_date, contract.annulment_date) >= :month
                     AND contract.contract_date <= LEAST(contract.expiry_date, contract.annulment_date)
-                    AND ($canAddRent OR $canAddUtility)
+                    AND (
+                        (contract.payment_period = 'month' AND contract.contract_date <= :month_end
+                            AND LEAST(contract.expiry_date, contract.annulment_date) >= :month
+                            AND ($canAddRent OR $canAddUtility))
+                        OR (contract.payment_period <> 'month' AND (a.id IS NULL OR a.is_holiday)
+                            AND GREATEST(contract.contract_date, COALESCE(contract.holiday_until + 1, contract.contract_date),
+                                         date_trunc(contract.payment_period, CAST(:month AS timestamp))::date)
+                                <= LEAST(contract.expiry_date, contract.annulment_date,
+                                         (date_trunc(contract.payment_period, CAST(:month AS timestamp))
+                                          + CASE contract.payment_period WHEN 'quarter' THEN INTERVAL '3 months' ELSE INTERVAL '1 year' END
+                                          - INTERVAL '1 day')::date))
+                    )
                 ORDER BY contract.id
                 SQL,
             ['month' => $periodMonth, 'month_end' => $month->modify('last day of this month')->format('Y-m-d')],
@@ -842,6 +903,8 @@ final readonly class ContractAccrualService
     /** Called with the contract locked. */
     private function postMissingAccruals(Contract $contract, \DateTimeImmutable $month, ?User $actor, bool $scheduled): int
     {
+        $frequency = $contract->getPaymentPeriod();
+        $month = $frequency->start($month);
         $periodMonth = $month->format('Y-m-d');
         $available = $this->accrualMonths($contract, $periodMonth)[0] ?? null;
         if (null === $available) {
@@ -851,19 +914,20 @@ final readonly class ContractAccrualService
         $count = 0;
         if ($available['can_add_rent']) {
             $rate = $contract->getMonthlyPayment();
-            if ($scheduled) {
+            if ($scheduled || ContractPaymentPeriod::Month !== $frequency) {
                 $rate = $this->monthlyRateAt($contract->getId(), $month, $rate);
             }
             $period = $this->rentPeriod(
                 $month,
-                $this->rentStart($contract->getContractDate(), $contract->getHolidayUntil()),
+                $this->rentStart($contract->getContractDate(), $contract->getHolidayUntil(), $frequency),
                 $contract->getEffectiveEnd(),
                 $rate,
+                $frequency,
             );
             if (null !== $available['utility_status'] && UtilityAccrualStatus::Cancelled->value !== $available['utility_status']) {
                 $period['amount'] = bcround($rate, 2);
             }
-            $count += (int) $this->postRentAccrual($contract, $period, $actor);
+            $count += (int) $this->postRentAccrual($contract, $period, $actor, $this->paymentTermsAt($contract, $month));
         }
 
         if ($available['can_add_utility']) {
@@ -919,14 +983,17 @@ final readonly class ContractAccrualService
             return [];
         }
 
-        $first = max($start->modify('first day of this month')->format('Y-m-d'), self::ACCOUNTING_START);
-        $last = $end->modify('first day of this month')->format('Y-m-d');
+        $frequency = $contract->getPaymentPeriod();
+        $months = $frequency->months();
+        $startOfAccounts = new \DateTimeImmutable(self::ACCOUNTING_START, $start->getTimezone());
+        $first = $frequency->start(max($start, $startOfAccounts))->format('Y-m-d');
+        $last = $frequency->start($end)->format('Y-m-d');
         if (null !== $selectedMonth && ($selectedMonth < $first || $selectedMonth > $last)) {
             return [];
         }
 
         $month = 'period.month::date';
-        $monthEnd = "(period.month + INTERVAL '1 month - 1 day')::date";
+        $monthEnd = "(period.month + make_interval(months => $months) - INTERVAL '1 day')::date";
         $accruals = $this->accrualMonthJoins($month);
         [$canAddRent, $canAddUtility] = $this->accrualMonthRules($month, $monthEnd);
 
@@ -938,7 +1005,7 @@ final readonly class ContractAccrualService
                        COALESCE(a.period_end, LEAST(contract.expiry_date, contract.annulment_date, $monthEnd)) AS period_end,
                        COALESCE(a.is_holiday, false) AS is_holiday
                 FROM contracts contract
-                CROSS JOIN generate_series(CAST(:first AS date)::timestamp, CAST(:last AS date)::timestamp, INTERVAL '1 month') period(month)
+                CROSS JOIN generate_series(CAST(:first AS date)::timestamp, CAST(:last AS date)::timestamp, make_interval(months => $months)) period(month)
                 $accruals
                 WHERE contract.id = :contract_id
                 ORDER BY period.month
@@ -948,17 +1015,26 @@ final readonly class ContractAccrualService
     }
 
     /** Called with the contract locked, in the same transaction as the change of terms. */
-    public function recalculateRent(Contract $contract, ?User $actor): void
+    public function recalculateRent(Contract $contract, ?User $actor, ?\DateTimeImmutable $previousEnd = null): void
     {
         if (!$contract->isSigned()) {
             return;
         }
 
         $connection = $this->em->getConnection();
-        $from = $this->today()->modify('first day of next month');
+        $frequency = $contract->getPaymentPeriod();
+        $end = $contract->getEffectiveEnd();
+        $nextPeriod = $frequency->next($frequency->start($this->today()));
+        $from = $nextPeriod;
+        if (null !== $previousEnd && $previousEnd != $end) {
+            $this->adjustCreditDeadlineForLeaseEnd($contract, $previousEnd);
+            if (ContractPaymentPeriod::Month !== $frequency) {
+                $from = min($from, $frequency->start(min($previousEnd, $end)));
+            }
+        }
         $rows = $connection->fetchAllAssociative(
             <<<'SQL'
-                SELECT a.id, a.period_month, c.id AS correction_id, c.created_by_id,
+                SELECT a.id, a.period_month, a.monthly_payment::text AS base_rate, c.id AS correction_id, c.created_by_id,
                        COALESCE(c.period_start, a.period_start) AS period_start,
                        COALESCE(c.period_end, a.period_end) AS period_end,
                        COALESCE(c.monthly_payment, a.monthly_payment)::text AS monthly_payment,
@@ -978,13 +1054,12 @@ final readonly class ContractAccrualService
                 SQL,
             [$contract->getId(), $from->format('Y-m-d'), self::CORRECTION_LABELS['restore'], self::CONTRACT_RECALCULATION_LABEL],
         );
-        $start = $this->rentStart($contract->getContractDate(), $contract->getHolidayUntil());
-        $end = $contract->getEffectiveEnd();
-        $rate = $contract->getMonthlyPayment();
+        $start = $this->rentStart($contract->getContractDate(), $contract->getHolidayUntil(), $frequency);
         foreach ($rows as $row) {
-            $month = new \DateTimeImmutable($row['period_month']);
-            if (max($start, $month) <= min($end, $month->modify('last day of this month'))) {
-                $period = $this->rentPeriod($month, $start, $end, $rate);
+            $month = new \DateTimeImmutable($row['period_month'], $nextPeriod->getTimezone());
+            $rate = $month < $nextPeriod ? $row['base_rate'] : $contract->getMonthlyPayment();
+            if (max($start, $month) <= min($end, $frequency->next($month)->modify('-1 day'))) {
+                $period = $this->rentPeriod($month, $start, $end, $rate, $frequency);
                 $periodStart = $period['periodStart'];
                 $periodEnd = $period['periodEnd'];
                 $amount = $period['amount'];
@@ -1022,6 +1097,32 @@ final readonly class ContractAccrualService
                     $amount,
                     $row['amount'],
                 ));
+            }
+        }
+    }
+
+    private function adjustCreditDeadlineForLeaseEnd(Contract $contract, \DateTimeImmutable $previousEnd): void
+    {
+        $zone = new \DateTimeZone(self::TIME_ZONE);
+        $frequency = $contract->getPaymentPeriod();
+        $leaseStart = new \DateTimeImmutable($contract->getContractDate()->format('Y-m-d'), $zone);
+        $leaseEnd = new \DateTimeImmutable($contract->getEffectiveEnd()->format('Y-m-d'), $zone);
+        $oldEnd = new \DateTimeImmutable($previousEnd->format('Y-m-d'), $zone);
+        $oldPeriod = $frequency->start($oldEnd);
+        $newPeriod = $frequency->start($leaseEnd);
+        $periods = $oldPeriod == $newPeriod ? [$newPeriod] : [$oldPeriod, $newPeriod];
+        foreach ($periods as $period) {
+            $terms = $this->paymentTermsAt($contract, $period);
+            if (ContractPaymentOrder::Credit !== $terms->order) {
+                continue;
+            }
+            $oldDue = $terms->dueDate($period, $leaseStart, $oldEnd)->format('Y-m-d');
+            $newDue = $terms->dueDate($period, $leaseStart, $leaseEnd)->format('Y-m-d');
+            if ($oldDue !== $newDue) {
+                $this->em->getConnection()->executeStatement(
+                    'UPDATE contract_accruals SET payment_due_date = ? WHERE contract_id = ? AND period_month = ? AND payment_due_date = ? AND NOT is_security_deposit AND utility_status IS NULL',
+                    [$newDue, $contract->getId(), $period->format('Y-m-d'), $oldDue],
+                );
             }
         }
     }
@@ -1280,7 +1381,23 @@ final readonly class ContractAccrualService
         $start = new \DateTimeImmutable($accrual['base_start'], $period->getTimezone());
         $end = new \DateTimeImmutable($accrual['base_end'], $period->getTimezone());
 
-        return ['amount' => $this->periodAmount($start, $end, $monthlyPayment), 'monthlyPayment' => $monthlyPayment];
+        $next = $period->modify(sprintf('+%d months', $accrual['billing_months']));
+
+        return ['amount' => $this->periodAmount($start, $end, $monthlyPayment, (int) $period->diff($next)->days), 'monthlyPayment' => $monthlyPayment];
+    }
+
+    private function paymentTermsAt(Contract $contract, \DateTimeImmutable $period): ContractPaymentTerms
+    {
+        $version = $this->history->stateAt(Contract::class, $contract->getId(), $period);
+        if (!$version || !$version['is_signed']) {
+            return $contract->getPaymentTerms();
+        }
+
+        return new ContractPaymentTerms(
+            ContractPaymentOrder::from($version['payment_order']),
+            $contract->getPaymentPeriod(),
+            null === $version['payment_due_day'] ? null : (int) $version['payment_due_day'],
+        );
     }
 
     private function monthlyRateAt(int $contractId, \DateTimeImmutable $month, string $fallback): string
@@ -1353,7 +1470,7 @@ final readonly class ContractAccrualService
             $accrual = $connection->fetchAssociative(
                 <<<SQL
                     SELECT a.id, a.period_month, a.period_start AS base_start, a.period_end AS base_end,
-                           a.is_holiday, a.amount::text AS base_amount, contract.holiday_until,
+                           a.is_holiday, a.billing_months, a.amount::text AS base_amount, contract.holiday_until,
                            $depositFlag AS is_security_deposit,
                            a.monthly_payment::text AS base_rate, COALESCE(c.amount, a.amount)::text AS amount,
                            c.id AS correction_id, c.comment AS correction_comment,
@@ -1381,21 +1498,29 @@ final readonly class ContractAccrualService
         });
     }
 
-    public function plan(\DateTimeImmutable $start, \DateTimeImmutable $end, string $monthlyPayment, ?\DateTimeImmutable $holidayUntil = null, bool $includeHolidayPeriods = true): array
+    public function plan(
+        \DateTimeImmutable $start,
+        \DateTimeImmutable $end,
+        string $monthlyPayment,
+        ?\DateTimeImmutable $holidayUntil = null,
+        bool $includeHolidayPeriods = true,
+        ContractPaymentTerms $terms = new ContractPaymentTerms(),
+    ): array
     {
         $today = $this->today();
         $start = new \DateTimeImmutable($start->format('Y-m-d'), $today->getTimezone());
         $end = new \DateTimeImmutable($end->format('Y-m-d'), $today->getTimezone());
         $holidayUntil = null === $holidayUntil ? null : new \DateTimeImmutable($holidayUntil->format('Y-m-d'), $today->getTimezone());
+        $frequency = $terms->period;
         $periods = null !== $holidayUntil && $includeHolidayPeriods
-            ? $this->holidayPeriods($start, $holidayUntil, $monthlyPayment)
+            ? $this->holidayPeriods($start, $holidayUntil, $monthlyPayment, $frequency)
             : [];
-        $start = $this->rentStart($start, $holidayUntil);
-        $lastMonth = $today->modify('first day of this month');
+        $rentStart = $this->rentStart($start, $holidayUntil, $frequency);
+        $lastPeriod = $frequency->start($today);
         $total = '0.00';
 
-        for ($month = $start->modify('first day of this month'); $month <= $lastMonth && max($start, $month) <= $end; $month = $month->modify('+1 month')) {
-            $periods[] = $this->rentPeriod($month, $start, $end, $monthlyPayment);
+        for ($period = $frequency->start($rentStart); $period <= $lastPeriod && max($rentStart, $period) <= $end; $period = $frequency->next($period)) {
+            $periods[] = $this->rentPeriod($period, $rentStart, $end, $monthlyPayment, $frequency);
         }
         foreach ($periods as $period) {
             $total = bcadd($total, $period['amount'], 2);
@@ -1404,33 +1529,49 @@ final readonly class ContractAccrualService
         return ['asOf' => $today->format('Y-m-d'), 'monthCount' => count($periods), 'totalAmount' => $total, 'periods' => $periods];
     }
 
-    private function rentStart(\DateTimeImmutable $start, ?\DateTimeImmutable $holidayUntil): \DateTimeImmutable
+    private function rentStart(\DateTimeImmutable $start, ?\DateTimeImmutable $holidayUntil, ContractPaymentPeriod $frequency = ContractPaymentPeriod::Month): \DateTimeImmutable
     {
         if (null !== $holidayUntil) {
-            $start = max($start, $holidayUntil->modify('first day of next month'));
+            $start = max($start, $holidayUntil->modify(ContractPaymentPeriod::Month === $frequency ? 'first day of next month' : '+1 day'));
         }
 
         return max($start, new \DateTimeImmutable(self::ACCOUNTING_START, $start->getTimezone()));
     }
 
-    private function rentPeriod(\DateTimeImmutable $month, \DateTimeImmutable $start, \DateTimeImmutable $end, string $monthlyPayment): array
-    {
-        $zone = $month->getTimezone();
-        $periodStart = max(new \DateTimeImmutable($start->format('Y-m-d'), $zone), $month);
-        $periodEnd = min(new \DateTimeImmutable($end->format('Y-m-d'), $zone), $month->modify('last day of this month'));
+    private function rentPeriod(
+        \DateTimeImmutable $period,
+        \DateTimeImmutable $start,
+        \DateTimeImmutable $end,
+        string $rate,
+        ContractPaymentPeriod $frequency = ContractPaymentPeriod::Month,
+    ): array {
+        $zone = $period->getTimezone();
+        $next = $frequency->next($period);
+        $periodStart = max(new \DateTimeImmutable($start->format('Y-m-d'), $zone), $period);
+        $periodEnd = min(new \DateTimeImmutable($end->format('Y-m-d'), $zone), $next->modify('-1 day'));
 
         return [
-            'periodMonth' => $month->format('Y-m-d'),
+            'periodMonth' => $period->format('Y-m-d'),
             'periodStart' => $periodStart->format('Y-m-d'),
             'periodEnd' => $periodEnd->format('Y-m-d'),
-            'monthlyPayment' => $monthlyPayment,
-            'amount' => $this->periodAmount($periodStart, $periodEnd, $monthlyPayment),
+            'monthlyPayment' => $rate,
+            'amount' => $this->periodAmount($periodStart, $periodEnd, $rate, (int) $period->diff($next)->days),
             'isHoliday' => false,
         ];
     }
 
-    public function holidayPeriods(\DateTimeImmutable $start, \DateTimeImmutable $holidayUntil, string $monthlyPayment): array
+    public function holidayPeriods(\DateTimeImmutable $start, \DateTimeImmutable $holidayUntil, string $monthlyPayment, ContractPaymentPeriod $frequency = ContractPaymentPeriod::Month): array
     {
+        if (ContractPaymentPeriod::Month !== $frequency) {
+            $periods = [];
+            for ($period = $frequency->start($start); $period <= $holidayUntil; $period = $frequency->next($period)) {
+                $charge = $this->rentPeriod($period, $start, $holidayUntil, $monthlyPayment, $frequency);
+                $periods[] = [...$charge, 'isHoliday' => true];
+            }
+
+            return $periods;
+        }
+
         $firstMonth = $start->modify('first day of this month');
         $lastMonth = $holidayUntil->modify('first day of this month');
         $duration = $firstMonth->diff($lastMonth);
@@ -1455,12 +1596,12 @@ final readonly class ContractAccrualService
         return $periods;
     }
 
-    private function periodAmount(\DateTimeImmutable $start, \DateTimeImmutable $end, string $monthlyPayment): string
+    private function periodAmount(\DateTimeImmutable $start, \DateTimeImmutable $end, string $monthlyPayment, ?int $billingDays = null): string
     {
         $days = (int) $start->diff($end)->days + 1;
         $fraction = str_contains($monthlyPayment, '.') ? strlen(explode('.', $monthlyPayment, 2)[1]) : 0;
         $numerator = bcmul(str_replace('.', '', $monthlyPayment), (string) ($days * 100), 0);
-        $denominator = bcmul('1'.str_repeat('0', $fraction), $start->format('t'), 0);
+        $denominator = bcmul('1'.str_repeat('0', $fraction), (string) ($billingDays ?? $start->format('t')), 0);
         $cents = bcdiv(bcadd(bcmul($numerator, '2', 0), $denominator, 0), bcmul($denominator, '2', 0), 0);
 
         return bcdiv($cents, '100', 2);
@@ -1473,7 +1614,8 @@ final readonly class ContractAccrualService
             if (!$contract->isSigned() && !$period['isHoliday']) {
                 throw new \LogicException('An unsigned contract can receive only holiday accruals.');
             }
-            if ($this->postRentAccrual($contract, $period, $actor) && $contract->getUtilityPayment()->requiresAccrual()) {
+            if ($this->postRentAccrual($contract, $period, $actor, $contract->getPaymentTerms(), $this->today())
+                && ContractPaymentPeriod::Month === $contract->getPaymentPeriod() && $contract->getUtilityPayment()->requiresAccrual()) {
                 $this->postUtilityAccrual(
                     $contract,
                     $period['periodMonth'],
@@ -1486,11 +1628,45 @@ final readonly class ContractAccrualService
         }
     }
 
-    private function postRentAccrual(Contract $contract, array $period, ?User $actor): bool
+    /** First signature finalizes the due dates of holiday charges prepared in the draft. */
+    public function finalizeHolidayDueDates(Contract $contract): void
     {
+        $connection = $this->em->getConnection();
+        $holidays = $connection->fetchAllAssociative(
+            'SELECT id, period_month FROM contract_accruals WHERE contract_id = ? AND is_holiday AND utility_status IS NULL',
+            [$contract->getId()],
+        );
+        $terms = $contract->getPaymentTerms();
+        $signedAt = $this->today();
+        foreach ($holidays as $holiday) {
+            $deadline = $this->rentalDueDate($contract, $holiday['period_month'], $terms, $signedAt);
+            $connection->update('contract_accruals', ['payment_due_date' => $deadline->format('Y-m-d')], ['id' => $holiday['id']]);
+        }
+    }
+
+    private function rentalDueDate(Contract $contract, string $period, ContractPaymentTerms $terms, ?\DateTimeImmutable $signedAt = null): \DateTimeImmutable
+    {
+        $zone = new \DateTimeZone(self::TIME_ZONE);
+
+        return $terms->dueDate(
+            new \DateTimeImmutable($period, $zone),
+            new \DateTimeImmutable($contract->getContractDate()->format('Y-m-d'), $zone),
+            new \DateTimeImmutable($contract->getEffectiveEnd()->format('Y-m-d'), $zone),
+            $signedAt,
+        );
+    }
+
+    private function postRentAccrual(
+        Contract $contract,
+        array $period,
+        ?User $actor,
+        ContractPaymentTerms $terms,
+        ?\DateTimeImmutable $signedAt = null,
+    ): bool {
+        $due = $this->rentalDueDate($contract, $period['periodMonth'], $terms, $signedAt);
         $inserted = $this->em->getConnection()->executeStatement(
-            'INSERT INTO contract_accruals (contract_id, period_month, period_start, period_end, monthly_payment, amount, is_holiday) VALUES (?, ?, ?, ?, ?, ?, ?::boolean) ON CONFLICT DO NOTHING',
-            [$contract->getId(), $period['periodMonth'], $period['periodStart'], $period['periodEnd'], $period['monthlyPayment'], $period['amount'], $period['isHoliday'] ? 'true' : 'false'],
+            'INSERT INTO contract_accruals (contract_id, period_month, period_start, period_end, monthly_payment, amount, is_holiday, payment_due_date, billing_months) VALUES (?, ?, ?, ?, ?, ?, ?::boolean, ?, ?) ON CONFLICT DO NOTHING',
+            [$contract->getId(), $period['periodMonth'], $period['periodStart'], $period['periodEnd'], $period['monthlyPayment'], $period['amount'], $period['isHoliday'] ? 'true' : 'false', $due->format('Y-m-d'), $terms->period->months()],
         );
         if ($inserted > 0) {
             $this->events->dispatch(new ContractHistoryEvent(

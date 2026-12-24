@@ -14,6 +14,8 @@ const detailText = computed(() => ' ' + props.details);
   <div>
     <TableMoney :amount="amount" />
   </div>
+  <slot name="afterAmount">
+  </slot>
   <div
     class="small table-money-details"
     :class="detailsClass"

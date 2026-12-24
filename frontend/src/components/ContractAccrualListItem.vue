@@ -3,6 +3,7 @@ import { computed } from 'vue';
 import type { RouteLocationRaw } from 'vue-router';
 import { contractAccrualTypeLabels } from '../store/contracts';
 import { compareDecimal } from '../use/decimal';
+import ContractAccrualDueDate from './ContractAccrualDueDate.vue';
 import type { ContractAccrual } from '../types/models/ContractAccrual';
 import Badge from './ui/Badge.vue';
 import EntityPreviewBadge from './ui/EntityPreviewBadge.vue';
@@ -15,6 +16,7 @@ const props = defineProps<{
   to?: RouteLocationRaw;
   withinContract?: boolean;
   showContractType?: boolean;
+  showDueDate?: boolean;
 }>();
 const accrualType = computed(() => contractAccrualTypeLabels[props.accrual.accrualType]);
 const title = computed(() => props.withinContract ? accrualType.value : props.accrual.renterName);
@@ -29,8 +31,14 @@ const paymentStatus = computed(() => {
 
   if (accrual.utility) return { ...utilityStatuses[accrual.utility.status], amount: null };
 
+  const debt = accrual.debtAmount;
+
+  if (compareDecimal(debt, '0') > 0) {
+    return { label: 'Долг', color: 'table-money-negative', amount: debt };
+  }
+
   if (compareDecimal(accrual.remainingAmount, '0') > 0) {
-    return { label: 'Долг', color: 'table-money-negative', amount: accrual.remainingAmount };
+    return { label: 'К оплате', color: 'text-secondary', amount: accrual.remainingAmount };
   }
 
   return { label: 'Оплачено', color: 'text-green', amount: accrual.payment?.amount ?? '0' };
@@ -77,7 +85,7 @@ const paymentStatus = computed(() => {
         руб.
       </span>
       <Badge
-        v-if="accrual.adjustment === 'holiday'"
+        v-if="accrual.isHoliday || accrual.adjustment === 'holiday'"
         color="red"
       >
         Каникулы
@@ -96,6 +104,9 @@ const paymentStatus = computed(() => {
       {{ accrualType }}<template v-if="!accrual.isSecurityDeposit">
         · {{ period }}
       </template>
+      <template v-if="accrual.isHoliday">
+        · Каникулы
+      </template>
     </div>
     <div
       class="d-flex flex-wrap align-items-baseline gap-1 small"
@@ -112,6 +123,8 @@ const paymentStatus = computed(() => {
         руб.
       </span>
     </div>
+    <ContractAccrualDueDate v-if="showDueDate"
+                            :accrual="accrual" />
     <template
       v-if="$slots.actions"
       #actions
