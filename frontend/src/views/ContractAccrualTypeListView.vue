@@ -21,6 +21,7 @@ const columns: TableColumn<(typeof rows)[number]>[] = [{ key: 'name', label: 'Н
   </div>
   <section class="card">
     <DataTable
+      preference-name="accrual-types"
       :rows="rows"
       :columns="columns"
       :caption="title"

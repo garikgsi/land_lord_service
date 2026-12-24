@@ -2,7 +2,7 @@
 import CardTabLabel from '../components/ui/CardTabLabel.vue';
 import ReportNotice from '../components/ui/ReportNotice.vue';
 import { showNotice } from '../use/notice';
-import { useServerTableSort } from '../use/tableSort';
+import { useServerTablePreferences } from '../use/tablePreferences';
 import FormBackButton from '../components/ui/FormBackButton.vue';
 import useCreateNavigation from '../use/createNavigation';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
@@ -39,7 +39,6 @@ const mainTabActive = computed(() => activeTab.value === 'main');
 const metersTabActive = computed(() => activeTab.value === 'meters');
 const contractsTabActive = computed(() => activeTab.value === 'contracts');
 const auth = useAuthStore();
-const showDeleted = ref(false);
 const { api, errorText } = useApi();
 const record = ref<Space>();
 const name = ref('');
@@ -54,7 +53,8 @@ const contractsLoading = ref(false);
 const contractsError = ref('');
 const total = ref(0);
 const page = ref(1);
-const { sortQuery, changeSort } = useServerTableSort(() => changePage(1));
+const preferenceName = 'space-contracts';
+const { listQuery, showDeleted } = useServerTablePreferences(preferenceName, () => changePage(1), { paginated: true, restorable: true });
 const title = computed(() => record.value?.name ?? 'Загрузка…');
 const objectRoute = computed(() =>
   record.value ? '/objects/' + record.value.object.id : '/objects',
@@ -111,7 +111,7 @@ async function loadContracts() {
     const result = await api<RegistryList<Contract>>(
       '/api/contracts?' +
         new URLSearchParams({
-          ...sortQuery.value,
+          ...listQuery.value,
           ...(showDeleted.value ? { showDeleted: '1' } : {}),
           spaceId: String(route.params.id),
           page: String(page.value),
@@ -335,8 +335,7 @@ onBeforeUnmount(() => controller?.abort());
             @action="loadContracts"
           />
           <ContractTable
-            v-model:show-deleted="showDeleted"
-            @visibility-changed="changePage(1)"
+            :preference-name="preferenceName"
             @restored="loadContracts()"
             :items="contracts"
             :total="total"
@@ -344,7 +343,6 @@ onBeforeUnmount(() => controller?.abort());
             :loading="contractsLoading"
             :error="!!contractsError"
             @page-change="changePage"
-            @sort-change="changeSort"
             @deleted="contractDeleted"
           />
         </div>

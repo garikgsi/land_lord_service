@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { formatDate } from '../use/dateFormat';
 import ReportNotice from '../components/ui/ReportNotice.vue';
-import { useServerTableSort } from '../use/tableSort';
+import { useServerTablePreferences } from '../use/tablePreferences';
 import useCreateNavigation from '../use/createNavigation';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import Badge from './ui/Badge.vue';
@@ -27,7 +27,6 @@ const props = defineProps<MeterTableProps>();
 const auth = useAuthStore();
 const settings = useServiceSettingsStore();
 const deleteEndpoint = computed(() => (auth.canManageMeters ? '/api/meters' : undefined));
-const showDeleted = ref(false);
 const { api, errorText } = useApi();
 const items = ref<Meter[]>([]);
 const rows = computed<MeterTableRow[]>(() =>
@@ -38,7 +37,8 @@ const rows = computed<MeterTableRow[]>(() =>
 );
 const total = ref(0);
 const page = ref(1);
-const { sortQuery, changeSort } = useServerTableSort(() => changePage(1));
+const preferenceName = computed(() => props.spaceId ? 'space-meters' : props.objectId ? 'object-meters' : 'meters');
+const { listQuery, showDeleted } = useServerTablePreferences(preferenceName, () => changePage(1), { paginated: true, restorable: true });
 const query = ref('');
 const state = ref('all');
 const objectId = ref<number | null>(null);
@@ -137,7 +137,7 @@ async function load() {
   loading.value = true;
   error.value = '';
 
-  const params = new URLSearchParams({ ...sortQuery.value,
+  const params = new URLSearchParams({ ...listQuery.value,
     ...(showDeleted.value ? { showDeleted: '1' } : {}),
     query: query.value,
     state: uninstalledOnly.value ? 'uninstalled' : state.value,
@@ -227,12 +227,11 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canInsta
     @action="load"
   />
   <DataTable
+    :preference-name="preferenceName"
     mobile-list
     :show-filter-reset="filtered"
     @reset-filters="resetFilters"
     :create-action="createAction"
-    v-model:show-deleted="showDeleted"
-    @visibility-changed="changePage(1)"
     @restored="load()"
     :delete-endpoint="deleteEndpoint"
     :row-menu="meterMenu"
@@ -246,7 +245,6 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canInsta
     :page="page"
     :row-route="rowRoute"
     @page-change="changePage"
-    @sort-change="changeSort"
   >
     <template #filters>
       <DataTableFilters>

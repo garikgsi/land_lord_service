@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import ReportNotice from '../components/ui/ReportNotice.vue';
-import { useServerTableSort } from '../use/tableSort';
+import { useServerTablePreferences } from '../use/tablePreferences';
 import useCreateNavigation from '../use/createNavigation';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { RouterLink, useRoute } from 'vue-router';
@@ -18,7 +18,6 @@ import type { TableCreateAction } from '../types/components/ui/DataTable';
 const { fromTable } = useCreateNavigation();
 const route = useRoute();
 const auth = useAuthStore();
-const showDeleted = ref(false);
 const { api, errorText } = useApi();
 const items = ref<Contract[]>([]);
 const query = ref('');
@@ -35,7 +34,8 @@ const filtered = computed(() =>
   expiryTo.value !== '',
 );
 const page = ref(1);
-const { sortQuery, changeSort } = useServerTableSort(() => changePage(1));
+const preferenceName = 'contracts';
+const { listQuery, showDeleted } = useServerTablePreferences(preferenceName, () => changePage(1), { paginated: true, restorable: true });
 const total = ref(0);
 const loading = ref(false);
 const error = ref('');
@@ -63,7 +63,7 @@ async function load() {
   }
 
   const current = new AbortController();
-  const params = new URLSearchParams({ ...sortQuery.value,
+  const params = new URLSearchParams({ ...listQuery.value,
     ...(showDeleted.value ? { showDeleted: '1' } : {}),
     query: query.value,
     page: String(page.value),
@@ -165,12 +165,11 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canManag
   />
   <section class="card">
     <ContractTable
+      :preference-name="preferenceName"
       mobile-list
       :create-action="createAction"
       :show-filter-reset="filtered"
       @reset-filters="resetFilters"
-      v-model:show-deleted="showDeleted"
-      @visibility-changed="changePage(1)"
       @restored="load()"
       @deleted="load"
       @updated="load"
@@ -180,7 +179,6 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canManag
       :loading="loading"
       :error="!!error"
       @page-change="changePage"
-      @sort-change="changeSort"
     >
       <template #filters>
         <DataTableFilters>

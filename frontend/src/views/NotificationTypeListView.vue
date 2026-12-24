@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import ReportNotice from '../components/ui/ReportNotice.vue';
-import { useServerTableSort } from '../use/tableSort';
+import { useServerTablePreferences } from '../use/tablePreferences';
 import Badge from '../components/ui/Badge.vue';
-import { computed, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import DataTable from '../components/ui/DataTable.vue';
 import useApi from '../use/api';
 import useCreateNavigation from '../use/createNavigation';
@@ -24,7 +24,8 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.isAdmin 
 } : undefined);
 const items = ref<NotificationType[]>([]);
 const loading = ref(true);
-const { sortQuery, changeSort } = useServerTableSort(() => void load());
+const preferenceName = 'notification-types';
+const { sortQuery } = useServerTablePreferences(preferenceName, () => void load());
 const error = ref('');
 const rows = computed(() =>
   items.value.map((item) => ({
@@ -54,21 +55,33 @@ function rowRoute(row: NotificationType) {
   return '/settings/notification-types/' + row.id;
 }
 
+let controller: AbortController | undefined;
+
 async function load() {
+  controller?.abort();
+  const current = new AbortController();
+
+  controller = current;
   loading.value = true;
   error.value = '';
 
   try {
     await roles.load();
-    items.value = (await api<NotificationTypeList>('/api/notification-types?' + new URLSearchParams(sortQuery.value))).items;
+    const result = await api<NotificationTypeList>(
+      '/api/notification-types?' + new URLSearchParams(sortQuery.value),
+      { signal: current.signal },
+    );
+
+    if (!current.signal.aborted) items.value = result.items;
   } catch (e) {
-    error.value = errorText(e);
+    if (!current.signal.aborted) error.value = errorText(e);
   } finally {
-    loading.value = false;
+    if (!current.signal.aborted) loading.value = false;
   }
 }
 
 onMounted(load);
+onBeforeUnmount(() => controller?.abort());
 </script>
 
 <template>
@@ -91,9 +104,9 @@ onMounted(load);
   />
   <section class="card">
     <DataTable
+      :preference-name="preferenceName"
       :create-action="createAction"
       server-sorting
-      @sort-change="changeSort"
       :rows="rows"
       :columns="columns"
       caption="Настройки уведомлений"

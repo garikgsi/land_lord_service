@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import ReportNotice from '../components/ui/ReportNotice.vue';
-import { useServerTableSort } from '../use/tableSort';
+import { useServerTablePreferences } from '../use/tablePreferences';
 import useCreateNavigation from '../use/createNavigation';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import RentalContractsTable from './RentalContractsTable.vue';
@@ -34,7 +34,8 @@ const emptyText = computed(() =>
   filtered.value ? 'По выбранным фильтрам договоры не найдены.' : 'Договоров пока нет.',
 );
 const page = ref(1);
-const { sortQuery, changeSort } = useServerTableSort(() => void reload(1));
+const preferenceName = 'object-contracts';
+const { listQuery } = useServerTablePreferences(preferenceName, () => void reload(1), { paginated: true });
 const total = ref(0);
 const loading = ref(false);
 const error = ref('');
@@ -59,7 +60,7 @@ async function reload(value = page.value) {
 
   try {
     const params = new URLSearchParams({
-      ...sortQuery.value,
+      ...listQuery.value,
       page: String(page.value),
       status: status.value,
     });
@@ -131,6 +132,7 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canManag
     @action="reload()"
   />
   <RentalContractsTable
+    :preference-name="preferenceName"
     mobile-list
     :create-action="createAction"
     :show-filter-reset="filtered"
@@ -146,7 +148,6 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canManag
     hide-heading
     @reset-filters="resetFilters"
     @page-change="reload"
-    @sort-change="changeSort"
     @updated="updated"
   >
     <template #filters>

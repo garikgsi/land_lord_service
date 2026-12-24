@@ -102,6 +102,72 @@ final class UserPreferenceControllerTest extends WebTestCase
         self::assertSame('dark', $values['theme']);
     }
 
+    public function testTablePreferencesValidateKeysAndValues(): void
+    {
+        $this->authenticate($this->token());
+
+        foreach ([
+            'table.unknown.sort' => '-amount',
+            'table.dashboard-debts.filters' => [],
+        ] as $key => $value) {
+            $this->client->jsonRequest('PUT', self::PATH.'/'.$key, ['value' => $value]);
+            self::assertResponseStatusCodeSame(404);
+        }
+
+        foreach ([
+            ['hidden-columns', ['amount' => true]],
+            ['hidden-columns', ['amount', 'amount']],
+            ['sort', 'amount desc'],
+            ['show-deleted', 1],
+            ['page-size', 0],
+            ['page-size', 101],
+            ['page-size', '25'],
+        ] as [$field, $value]) {
+            $this->client->jsonRequest('PUT', self::PATH.'/table.dashboard-debts.'.$field, ['value' => $value]);
+            self::assertResponseStatusCodeSame(422);
+        }
+    }
+
+    public function testTablePreferencesPersistSeparatelyFromEachOtherAndWidgets(): void
+    {
+        if (!$this->em->getConnection()->fetchOne("SELECT to_regclass('user_preferences') IS NOT NULL")) {
+            self::markTestSkipped('Apply Version20261204160000 to the test database first.');
+        }
+
+        $first = $this->token();
+        $second = $this->token();
+        $this->authenticate($first);
+
+        $expected = [
+            'dashboard.debt-report' => false,
+            'table.dashboard-debts.hidden-columns' => ['objectName', 'amount'],
+            'table.dashboard-debts.sort' => '',
+            'table.dashboard-debts.page-size' => 25,
+            'table.dashboard-accruals.sort' => '-periodMonth',
+            'table.dashboard-accruals.hidden-columns' => [],
+            'table.renters.show-deleted' => true,
+        ];
+        $this->client->jsonRequest('PUT', self::PATH.'/table.dashboard-debts.sort', ['value' => '-amount']);
+        self::assertResponseStatusCodeSame(204);
+        foreach ($expected as $key => $value) {
+            $this->client->jsonRequest('PUT', self::PATH.'/'.$key, ['value' => $value]);
+            self::assertResponseStatusCodeSame(204);
+        }
+
+        $this->authenticate($second);
+        $this->client->request('GET', self::PATH);
+        self::assertResponseIsSuccessful();
+        self::assertSame('{"values":{}}', $this->client->getResponse()->getContent());
+
+        $this->authenticate($first);
+        $this->client->request('GET', self::PATH);
+        self::assertResponseIsSuccessful();
+        $values = json_decode($this->client->getResponse()->getContent(), true, flags: JSON_THROW_ON_ERROR)['values'];
+        ksort($expected);
+        ksort($values);
+        self::assertSame($expected, $values);
+    }
+
     private function authenticate(string $token): void
     {
         $this->client->setServerParameter('HTTP_AUTHORIZATION', 'Bearer '.$token);

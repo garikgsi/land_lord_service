@@ -11,15 +11,14 @@ import TableMoney from './ui/TableMoney.vue';
 import { contractActionItems, contractStatusColors, contractStatusLabels } from '../store/contracts';
 import type { ContractAction } from '../types/components/ContractActions';
 import type { ContractTableProps, ContractTableRow } from '../types/components/ContractTable';
-import type { TableColumn, TableRowAction, TableSort } from '../types/components/ui/DataTable';
+import type { TableColumn, TableRowAction } from '../types/components/ui/DataTable';
 
 const auth = useAuthStore();
 const deleteEndpoint = computed(() =>
   auth.canManageRentalRegistry ? '/api/contracts' : undefined,
 );
 const props = defineProps<ContractTableProps>();
-const showDeleted = defineModel<boolean>('showDeleted', { default: false });
-const emit = defineEmits<{ pageChange: [page: number]; resetFilters: []; sortChange: [value: TableSort | null]; deleted: []; restored: []; visibilityChanged: []; updated: [] }>();
+const emit = defineEmits<{ pageChange: [page: number]; resetFilters: []; deleted: []; restored: []; updated: [] }>();
 const selectedContract = shallowRef<ContractTableRow>();
 const actions = ref<InstanceType<typeof ContractActions> | null>(null);
 const showContractMenu = computed(() => props.mobileList && auth.canManageRentalRegistry);
@@ -83,12 +82,11 @@ function rowLabel(row: ContractTableRow) {
 
 <template>
   <DataTable
+    :preference-name="preferenceName"
     :create-action="createAction"
     :mobile-list="mobileList"
     :show-filter-reset="showFilterReset"
     @reset-filters="emit('resetFilters')"
-    v-model:show-deleted="showDeleted"
-    @visibility-changed="emit('visibilityChanged')"
     @restored="emit('restored')"
     :delete-endpoint="deleteEndpoint"
     :delete-allowed="deletable"
@@ -107,7 +105,6 @@ function rowLabel(row: ContractTableRow) {
     :row-label="rowLabel"
     empty-text="Договоров пока нет."
     @page-change="emit('pageChange', $event)"
-    @sort-change="emit('sortChange', $event)"
   >
     <template
       v-if="$slots.filters"

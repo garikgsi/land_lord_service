@@ -2,7 +2,7 @@
 import { formatDate } from '../use/dateFormat';
 import ReportNotice from '../components/ui/ReportNotice.vue';
 import { showNotice } from '../use/notice';
-import { useServerTableSort } from '../use/tableSort';
+import { useServerTablePreferences } from '../use/tablePreferences';
 import useCreateNavigation from '../use/createNavigation';
 import { IconAlertTriangle, IconCircleCheck, IconPlus } from '@tabler/icons-vue';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
@@ -65,7 +65,16 @@ const accruedPeriods = ref<string[]>([]);
 const reportTotals = ref<ContractAccrualReport['totals']>();
 const debtTotals = ref<ContractAccrualList['totals']>();
 const page = ref(1);
-const { sortQuery, changeSort } = useServerTableSort(() => void load(1));
+const preferenceName = computed(() => {
+  if (props.debtReport) return 'dashboard-debts';
+
+  if (props.accrualReport) return 'dashboard-accruals';
+
+  if (props.accrualId) return 'accrual-detail';
+
+  return props.contractId === undefined ? 'accruals' : 'contract-accruals';
+});
+const { sortQuery, listQuery } = useServerTablePreferences(preferenceName, () => void load(1), { paginated: true });
 const total = ref(0);
 const loading = ref(true);
 const error = ref('');
@@ -661,7 +670,7 @@ async function load(nextPage = page.value) {
 
     params.set('page', String(nextPage));
 
-    if (sortQuery.value.sort) params.set('sort', sortQuery.value.sort);
+    for (const [key, value] of Object.entries(listQuery.value)) params.set(key, value);
 
     const result = await api<ContractAccrualList | ContractAccrualReport>(path.value + '?' + params, {
       signal: current.signal,
@@ -760,6 +769,7 @@ const tableActions = computed<TableAction[]>(() => registry.value ? [
   />
   <DataTable
     v-if="accrualReport"
+    :preference-name="preferenceName"
     :rows="reportTableRows"
     :columns="reportColumns"
     :summary="reportSummary"
@@ -774,7 +784,6 @@ const tableActions = computed<TableAction[]>(() => registry.value ? [
     empty-text=""
     server-sorting
     @page-change="load"
-    @sort-change="changeSort"
   >
     <template #filters>
       <ContractAccrualFilters
@@ -969,6 +978,7 @@ const tableActions = computed<TableAction[]>(() => registry.value ? [
   </DataTable>
   <DataTable
     v-else
+    :preference-name="preferenceName"
     :create-action="createAction"
     :rows="rows"
     :columns="columns"
@@ -987,7 +997,6 @@ const tableActions = computed<TableAction[]>(() => registry.value ? [
     filter-reset-label="Очистить фильтры"
     :empty-text="emptyText"
     @page-change="load"
-    @sort-change="changeSort"
     @columns-change="updateExportColumns"
   >
     <template

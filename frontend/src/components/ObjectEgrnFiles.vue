@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import ReportNotice from '../components/ui/ReportNotice.vue';
 import { IconDownload } from '@tabler/icons-vue';
-import { useServerTableSort } from '../use/tableSort';
-import { computed, onMounted, ref } from 'vue';
+import { useServerTablePreferences } from '../use/tablePreferences';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import FormModal from './ui/FormModal.vue';
 import ModalFormActions from './ui/ModalFormActions.vue';
 import DataTable from './ui/DataTable.vue';
@@ -14,7 +14,6 @@ import { dateError } from '../use/meterValidation';
 import { formatDate } from '../use/dateFormat';
 
 const props = defineProps<{ objectId: number }>();
-const showDeleted = ref(false);
 const { api, request, errorText } = useApi();
 const endpoint = computed(() => '/api/objects/' + props.objectId + '/egrn');
 const rows = ref<ObjectEgrnFile[]>([]);
@@ -28,7 +27,8 @@ const adding = ref(false);
 const uploadError = ref('');
 const error = ref('');
 const loading = ref(false);
-const { sortQuery, changeSort } = useServerTableSort(() => void load());
+const preferenceName = 'object-egrn-files';
+const { sortQuery, showDeleted } = useServerTablePreferences(preferenceName, () => void load(), { restorable: true });
 const saving = ref(false);
 const fileError = computed(() =>
   file.value && file.value.size > 20 * 1024 * 1024 ? 'Размер файла не должен превышать 20 МБ.' : '',
@@ -52,16 +52,25 @@ function selectFile(event: Event) {
   file.value = (event.target as HTMLInputElement).files?.[0];
 }
 
+let controller: AbortController | undefined;
+
 async function load() {
+  controller?.abort();
+  const current = new AbortController();
+
+  controller = current;
   loading.value = true;
   error.value = '';
 
   try {
-    rows.value = (await api<{ items: ObjectEgrnFile[] }>(endpoint.value + '?' + new URLSearchParams({ ...sortQuery.value, ...(showDeleted.value ? { showDeleted: '1' } : {}) }))).items;
+    const params = new URLSearchParams({ ...sortQuery.value, ...(showDeleted.value ? { showDeleted: '1' } : {}) });
+    const result = await api<{ items: ObjectEgrnFile[] }>(endpoint.value + '?' + params, { signal: current.signal });
+
+    if (!current.signal.aborted) rows.value = result.items;
   } catch (e) {
-    error.value = errorText(e);
+    if (!current.signal.aborted) error.value = errorText(e);
   } finally {
-    loading.value = false;
+    if (!current.signal.aborted) loading.value = false;
   }
 }
 
@@ -107,6 +116,7 @@ function fileMenu(row: ObjectEgrnFile): TableRowAction[] {
 }
 
 onMounted(load);
+onBeforeUnmount(() => controller?.abort());
 
 const createAction: TableCreateAction = {
   label: 'Добавить документ ЕГРН',
@@ -126,13 +136,11 @@ const createAction: TableCreateAction = {
       @action="load"
     />
     <DataTable
+      :preference-name="preferenceName"
       mobile-list
       :mobile-title="(row) => row.name"
       :create-action="createAction"
       server-sorting
-      @sort-change="changeSort"
-      v-model:show-deleted="showDeleted"
-      @visibility-changed="load()"
       @restored="load()"
       :rows="rows"
       :columns="columns"

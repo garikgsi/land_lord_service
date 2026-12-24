@@ -30,7 +30,7 @@ final class UserPreferenceController extends AbstractController
 
     #[Route('/{key}', methods: ['PUT'])]
     #[OA\Put(summary: 'Сохранить одну настройку текущего пользователя')]
-    #[OA\Parameter(name: 'key', in: 'path', required: true, schema: new OA\Schema(type: 'string', enum: [UserPreferenceService::THEME, ...UserPreferenceService::DASHBOARD_WIDGETS]))]
+    #[OA\Parameter(name: 'key', description: 'theme, dashboard.debt-report, dashboard.accrual-report, dashboard.contracts или table.<имя таблицы>.<параметр>. Доступные параметры таблиц: hidden-columns, sort, show-deleted, page-size.', in: 'path', required: true, schema: new OA\Schema(type: 'string', maxLength: 64), example: 'table.dashboard-debts.sort')]
     #[OA\RequestBody(required: true, content: new OA\JsonContent(ref: '#/components/schemas/UserPreferenceInput'))]
     #[OA\Response(response: 204, description: 'Настройка сохранена')]
     #[OA\Response(ref: '#/components/responses/BadRequest', response: 400)]

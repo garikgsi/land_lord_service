@@ -17,14 +17,14 @@ import type {
   LegalContractRow,
   RentalContractsTableProps,
 } from '../types/components/LegalDashboard';
-import type { TableColumn, TableSort } from '../types/components/ui/DataTable';
+import type { TableColumn } from '../types/components/ui/DataTable';
 
 const { fromTable } = useCreateNavigation();
 const router = useRouter();
 const editItems = [{ value: 'edit', label: 'Изменить', icon: IconPencil }] as const;
 const props = withDefaults(defineProps<RentalContractsTableProps>(), { showObject: true });
 const emit = defineEmits<{
-  pageChange: [page: number]; sortChange: [value: TableSort | null];
+  pageChange: [page: number];
   resetFilters: [];
   updated: [contract: Contract];
   preview: [contract: Contract];
@@ -76,6 +76,7 @@ function renterTitleClass(row: LegalContractRow) {
 
 <template>
   <DataTable
+    :preference-name="preferenceName"
     :mobile-list="mobileList"
     :mobile-title="(row) => row.renterLabel"
     :mobile-title-class="renterTitleClass"
@@ -94,7 +95,6 @@ function renterTitleClass(row: LegalContractRow) {
     :show-filter-reset="showFilterReset"
     @reset-filters="emit('resetFilters')"
     @page-change="emit('pageChange', $event)"
-    @sort-change="emit('sortChange', $event)"
   >
     <template
       v-if="$slots.header"

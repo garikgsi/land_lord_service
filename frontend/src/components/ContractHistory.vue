@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { formatDate, formatDateTime } from '../use/dateFormat';
 import ReportNotice from '../components/ui/ReportNotice.vue';
-import { useServerTableSort } from '../use/tableSort';
+import { useServerTablePreferences } from '../use/tablePreferences';
 import { contractPaymentOrderLabels, contractPaymentPeriodLabels, contractUtilityPaymentLabels } from '../store/contracts';
 import type { ContractUtilityPayment } from '../types/models/Contract';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
@@ -16,7 +16,8 @@ const props = defineProps<ContractHistoryProps>();
 const { api, errorText } = useApi();
 const entries = ref<ContractHistory[]>([]);
 const page = ref(1);
-const { sortQuery, changeSort } = useServerTableSort(() => void load(1));
+const preferenceName = 'contract-history';
+const { listQuery } = useServerTablePreferences(preferenceName, () => void load(1), { paginated: true });
 const total = ref(0);
 const loading = ref(false);
 const error = ref('');
@@ -165,7 +166,7 @@ async function load(nextPage = page.value) {
 
   try {
     const result = await api<RegistryList<ContractHistory>>(
-      '/api/contracts/' + props.contractId + '/history?' + new URLSearchParams({ page: String(nextPage), ...sortQuery.value }),
+      '/api/contracts/' + props.contractId + '/history?' + new URLSearchParams({ page: String(nextPage), ...listQuery.value }),
       { signal: current.signal },
     );
 
@@ -195,6 +196,7 @@ defineExpose({ reload: () => load(1) });
     @action="load()"
   />
   <DataTable
+    :preference-name="preferenceName"
     mobile-list
     :rows="rows"
     :columns="columns"
@@ -205,7 +207,6 @@ defineExpose({ reload: () => load(1) });
     :page="page"
     :total="total"
     @page-change="load"
-    @sort-change="changeSort"
   >
     <template #mobileDetails="{ row }">
       <div class="text-blue">

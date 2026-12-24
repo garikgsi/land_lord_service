@@ -30,6 +30,8 @@ final readonly class AccrualRegistryQuery
         public ?string $columns = null,
         public ?ContractAccrualType $accrualType = null,
         public bool $allPeriods = false,
+        #[Assert\Range(min: 1, max: 100)]
+        public int $pageSize = 20,
     ) {
     }
 }

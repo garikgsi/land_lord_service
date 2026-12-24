@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import ReportNotice from '../components/ui/ReportNotice.vue';
-import { useServerTableSort } from '../use/tableSort';
+import { useServerTablePreferences } from '../use/tablePreferences';
 import useCreateNavigation from '../use/createNavigation';
 import Badge from './ui/Badge.vue';
 import EntityPreviewBadge from './ui/EntityPreviewBadge.vue';
@@ -43,8 +43,8 @@ const statusOptions: SelectOption[] = [
   ...Object.entries(unityProviderContractStatusLabels).map(([value, label]) => ({ value, label })),
 ];
 const page = ref(1);
-const { sortQuery, changeSort } = useServerTableSort(() => void load(1));
-const showDeleted = ref(false);
+const preferenceName = 'object-utilities';
+const { listQuery, showDeleted } = useServerTablePreferences(preferenceName, () => void load(1), { paginated: true, restorable: true });
 const rows = computed(() => items.value.map((row) => ({
   ...presentObjectUtilityRow(row, settings.meterReadingsEnabled),
   isDeleted: row.contract?.isDeleted,
@@ -233,13 +233,13 @@ async function load(nextPage = page.value) {
 
   try {
     const params = new URLSearchParams({
-      ...sortQuery.value,
+      ...listQuery.value,
       page: String(nextPage),
       ...(providerId.value ? { unityProviderId: String(providerId.value) } : {}),
       ...(unityId.value ? { unityId: String(unityId.value) } : {}),
       status: status.value,
       withMeters: withMeters.value ? '1' : '0',
-      ...(auth.isAdmin && showDeleted.value ? { showDeleted: '1' } : {}),
+      ...(showDeleted.value ? { showDeleted: '1' } : {}),
     });
     const result = await api<RegistryList<ObjectUtilityData>>(
       '/api/objects/' + props.objectId + '/unity-providers/table?' + params,
@@ -286,6 +286,7 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canManag
       :message="error"
     />
     <DataTable
+      :preference-name="preferenceName"
       mobile-list
       :mobile-title="(row) => row.unityProvider.name"
       :mobile-title-class="providerTitleClass"
@@ -295,9 +296,7 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canManag
       :rows="rows"
       :columns="columns"
       :row-menu="rowMenu"
-      v-model:show-deleted="showDeleted"
       :restore-endpoint="restoreEndpoint"
-      @visibility-changed="load(1)"
       @restored="load()"
       caption="Поставщики и счетчики"
       :row-route="rowRoute"
@@ -306,7 +305,6 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canManag
       :total="total"
       :page="page"
       @page-change="load"
-      @sort-change="changeSort"
     >
       <template #filters>
         <DataTableFilters>

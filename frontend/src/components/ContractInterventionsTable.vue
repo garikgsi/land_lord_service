@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { formatDate } from '../use/dateFormat';
 import ReportNotice from '../components/ui/ReportNotice.vue';
-import { useServerTableSort } from '../use/tableSort';
+import { useServerTablePreferences } from '../use/tablePreferences';
 import useCreateNavigation from '../use/createNavigation';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
@@ -50,7 +50,8 @@ const typeOptions: SelectOption[] = [
 ];
 const items = ref<ContractIntervention[]>([]);
 const page = ref(1);
-const { sortQuery, changeSort } = useServerTableSort(() => applyFilters());
+const preferenceName = 'dashboard-contracts';
+const { sortQuery, listQuery } = useServerTablePreferences(preferenceName, () => applyFilters(), { paginated: true });
 const total = ref(0);
 const query = ref('');
 const filtered = computed(() =>
@@ -73,11 +74,8 @@ watch(summaryParams, (params) => emit('summaryFiltersChange', params.toString())
 
 const filterParams = computed(() => {
   const params = new URLSearchParams(summaryParams.value);
-  const sort = sortQuery.value.sort;
 
   params.set('upcomingOnly', upcomingOnly.value ? '1' : '0');
-
-  if (sort) params.set('sort', sort);
 
   return params;
 });
@@ -159,6 +157,9 @@ async function load() {
     const params = new URLSearchParams(filterParams.value);
 
     params.set('page', String(page.value));
+
+    for (const [key, value] of Object.entries(listQuery.value)) params.set(key, value);
+
     const result = await api<RegistryList<ContractIntervention>>(
       '/api/contracts/interventions?' + params,
       { signal: current.signal },
@@ -212,6 +213,7 @@ const tableActions = computed<TableAction[]>(() => [
     @action="load"
   />
   <DataTable
+    :preference-name="preferenceName"
     mobile-list
     :mobile-title-class="(row) => row.dateClass"
     :show-filter-reset="filtered"
@@ -228,7 +230,6 @@ const tableActions = computed<TableAction[]>(() => [
     :row-label="previewLabel"
     empty-text="Договоров для вмешательства нет."
     @page-change="changePage"
-    @sort-change="changeSort"
     @columns-change="updateExportColumns"
   >
     <template #filters>

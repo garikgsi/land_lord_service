@@ -18,6 +18,8 @@ final readonly class NotificationListQuery
         public string $status = 'all',
         #[Assert\Regex('/^-?[a-zA-Z][a-zA-Z0-9]{0,40}$/D')]
         public ?string $sort = null,
+        #[Assert\Range(min: 1, max: 100)]
+        public int $pageSize = 20,
     ) {
     }
 }

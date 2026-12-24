@@ -38,8 +38,9 @@ final readonly class ContractInterventionService
         $sql = $source.' SELECT e.*, (SELECT color FROM entity_colors WHERE entity_type = :owner_type AND entity_id = e.land_lord_id) AS object_color'.$from.' ORDER BY '.$order;
         $parameters = [...$params, 'owner_type' => LandLord::colorType()];
         if ($paginate) {
-            $sql .= ' LIMIT 20 OFFSET :offset';
-            $parameters['offset'] = ($input->page - 1) * 20;
+            $sql .= ' LIMIT :page_size OFFSET :offset';
+            $parameters['page_size'] = $input->pageSize;
+            $parameters['offset'] = ($input->page - 1) * $input->pageSize;
         }
         $records = $connection->fetchAllAssociative($sql, $parameters);
         $items = array_map(static fn (array $record): array => [
@@ -54,7 +55,7 @@ final readonly class ContractInterventionService
             'unityProvider' => null === $record['provider_id'] ? null : ['id' => (int) $record['provider_id'], 'name' => $record['provider_name']],
         ], $records);
 
-        return ['items' => $items, 'total' => $total ?? count($items), 'page' => $input->page, 'pageSize' => 20];
+        return ['items' => $items, 'total' => $total ?? count($items), 'page' => $input->page, 'pageSize' => $input->pageSize];
     }
 
     public function summary(ContractInterventionListQuery $input, ?\DateTimeImmutable $today = null): array
@@ -199,8 +200,8 @@ final readonly class ContractInterventionService
             'statusLabel' => 'CASE WHEN NOT c.is_signed THEN 0 WHEN '.$end.' < c.contract_date THEN 1 WHEN '.$end.' < CURRENT_DATE THEN 2 WHEN c.contract_date > CURRENT_DATE THEN 3 ELSE 4 END',
         ], $end.' DESC, c.id DESC');
         $ids = $connection->fetchFirstColumn(
-            $source.' SELECT c.id'.$from.' GROUP BY c.id ORDER BY '.$order.' LIMIT 20 OFFSET :offset',
-            [...$params, 'offset' => ($input->page - 1) * 20],
+            $source.' SELECT c.id'.$from.' GROUP BY c.id ORDER BY '.$order.' LIMIT :page_size OFFSET :offset',
+            [...$params, 'page_size' => $input->pageSize, 'offset' => ($input->page - 1) * $input->pageSize],
         );
 
         return ['ids' => array_map(intval(...), $ids), 'total' => $total];

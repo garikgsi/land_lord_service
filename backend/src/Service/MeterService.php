@@ -87,11 +87,11 @@ final readonly class MeterService
             'readingLabel' => '(SELECT MAX(mr.meterRead) FROM App\Entity\MeterReading mr WHERE mr.meter = m)']);
         $query->addOrderBy('m.id', 'DESC');
         if ($paginate) {
-            $query->setFirstResult(($input->page - 1) * 20)->setMaxResults(20);
+            $query->setFirstResult(($input->page - 1) * $input->pageSize)->setMaxResults($input->pageSize);
         }
         $items = $query->getQuery()->getResult();
 
-        return ['items' => array_map($this->present(...), $items), 'total' => $total, 'page' => $input->page, 'pageSize' => 20];
+        return ['items' => array_map($this->present(...), $items), 'total' => $total, 'page' => $input->page, 'pageSize' => $input->pageSize];
     }
 
     public function save(MeterInput $input, ?Meter $meter = null): Meter

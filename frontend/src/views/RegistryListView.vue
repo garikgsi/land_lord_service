@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import ReportNotice from '../components/ui/ReportNotice.vue';
-import { useServerTableSort } from '../use/tableSort';
+import { useServerTablePreferences } from '../use/tablePreferences';
 import useCreateNavigation from '../use/createNavigation';
 import Badge from '../components/ui/Badge.vue';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
@@ -22,12 +22,12 @@ const auth = useAuthStore();
 const deleteEndpoint = computed(() =>
   auth.canManageRentalRegistry ? '/api/' + props.kind : undefined,
 );
-const showDeleted = ref(false);
 const { api, errorText } = useApi();
 const items = ref<(RentalObject | LandLord)[]>([]);
 const query = ref('');
 const page = ref(1);
-const { sortQuery, changeSort } = useServerTableSort(() => changePage(1));
+const preferenceName = computed(() => props.kind);
+const { listQuery, showDeleted } = useServerTablePreferences(preferenceName, () => changePage(1), { paginated: true, restorable: true });
 const total = ref(0);
 const loading = ref(false);
 const error = ref('');
@@ -107,7 +107,7 @@ async function load() {
       '/api/' +
         props.kind +
         '?' +
-        new URLSearchParams({ ...sortQuery.value,
+        new URLSearchParams({ ...listQuery.value,
           ...(showDeleted.value ? { showDeleted: '1' } : {}),
           query: query.value,
           page: String(page.value),
@@ -170,10 +170,9 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canManag
   />
   <section class="card">
     <DataTable
+      :preference-name="preferenceName"
       :create-action="createAction"
       mobile-list
-      v-model:show-deleted="showDeleted"
-      @visibility-changed="changePage(1)"
       @restored="load()"
       show-row-menu
       :delete-endpoint="deleteEndpoint"
@@ -189,7 +188,6 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canManag
       :total="total"
       :page="page"
       @page-change="changePage"
-      @sort-change="changeSort"
     >
       <template #filters>
         <DataTableFilters>

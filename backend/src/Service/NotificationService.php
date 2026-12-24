@@ -108,9 +108,9 @@ final readonly class NotificationService
         $total = (int) (clone $query)->select('COUNT(n.id)')->getQuery()->getSingleScalarResult();
         ListSort::apply($query, $input->sort, ['title' => 'LOWER(n.title)', 'dateLabel' => 'n.createdAt', 'dueLabel' => 'n.dueDate', 'readAt' => 'CASE WHEN n.readAt IS NULL THEN 0 ELSE 1 END']);
         $items = $query->addOrderBy('n.createdAt', 'DESC')->addOrderBy('n.id', 'DESC')
-            ->setFirstResult(($input->page - 1) * 20)->setMaxResults(20)->getQuery()->setHint(Query::HINT_REFRESH, true)->getResult();
+            ->setFirstResult(($input->page - 1) * $input->pageSize)->setMaxResults($input->pageSize)->getQuery()->setHint(Query::HINT_REFRESH, true)->getResult();
 
-        return ['items' => array_map($this->present(...), $items), 'total' => $total, 'page' => $input->page, 'pageSize' => 20];
+        return ['items' => array_map($this->present(...), $items), 'total' => $total, 'page' => $input->page, 'pageSize' => $input->pageSize];
     }
 
     public function markRead(int $id, User $user): Notification

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import ReportNotice from '../components/ui/ReportNotice.vue';
-import { useServerTableSort } from '../use/tableSort';
+import { useServerTablePreferences } from '../use/tablePreferences';
 import useCreateNavigation from '../use/createNavigation';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import EntityPreviewBadge from './ui/EntityPreviewBadge.vue';
@@ -32,7 +32,8 @@ const { api, errorText } = useApi();
 const items = ref<Meter[]>([]);
 const total = ref(0);
 const page = ref(1);
-const { sortQuery, changeSort } = useServerTableSort(() => changePage(1));
+const preferenceName = 'contract-meters';
+const { listQuery } = useServerTablePreferences(preferenceName, () => changePage(1), { paginated: true });
 const loading = ref(false);
 const error = ref('');
 const readingMeter = ref<Meter | null>(null);
@@ -93,7 +94,7 @@ async function load() {
   try {
     const result = await api<RegistryList<Meter>>(
       '/api/meters?' +
-        new URLSearchParams({ ...sortQuery.value,
+        new URLSearchParams({ ...listQuery.value,
           objectId: String(props.objectId),
           spaceId: String(props.spaceId),
           state: 'installed',
@@ -160,6 +161,7 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canInsta
     @action="load"
   />
   <DataTable
+    :preference-name="preferenceName"
     mobile-list
     :create-action="createAction"
     :rows="rows"
@@ -172,7 +174,6 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canInsta
     :total="total"
     :page="page"
     @page-change="changePage"
-    @sort-change="changeSort"
   >
     <template #mobileTitle="{ row }">
       <EntityPreviewBadge

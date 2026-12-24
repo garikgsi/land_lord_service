@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { formatDate } from '../use/dateFormat';
 import ReportNotice from '../components/ui/ReportNotice.vue';
-import { useServerTableSort } from '../use/tableSort';
+import { useServerTablePreferences } from '../use/tablePreferences';
 import { providerContractExpiry } from '../use/providerContractExpiry';
 import useCreateNavigation from '../use/createNavigation';
 import { entityColor } from '../store/colors';
@@ -41,11 +41,11 @@ const settings = useServiceSettingsStore();
 const deleteEndpoint = computed(() =>
   auth.canManageRentalRegistry && !props.dashboard ? '/api/unity-provider-contracts' : undefined,
 );
-const showDeleted = ref(false);
 const { api, errorText } = useApi();
 const items = ref<UnityProviderContract[]>([]);
 const page = ref(1);
-const { sortQuery, changeSort } = useServerTableSort(() => void load(1));
+const preferenceName = computed(() => props.dashboard ? 'legal-utility-contracts' : props.unityProviderId ? 'provider-contracts' : 'unity-provider-contracts');
+const { listQuery, showDeleted } = useServerTablePreferences(preferenceName, () => void load(1), { paginated: true, restorable: true });
 const total = ref(0);
 const loading = ref(false);
 const error = ref('');
@@ -185,7 +185,7 @@ async function load(value = page.value) {
     const endpoint = props.objectId
       ? '/api/objects/' + props.objectId + '/unity-provider-contracts'
       : '/api/unity-provider-contracts';
-    const params = new URLSearchParams({ ...sortQuery.value, page: String(page.value) });
+    const params = new URLSearchParams({ ...listQuery.value, page: String(page.value) });
 
     if (showDeleted.value) params.set('showDeleted', '1');
 
@@ -235,11 +235,10 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canManag
     @action="load()"
   />
   <DataTable
+    :preference-name="preferenceName"
     :show-filter-reset="dashboard && filtered"
     @reset-filters="resetFilters"
     :create-action="createAction"
-    v-model:show-deleted="showDeleted"
-    @visibility-changed="load(1)"
     @restored="load()"
     :delete-endpoint="deleteEndpoint"
     @deleted="deleted"
@@ -256,7 +255,6 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canManag
     :row-action="rowAction"
     :empty-text="emptyText"
     @page-change="load"
-    @sort-change="changeSort"
   >
     <template
       v-if="dashboard"

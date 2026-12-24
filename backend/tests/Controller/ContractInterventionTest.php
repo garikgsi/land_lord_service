@@ -493,6 +493,21 @@ final class ContractInterventionTest extends WebTestCase
         $result = json_decode($this->client->getResponse()->getContent(), true, flags: JSON_THROW_ON_ERROR);
 
         self::assertSame([401, 200, 2], [$anonymous, $this->client->getResponse()->getStatusCode(), $result['total']]);
+
+        $headers = ['HTTP_AUTHORIZATION' => 'Bearer '.$token];
+        $this->client->request('GET', '/api/contracts/interventions', [
+            'page' => 2,
+            'pageSize' => 1,
+            'sort' => '-interventionDate',
+        ], server: $headers);
+        self::assertResponseIsSuccessful();
+        $result = json_decode($this->client->getResponse()->getContent(), true, flags: JSON_THROW_ON_ERROR);
+        self::assertSame(2, $result['total']);
+        self::assertSame(1, $result['pageSize']);
+        self::assertSame(['2027-03-05'], array_column($result['items'], 'interventionDate'));
+
+        $this->client->request('GET', '/api/contracts/interventions', ['pageSize' => 101], server: $headers);
+        self::assertResponseStatusCodeSame(422);
     }
 
     public function testObjectFilterIncludesBothContractTypesAndUsesTheObjectOwnerColor(): void

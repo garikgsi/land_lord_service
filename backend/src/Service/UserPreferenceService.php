@@ -15,11 +15,21 @@ final readonly class UserPreferenceService
     public const THEME = 'theme';
     public const DASHBOARD_WIDGETS = ['dashboard.debt-report', 'dashboard.accrual-report', 'dashboard.contracts'];
 
+    private const TABLES = [
+        'accrual-detail', 'accrual-types', 'accruals', 'admin-users', 'contract-accruals', 'contract-files',
+        'contract-history', 'contract-meters', 'contract-types', 'contracts', 'dashboard-accruals',
+        'dashboard-contracts', 'dashboard-debts', 'land-lords', 'legal-rental-contracts', 'legal-utility-contracts',
+        'meter-readings', 'meter-verifications', 'meters', 'notification-types', 'notifications',
+        'object-contracts', 'object-egrn-files', 'object-meters', 'object-utilities', 'objects', 'ownerships',
+        'provider-contracts', 'provider-meters', 'renter-contacts', 'renters', 'space-contracts', 'space-meters',
+        'unities', 'unity-provider-contracts', 'unity-providers',
+    ];
+
     public function __construct(private Connection $connection)
     {
     }
 
-    /** @return array<string, bool|string> */
+    /** @return array<string, bool|int|string|list<string>> */
     public function read(User $user): array
     {
         if (!$this->isAvailable()) {
@@ -33,9 +43,7 @@ final readonly class UserPreferenceService
         ) as $key => $value) {
             $decoded = json_decode($value, true, flags: JSON_THROW_ON_ERROR);
 
-            if (is_bool($decoded) || is_string($decoded)) {
-                $values[$key] = $decoded;
-            }
+            $values[$key] = $decoded;
         }
 
         return $values;
@@ -52,7 +60,7 @@ final readonly class UserPreferenceService
                 throw new UnprocessableEntityHttpException('Состояние виджета должно быть true или false.');
             }
         } else {
-            throw new NotFoundHttpException('Личная настройка не найдена.');
+            $this->validateTablePreference($key, $value);
         }
 
         if (!$this->isAvailable()) {
@@ -67,6 +75,39 @@ final readonly class UserPreferenceService
             SQL,
             [$user->getId(), $key, json_encode($value, JSON_THROW_ON_ERROR)],
         );
+    }
+
+    private function validateTablePreference(string $key, mixed $value): void
+    {
+        if (!preg_match('/^table\.([a-z-]+)\.(hidden-columns|sort|show-deleted|page-size)$/D', $key, $matches)
+            || !in_array($matches[1], self::TABLES, true)) {
+            throw new NotFoundHttpException('Личная настройка не найдена.');
+        }
+
+        $valid = match ($matches[2]) {
+            'hidden-columns' => $this->validHiddenColumns($value),
+            'sort' => is_string($value) && ('' === $value || 1 === preg_match('/^-?[a-zA-Z][a-zA-Z0-9]{0,40}$/D', $value)),
+            'show-deleted' => is_bool($value),
+            'page-size' => is_int($value) && 1 <= $value && $value <= 100,
+        };
+        if (!$valid) {
+            throw new UnprocessableEntityHttpException('Недопустимое значение настройки таблицы.');
+        }
+    }
+
+    private function validHiddenColumns(mixed $value): bool
+    {
+        if (!is_array($value) || !array_is_list($value) || count($value) > 50) {
+            return false;
+        }
+
+        foreach ($value as $column) {
+            if (!is_string($column) || !preg_match('/^[a-zA-Z][a-zA-Z0-9]{0,40}$/D', $column)) {
+                return false;
+            }
+        }
+
+        return count($value) === count(array_unique($value));
     }
 
     private function isAvailable(): bool

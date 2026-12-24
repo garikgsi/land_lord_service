@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import ReportNotice from '../components/ui/ReportNotice.vue';
-import { useServerTableSort } from '../use/tableSort';
+import { useServerTablePreferences } from '../use/tablePreferences';
 import useCreateNavigation from '../use/createNavigation';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import DataTable from '../components/ui/DataTable.vue';
@@ -14,7 +14,6 @@ import type { NamedRegistryProps } from '../types/components/NamedRegistry';
 
 const { fromTable } = useCreateNavigation();
 const props = defineProps<NamedRegistryProps>();
-const showDeleted = ref(false);
 const { api, errorText } = useApi();
 const auth = useAuthStore();
 const deleteEndpoint = computed(() =>
@@ -27,7 +26,8 @@ const basePath = computed(() => '/catalogues/' + props.kind);
 const items = ref<NamedRecord[]>([]);
 const query = ref('');
 const loading = ref(false);
-const { sortQuery, changeSort } = useServerTableSort(() => void load());
+const preferenceName = computed(() => props.kind);
+const { sortQuery, showDeleted } = useServerTablePreferences(preferenceName, () => void load(), { restorable: true });
 const error = ref('');
 const columns: TableColumn<NamedRecord>[] = [{ key: 'name', label: 'Наименование' }];
 let controller: AbortController | undefined;
@@ -103,12 +103,10 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canManag
   />
   <section class="card">
     <DataTable
+      :preference-name="preferenceName"
       :create-action="createAction"
       mobile-list
       server-sorting
-      @sort-change="changeSort"
-      v-model:show-deleted="showDeleted"
-      @visibility-changed="load()"
       @restored="load()"
       show-row-menu
       :delete-endpoint="deleteEndpoint"

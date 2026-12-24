@@ -22,6 +22,8 @@ final readonly class ObjectUtilityTableQuery
         #[Assert\Regex('/^-?[a-zA-Z][a-zA-Z0-9]{0,40}$/D')]
         public ?string $sort = null,
         public bool $showDeleted = false,
+        #[Assert\Range(min: 1, max: 100)]
+        public int $pageSize = 20,
     ) {
     }
 }

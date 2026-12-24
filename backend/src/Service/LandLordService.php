@@ -12,8 +12,6 @@ use Doctrine\ORM\EntityManagerInterface;
 
 final readonly class LandLordService
 {
-    private const PAGE_SIZE = 20;
-
     public function __construct(private EntityManagerInterface $em, private EntityColorService $colors)
     {
     }
@@ -37,9 +35,9 @@ final readonly class LandLordService
         }
         ListSort::apply($query, $input->sort, ['name' => 'LOWER(l.name)', 'landLordColor' => 'ec.color']);
         $records = $query->addOrderBy('l.name', 'ASC')->addOrderBy('l.id', 'ASC')
-            ->setFirstResult(($input->page - 1) * self::PAGE_SIZE)->setMaxResults(self::PAGE_SIZE)->getQuery()->getResult();
+            ->setFirstResult(($input->page - 1) * $input->pageSize)->setMaxResults($input->pageSize)->getQuery()->getResult();
 
-        return ['items' => array_map($this->present(...), $records), 'total' => $total, 'page' => $input->page, 'pageSize' => self::PAGE_SIZE];
+        return ['items' => array_map($this->present(...), $records), 'total' => $total, 'page' => $input->page, 'pageSize' => $input->pageSize];
     }
 
     public function present(LandLord $record): array

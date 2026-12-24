@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { formatDate } from '../use/dateFormat';
 import ReportNotice from '../components/ui/ReportNotice.vue';
-import { useServerTableSort } from '../use/tableSort';
+import { useServerTablePreferences } from '../use/tablePreferences';
 import useCreateNavigation from '../use/createNavigation';
 import Badge from './ui/Badge.vue';
-import { computed, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import DataTable from './ui/DataTable.vue';
 import useApi from '../use/api';
 import {
@@ -26,10 +26,12 @@ const auth = useAuthStore();
 const rows = ref<MeterRecordRow[]>([]);
 const total = ref(0);
 const page = ref(1);
-const { sortQuery, changeSort } = useServerTableSort(() => changePage(1));
+const isReadings = computed(() => props.kind === 'readings');
+const tableTotal = computed(() => isReadings.value ? total.value : undefined);
+const preferenceName = computed(() => isReadings.value ? 'meter-readings' : 'meter-verifications');
+const { listQuery } = useServerTablePreferences(preferenceName, () => changePage(1), { paginated: isReadings });
 const loading = ref(false);
 const error = ref('');
-const isReadings = computed(() => props.kind === 'readings');
 const canAdd = computed(() =>
   isReadings.value ? auth.canEditMeterReadings : auth.canManageMeters,
 );
@@ -51,7 +53,6 @@ const columns = computed<TableColumn<MeterRecordRow>[]>(() =>
       ],
 );
 const rowNavigation = computed(() => (isReadings.value ? rowRoute : undefined));
-const pageSize = 20;
 const pendingBadge = computed(() =>
   isReadings.value ? pendingMeterReadingBadge(props.meter) : null,
 );
@@ -60,14 +61,23 @@ function rowRoute(row: MeterRecordRow) {
   return base.value + '/' + row.id;
 }
 
+let controller: AbortController | undefined;
+
 async function load() {
+  controller?.abort();
+  const current = new AbortController();
+
+  controller = current;
   loading.value = true;
   error.value = '';
 
   try {
     const result = await api<RegistryList<MeterReading | MeterVerification>>(
-      '/api' + base.value + '?' + new URLSearchParams({ page: String(page.value), ...sortQuery.value }),
+      '/api' + base.value + '?' + new URLSearchParams({ page: String(page.value), ...listQuery.value }),
+      { signal: current.signal },
     );
+
+    if (current.signal.aborted) return;
 
     rows.value = result.items.map((row) => {
       const badge = meterReadingBadge('meterRead' in row ? row.submissionStatus : null);
@@ -93,9 +103,9 @@ async function load() {
     });
     total.value = result.total;
   } catch (e) {
-    error.value = errorText(e);
+    if (!current.signal.aborted) error.value = errorText(e);
   } finally {
-    loading.value = false;
+    if (!current.signal.aborted) loading.value = false;
   }
 }
 
@@ -105,6 +115,7 @@ function changePage(value: number) {
 }
 
 onMounted(load);
+onBeforeUnmount(() => controller?.abort());
 
 const createAction = computed<TableCreateAction | undefined>(() => {
   if (!canAdd.value) return undefined;
@@ -134,22 +145,21 @@ const createAction = computed<TableCreateAction | undefined>(() => {
     @action="load"
   />
   <DataTable
+    :preference-name="preferenceName"
     :mobile-list="!isReadings"
     :create-action="createAction"
     :rows="rows"
     :columns="columns"
     :caption="title"
     hide-heading
-    :total="total"
+    :total="tableTotal"
     :page="page"
-    :page-size="pageSize"
     server-sorting
     :client-pagination="!isReadings"
     :loading="loading"
     :error="!!error"
     :row-route="rowNavigation"
     @page-change="changePage"
-    @sort-change="changeSort"
   >
     <template
       v-if="pendingBadge"

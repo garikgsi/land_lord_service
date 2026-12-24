@@ -46,8 +46,8 @@ final readonly class MeterReadingService
             'statusLabel' => null === $day ? 'id' : 'EXTRACT(DAY FROM meter_reading_date) > '.(int) $day,
         ], 'meter_reading_date DESC, id DESC');
         $rows = $this->em->getConnection()->fetchAllAssociative(
-            'WITH timeline AS (SELECT id, meter_id, meter_reading_date, meter_read, LAG(meter_read) OVER (ORDER BY meter_reading_date, id) AS previous_read, LAG(meter_reading_date) OVER (ORDER BY meter_reading_date, id) AS previous_date FROM meter_readings WHERE meter_id = ?) SELECT *, meter_read - COALESCE(previous_read, ?) AS consumption, COALESCE(previous_date, ?::timestamp) AS interval_from, COALESCE(previous_read, ?) AS previous_value FROM timeline ORDER BY '.$order.' LIMIT 20 OFFSET ?',
-            [$meter->getId(), $meter->getStartRead(), $meter->getCreateDate()->format('Y-m-d'), $meter->getStartRead(), ($input->page - 1) * 20],
+            'WITH timeline AS (SELECT id, meter_id, meter_reading_date, meter_read, LAG(meter_read) OVER (ORDER BY meter_reading_date, id) AS previous_read, LAG(meter_reading_date) OVER (ORDER BY meter_reading_date, id) AS previous_date FROM meter_readings WHERE meter_id = ?) SELECT *, meter_read - COALESCE(previous_read, ?) AS consumption, COALESCE(previous_date, ?::timestamp) AS interval_from, COALESCE(previous_read, ?) AS previous_value FROM timeline ORDER BY '.$order.' LIMIT ? OFFSET ?',
+            [$meter->getId(), $meter->getStartRead(), $meter->getCreateDate()->format('Y-m-d'), $meter->getStartRead(), $input->pageSize, ($input->page - 1) * $input->pageSize],
         );
         $items = array_map(function (array $row) use ($meter, $day): array {
             $date = new \DateTimeImmutable($row['meter_reading_date']);
@@ -66,7 +66,7 @@ final readonly class MeterReadingService
             ];
         }, $rows);
 
-        return ['items' => $items, 'total' => $this->em->getRepository(MeterReading::class)->count(['meter' => $meter]), 'page' => $input->page, 'pageSize' => 20];
+        return ['items' => $items, 'total' => $this->em->getRepository(MeterReading::class)->count(['meter' => $meter]), 'page' => $input->page, 'pageSize' => $input->pageSize];
     }
 
     public function previous(Meter $meter, \DateTimeImmutable $date): array

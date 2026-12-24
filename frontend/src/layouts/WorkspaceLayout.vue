@@ -682,7 +682,7 @@ onBeforeUnmount(() => {
           @action="loadRoles"
         />
         <RouterView
-          v-else-if="roles.loaded && workspaceReady"
+          v-else-if="roles.loaded && workspaceReady && preferences.ready"
           :key="viewKey"
         />
         <p

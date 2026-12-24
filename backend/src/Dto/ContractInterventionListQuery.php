@@ -26,6 +26,8 @@ final readonly class ContractInterventionListQuery
         #[Assert\Length(max: 255)]
         #[Assert\Regex('/^[a-zA-Z][a-zA-Z0-9]*(?:,[a-zA-Z][a-zA-Z0-9]*)*$/D')]
         public ?string $columns = null,
+        #[Assert\Range(min: 1, max: 100)]
+        public int $pageSize = 20,
     ) {
     }
 }

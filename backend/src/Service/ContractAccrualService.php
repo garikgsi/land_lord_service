@@ -85,7 +85,7 @@ final readonly class ContractAccrualService
     ): array {
         $withActions = $paginate || [] !== $reportContractIds;
         $connection = $this->em->getConnection();
-        $pageSize = 20;
+        $pageSize = $filters->pageSize;
         [
             $source, $params, $paramTypes, $paymentsAvailable, $depositAvailable, $depositFlag,
             $today, $accruedPeriods, $difference,
@@ -541,7 +541,7 @@ final readonly class ContractAccrualService
         [$source, $filter, $params, $contractAmount, $rentAmount, $utilityRequired, $utilityAccrued, $canAddRent, $canAddUtility] =
             $this->accrualReportSelection($input, $actor);
         $connection = $this->em->getConnection();
-        $pageSize = 20;
+        $pageSize = $input->pageSize;
         $periodMonth = $params['month'];
         $latestCorrection = self::LATEST_CORRECTION_JOIN;
         $order = ListSort::sql($input->sort, [

@@ -1,5 +1,5 @@
 <script setup lang="ts" generic="T extends TableRecord">
-import { computed, onMounted, shallowRef, ref } from 'vue';
+import { computed, shallowRef, ref, watch } from 'vue';
 import { useAuthStore } from '../../store/auth';
 import { IconArrowsSort, IconPlus, IconRestore, IconSortAscending, IconSortDescending, IconTrash } from '@tabler/icons-vue';
 import ActionMenu from './ActionMenu.vue';
@@ -10,6 +10,7 @@ import DataTableColumns from './DataTableColumns.vue';
 import DataTableActions from './DataTableActions.vue';
 import DataTableFilterReset from './DataTableFilterReset.vue';
 import { sortTableRows } from '../../use/tableSort';
+import { useTablePreferences } from '../../use/tablePreferences';
 import DeleteConfirmModal from './DeleteConfirmModal.vue';
 import useApi from '../../use/api';
 import useCreateNavigation from '../../use/createNavigation';
@@ -25,21 +26,26 @@ import type {
 
 const props = withDefaults(defineProps<DataTableProps<T>>(), {
   page: 1,
-  pageSize: 20,
   clientPagination: undefined,
   emptyText: 'Записи не найдены.',
   actions: () => [],
   rowMenuLabel: 'Действия',
 });
-const showDeleted = defineModel<boolean>('showDeleted', { default: false });
+const {
+  hiddenColumns: savedHiddenColumns,
+  sort: savedSort,
+  showDeleted,
+  pageSize,
+  setHiddenColumns,
+  setSort,
+  toggleDeleted: toggleDeletedPreference,
+} = useTablePreferences(() => props.preferenceName);
 const auth = useAuthStore();
 const emit = defineEmits<{
   pageChange: [page: number];
   resetFilters: [];
   deleted: [row: T];
   restored: [];
-  visibilityChanged: [];
-  sortChange: [value: TableSort | null];
   columnsChange: [keys: string[]];
 }>();
 
@@ -58,8 +64,7 @@ const deletedRibbon = computed(() => showDeleted.value
   : { color: 'bg-secondary', label: 'Показывать удаленные' },
 );
 const createButtonClass = computed(() => 'btn-' + (props.createAction?.variant ?? 'primary'));
-const sort = ref<TableSort | null>(null);
-const hiddenColumns = ref<string[]>([...(props.initialHiddenColumns ?? [])]);
+const hiddenColumns = computed(() => savedHiddenColumns.value ?? props.initialHiddenColumns ?? []);
 const dataColumns = computed(() => props.columns.filter((column) => column.key !== 'actions'));
 const visibleColumns = computed(() => {
   const hidden = hiddenColumns.value;
@@ -116,6 +121,11 @@ const columnOptions = computed(() => {
 const hasPrimaryActions = computed(() => !!(props.showFilterReset || props.createAction || props.actions.length));
 const hasActions = computed(() => hasPrimaryActions.value || columnOptions.value.length > 0);
 const sortableColumns = computed(() => visibleColumns.value.filter(isSortable));
+const sort = computed(() => {
+  const value = savedSort.value;
+
+  return value && sortableColumns.value.some((column) => column.key === value.key) ? value : null;
+});
 const headers = computed(() => visibleColumns.value.map((column) => {
   const direction = sort.value?.key === column.key ? sort.value.direction : undefined;
 
@@ -150,9 +160,8 @@ function columnCount(): number {
 
 function toggleDeleted() {
   localPage.value = 1;
-  showDeleted.value = !showDeleted.value;
+  toggleDeletedPreference();
   restoreError.value = '';
-  emit('visibilityChanged');
 }
 
 async function restore(row: T) {
@@ -183,7 +192,7 @@ const clientPagination = computed(() => props.clientPagination ?? props.total ==
 const totalCount = computed(() =>
   clientPagination.value ? props.rows.length : (props.total ?? 0),
 );
-const pages = computed(() => Math.max(1, Math.ceil(totalCount.value / props.pageSize)));
+const pages = computed(() => Math.max(1, Math.ceil(totalCount.value / pageSize.value)));
 const currentPage = computed(() =>
   clientPagination.value ? Math.min(localPage.value, pages.value) : props.page,
 );
@@ -193,7 +202,7 @@ const visibleRows = computed(() => {
   const column = sortableColumns.value.find((candidate) => candidate.key === sort.value?.key);
   const rows = column && sort.value && !props.serverSorting ? sortTableRows(props.rows, column, sort.value.direction) : props.rows;
 
-  return rows.slice((currentPage.value - 1) * props.pageSize, currentPage.value * props.pageSize);
+  return rows.slice((currentPage.value - 1) * pageSize.value, currentPage.value * pageSize.value);
 });
 const hasVisibleMobileList = computed(() => usesMobileList.value && visibleRows.value.length > 0);
 const selectedName = computed(() =>
@@ -315,9 +324,7 @@ function isSortable(column: TableColumn<T>) {
 function updateSort(value: TableSort | null) {
   if (value && !sortableColumns.value.some((column) => column.key === value.key)) return;
 
-  sort.value = value;
-  localPage.value = 1;
-  emit('sortChange', value);
+  setSort(value);
 }
 
 function sortBy(column: TableColumn<T>) {
@@ -328,18 +335,25 @@ function sortBy(column: TableColumn<T>) {
   }
 }
 
-onMounted(() => {
-  if (hiddenColumns.value.length) {
-    emit('columnsChange', visibleColumns.value.map((column) => column.key));
-  }
+watch([() => sort.value?.key, () => sort.value?.direction, pageSize, showDeleted], () => {
+  localPage.value = 1;
 });
 
+const exportColumnKeys = computed(() => savedHiddenColumns.value || props.initialHiddenColumns?.length
+  ? visibleColumns.value.map((column) => column.key).join(',')
+  : undefined,
+);
+
+watch(exportColumnKeys, (keys, previous) => {
+  if (keys !== undefined || previous !== undefined) {
+    emit('columnsChange', visibleColumns.value.map((column) => column.key));
+  }
+}, { immediate: true });
+
 function updateColumns(hidden: string[]) {
-  hiddenColumns.value = hidden;
+  if (sort.value && hidden.includes(sort.value.key)) setSort(null);
 
-  if (sort.value && hidden.includes(sort.value.key)) updateSort(null);
-
-  emit('columnsChange', visibleColumns.value.map((column) => column.key));
+  setHiddenColumns(hidden);
 }
 
 function toggleColumn(key: string) {

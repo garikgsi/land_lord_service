@@ -22,7 +22,7 @@ final readonly class ContractHistoryService
     public function list(Contract $contract, RegistryListQuery $input): array
     {
         if (!$contract->isSigned()) {
-            return ['items' => [], 'total' => 0, 'page' => $input->page, 'pageSize' => 20];
+            return ['items' => [], 'total' => 0, 'page' => $input->page, 'pageSize' => $input->pageSize];
         }
         $versions = ContractTimeline::withArea($this->history->versions($contract), $this->history->versions($contract->getSpace()));
         $events = $this->log->forContract($contract);
@@ -118,7 +118,7 @@ final readonly class ContractHistoryService
             'actor' => static fn (array $entry) => $entry['actor']['name'] ?? null,
         ]);
 
-        return ['items' => array_slice($entries, ($input->page - 1) * 20, 20), 'total' => count($entries), 'page' => $input->page, 'pageSize' => 20];
+        return ['items' => array_slice($entries, ($input->page - 1) * $input->pageSize, $input->pageSize), 'total' => count($entries), 'page' => $input->page, 'pageSize' => $input->pageSize];
     }
 
     /** Events are in occurrence order, with legacy cancellations of unknown date first. */

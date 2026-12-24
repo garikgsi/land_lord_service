@@ -21,6 +21,8 @@ final readonly class ContractAccrualListQuery
         public ?ContractAccrualType $accrualType = null,
         #[Assert\Positive]
         public ?int $accrualId = null,
+        #[Assert\Range(min: 1, max: 100)]
+        public int $pageSize = 20,
     ) {
     }
 }

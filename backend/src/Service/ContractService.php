@@ -169,9 +169,9 @@ final readonly class ContractService
             'status' => 'CASE WHEN c.isSigned = false THEN 0 WHEN '.$end.' < c.contractDate THEN 1 WHEN '.$end.' < :today THEN 2 WHEN c.contractDate > :today THEN 3 ELSE 4 END',
         ]);
         $records = $query->addOrderBy('c.expiryDate', 'ASC')->addOrderBy('c.id', 'ASC')
-            ->setFirstResult(($input->page - 1) * 20)->setMaxResults(20)->getQuery()->getResult();
+            ->setFirstResult(($input->page - 1) * $input->pageSize)->setMaxResults($input->pageSize)->getQuery()->getResult();
 
-        return ['items' => array_map($this->present(...), $records), 'total' => $total, 'page' => $input->page, 'pageSize' => 20];
+        return ['items' => array_map($this->present(...), $records), 'total' => $total, 'page' => $input->page, 'pageSize' => $input->pageSize];
     }
 
     public function forObject(RentalObject $object, ObjectContractListQuery $input): array
@@ -188,7 +188,7 @@ final readonly class ContractService
             }
         }
 
-        return ['items' => array_map(static fn (int $id): array => $items[$id], $page['ids']), 'total' => $page['total'], 'page' => $input->page, 'pageSize' => 20];
+        return ['items' => array_map(static fn (int $id): array => $items[$id], $page['ids']), 'total' => $page['total'], 'page' => $input->page, 'pageSize' => $input->pageSize];
     }
 
     public function legalList(RegistryListQuery $input): array
@@ -205,9 +205,9 @@ final readonly class ContractService
             'percentLabel' => 'c.increasePercent', 'statusLabel' => 'c.isSigned',
         ]);
         $records = $query->addOrderBy('o.name', 'ASC')->addOrderBy('o.id', 'ASC')->addOrderBy('r.name', 'ASC')->addOrderBy('c.id', 'DESC')
-            ->setFirstResult(($input->page - 1) * 20)->setMaxResults(20)->getQuery()->getResult();
+            ->setFirstResult(($input->page - 1) * $input->pageSize)->setMaxResults($input->pageSize)->getQuery()->getResult();
 
-        return ['items' => array_map($this->present(...), $records), 'total' => $total, 'page' => $input->page, 'pageSize' => 20];
+        return ['items' => array_map($this->present(...), $records), 'total' => $total, 'page' => $input->page, 'pageSize' => $input->pageSize];
     }
 
     public function signingPreview(ContractInput $input, ?Contract $record = null): array

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import ReportNotice from '../components/ui/ReportNotice.vue';
 import { IconDownload } from '@tabler/icons-vue';
-import { useServerTableSort } from '../use/tableSort';
+import { useServerTablePreferences } from '../use/tablePreferences';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import DataTable from './ui/DataTable.vue';
 import { useAuthStore } from '../store/auth';
@@ -14,11 +14,11 @@ const props = defineProps<ContractFilesProps>();
 const auth = useAuthStore();
 const canManage = computed(() => auth.canManageRentalRegistry && !props.readonly);
 const deleteEndpoint = computed(() => (canManage.value ? '/api/contract-files' : undefined));
-const showDeleted = ref(false);
 const { api, request, errorText } = useApi();
 const files = ref<ContractFile[]>([]);
 const loading = ref(false);
-const { sortQuery, changeSort } = useServerTableSort(() => void load());
+const preferenceName = 'contract-files';
+const { sortQuery, showDeleted } = useServerTablePreferences(preferenceName, () => void load(), { restorable: true });
 const saving = ref(false);
 const error = ref('');
 const input = ref<HTMLInputElement | null>(null);
@@ -145,11 +145,9 @@ const createAction = computed<TableCreateAction | undefined>(() => canManage.val
     @change="upload"
   />
   <DataTable
+    :preference-name="preferenceName"
     :create-action="createAction"
     server-sorting
-    @sort-change="changeSort"
-    v-model:show-deleted="showDeleted"
-    @visibility-changed="load()"
     @restored="load()"
     :delete-endpoint="deleteEndpoint"
     @deleted="load"

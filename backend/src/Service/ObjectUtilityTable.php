@@ -53,9 +53,9 @@ final readonly class ObjectUtilityTable
             $row['expiryAttention'] = null !== $expiry && null !== $throughDate && $expiry >= $todayDate && $expiry <= $throughDate;
 
             return $row;
-        }, array_slice($rows, ($input->page - 1) * 20, 20));
+        }, array_slice($rows, ($input->page - 1) * $input->pageSize, $input->pageSize));
 
-        return ['items' => $items, 'total' => count($rows), 'page' => $input->page, 'pageSize' => 20];
+        return ['items' => $items, 'total' => count($rows), 'page' => $input->page, 'pageSize' => $input->pageSize];
     }
 
     public static function assemble(array $associations, array $meters, array $contracts, bool $showDeleted = true): array

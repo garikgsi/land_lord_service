@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import ReportNotice from '../components/ui/ReportNotice.vue';
 import { showNotice } from '../use/notice';
-import { useServerTableSort } from '../use/tableSort';
+import { useServerTablePreferences } from '../use/tablePreferences';
 import useCreateNavigation from '../use/createNavigation';
 import Badge from '../components/ui/Badge.vue';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
@@ -27,8 +27,8 @@ const { api, errorText } = useApi();
 const items = ref<User[]>([]);
 const total = ref(0);
 const page = ref(1);
-const { sortQuery, changeSort } = useServerTableSort(() => changePage(1));
-const pageSize = ref(20);
+const preferenceName = 'admin-users';
+const { listQuery, pageSize } = useServerTablePreferences(preferenceName, () => changePage(1), { paginated: true });
 const query = ref('');
 const state = ref('all');
 const role = ref<Role | ''>('');
@@ -110,7 +110,7 @@ async function load() {
   try {
     const result = await api<UserList>(
       `/api/admin/users?${new URLSearchParams({
-        ...sortQuery.value,
+        ...listQuery.value,
         page: String(page.value),
         query: query.value,
         state: state.value,
@@ -123,7 +123,6 @@ async function load() {
 
     items.value = result.items;
     total.value = result.total;
-    pageSize.value = result.pageSize;
 
     if (page.value > pages.value) {
       page.value = pages.value;
@@ -230,6 +229,7 @@ const createAction = computed<TableCreateAction>(() => ({
     :aria-busy="loading"
   >
     <DataTable
+      :preference-name="preferenceName"
       mobile-list
       :mobile-title="userTitle"
       :create-action="createAction"
@@ -244,9 +244,7 @@ const createAction = computed<TableCreateAction>(() => ({
       :row-label="rowLabel"
       :total="total"
       :page="page"
-      :page-size="pageSize"
       @page-change="changePage"
-      @sort-change="changeSort"
     >
       <template #filters>
         <DataTableFilters>

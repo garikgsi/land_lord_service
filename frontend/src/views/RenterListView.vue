@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import ReportNotice from '../components/ui/ReportNotice.vue';
-import { useServerTableSort } from '../use/tableSort';
+import { useServerTablePreferences } from '../use/tablePreferences';
 import useCreateNavigation from '../use/createNavigation';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import DataTable from '../components/ui/DataTable.vue';
@@ -14,12 +14,12 @@ import type { TableCreateAction, TableColumn } from '../types/components/ui/Data
 const { fromTable } = useCreateNavigation();
 const auth = useAuthStore();
 const deleteEndpoint = computed(() => (auth.canManageRentalRegistry ? '/api/renters' : undefined));
-const showDeleted = ref(false);
 const { api, errorText } = useApi();
 const items = ref<Renter[]>([]);
 const query = ref('');
 const page = ref(1);
-const { sortQuery, changeSort } = useServerTableSort(() => changePage(1));
+const preferenceName = 'renters';
+const { listQuery, showDeleted } = useServerTablePreferences(preferenceName, () => changePage(1), { paginated: true, restorable: true });
 const total = ref(0);
 const loading = ref(false);
 const error = ref('');
@@ -51,7 +51,7 @@ async function load() {
 
   try {
     const result = await api<RegistryList<Renter>>(
-      '/api/renters?' + new URLSearchParams({ ...sortQuery.value,
+      '/api/renters?' + new URLSearchParams({ ...listQuery.value,
         ...(showDeleted.value ? { showDeleted: '1' } : {}),
         query: query.value,
         page: String(page.value),
@@ -114,10 +114,9 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canManag
   />
   <section class="card">
     <DataTable
+      :preference-name="preferenceName"
       :create-action="createAction"
       mobile-list
-      v-model:show-deleted="showDeleted"
-      @visibility-changed="changePage(1)"
       @restored="load()"
       show-row-menu
       :delete-endpoint="deleteEndpoint"
@@ -131,7 +130,6 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canManag
       :error="!!error"
       :row-route="rowRoute"
       @page-change="changePage"
-      @sort-change="changeSort"
     >
       <template #filters>
         <DataTableFilters>

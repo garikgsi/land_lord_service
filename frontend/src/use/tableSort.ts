@@ -1,6 +1,5 @@
-import { computed, ref } from 'vue';
 import { compareDecimal } from './decimal.ts';
-import type { TableColumn, TableRecord, TableSort, TableSortDirection } from '../types/components/ui/DataTable';
+import type { TableColumn, TableRecord, TableSortDirection } from '../types/components/ui/DataTable';
 
 const collator = new Intl.Collator('ru-RU', { numeric: true, sensitivity: 'base' });
 const empty = new Set(['', '—', '–']);
@@ -59,20 +58,4 @@ export function sortTableRows<T extends TableRecord>(
       return direction === 'asc' ? comparison : -comparison;
     })
     .map(({ row }) => row);
-}
-
-export function tableSortQuery(sort: TableSort | null): Record<string, string> {
-  return sort ? { sort: (sort.direction === 'desc' ? '-' : '') + sort.key } : {};
-}
-
-export function useServerTableSort(reload: () => void) {
-  const sort = ref<TableSort | null>(null);
-  const sortQuery = computed(() => tableSortQuery(sort.value));
-
-  function changeSort(value: TableSort | null) {
-    sort.value = value;
-    reload();
-  }
-
-  return { sortQuery, changeSort };
 }

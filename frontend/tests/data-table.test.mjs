@@ -23,18 +23,23 @@ test('DataTable paginates complete lists by default and preserves server pages',
   try {
     const { default: DataTable } = await server.ssrLoadModule('/src/components/ui/DataTable.vue');
 
-    async function render(props, slots) {
+    const { useUserPreferencesStore } = await server.ssrLoadModule('/src/store/userPreferences.ts');
+
+    async function render(props, slots, values = {}) {
       const router = createRouter({
         history: createMemoryHistory(),
         routes: [{ path: '/records/:id', component: { render: () => null } }],
       });
       const app = createSSRApp({
         render: () =>
-          h(DataTable, { columns: [{ key: 'name', label: 'Name' }], caption: 'Records', ...props }, slots),
+          h(DataTable, { preferenceName: 'renters', columns: [{ key: 'name', label: 'Name' }], caption: 'Records', ...props }, slots),
       });
 
-      app.use(createPinia());
+      const pinia = createPinia();
+
+      app.use(pinia);
       app.use(router);
+      useUserPreferencesStore(pinia).values = values;
 
       return renderToString(app);
     }
@@ -45,10 +50,9 @@ test('DataTable paginates complete lists by default and preserves server pages',
     const mobile = await render({
       mobileList: true,
       rows: [rows[0], { ...rows[1], isDeleted: true }, rows[2]],
-      pageSize: 2,
       rowRoute: (row) => '/records/' + row.id,
       deleteEndpoint: '/api/records',
-    }, { mobileDetails: ({ row }) => 'Details for ' + row.name });
+    }, { mobileDetails: ({ row }) => 'Details for ' + row.name }, { 'table.renters.page-size': 2 });
     const list = mobile.match(/<ul[^>]*aria-label="Records"[\s\S]*?<\/ul>/)?.[0] ?? '';
 
     assert.match(list, /href="\/records\/1"/);
@@ -177,7 +181,7 @@ test('the contracts registry renders the rent column right aligned without a cur
       status: 'active',
       isSigned: true,
     };
-    const app = createSSRApp({ render: () => h(ContractTable, { items: [item] }) });
+    const app = createSSRApp({ render: () => h(ContractTable, { preferenceName: 'contracts', items: [item] }) });
 
     app.use(createPinia());
     app.use(createRouter({ history: createMemoryHistory(), routes: [] }));
@@ -234,7 +238,17 @@ test('table money displays inline details with the secondary text style by defau
   }
 });
 
-test('the production table updates actions, columns, sorting and deleted visibility', async () => {
+test('the production table updates actions and saves columns, sorting and deleted visibility', async (t) => {
+  const saved = new Map();
+
+  t.mock.method(globalThis, 'fetch', async (path, options) => {
+    if (path === '/api/me/preferences') return Response.json({ values: {} });
+
+    saved.set(path.split('/').at(-1), JSON.parse(options.body).value);
+
+    return new Response(null, { status: 204 });
+  });
+
   const entry = fileURLToPath(new URL('./data-table-actions-test-entry.js', import.meta.url));
   const [{ output }] = await build({
     logLevel: 'silent',
@@ -259,6 +273,7 @@ test('the production table updates actions, columns, sorting and deleted visibil
             import { createMemoryHistory, createRouter } from 'vue-router';
             import DataTable from '/src/components/ui/DataTable.vue';
             import { useAuthStore } from '/src/store/auth.ts';
+            import { useUserPreferencesStore } from '/src/store/userPreferences.ts';
 
             export async function check() {
               const renderer = createRenderer({
@@ -282,20 +297,15 @@ test('the production table updates actions, columns, sorting and deleted visibil
               });
               const canAct = ref(false);
               const deleteEndpoint = ref(undefined);
-              const showDeleted = ref(false);
               const loading = ref(false);
-              let visibilityChanges = 0;
               let selectedColumns;
-              let requestedSort;
               const props = {
+                preferenceName: 'accruals',
                 columns: [{ key: 'name', label: 'Период' }, { key: 'amount', label: 'Начислено' }],
                 rows: [{ id: 1, name: 'декабрь 2026', amount: '1200' }],
                 total: 45,
                 caption: 'Начисления',
                 onColumnsChange: (columns) => { selectedColumns = columns; },
-                onSortChange: (sort) => { requestedSort = sort; },
-                onVisibilityChanged: () => { visibilityChanges++; },
-                'onUpdate:showDeleted': (value) => { showDeleted.value = value; },
               };
               let createClicks = 0;
               const createAction = ref();
@@ -304,12 +314,13 @@ test('the production table updates actions, columns, sorting and deleted visibil
                   ...props,
                   deleteEndpoint: deleteEndpoint.value,
                   createAction: createAction.value,
-                  showDeleted: showDeleted.value,
                   loading: loading.value,
                 }, canAct.value ? { rowActions: () => h('button', 'Действия') } : {}),
               });
               const pinia = createPinia();
               const auth = useAuthStore(pinia);
+              const preferences = useUserPreferencesStore(pinia);
+              preferences.bindUser(1);
               app.use(pinia);
               app.use(createRouter({ history: createMemoryHistory(), routes: [] }));
               const root = { children: [] };
@@ -349,10 +360,10 @@ test('the production table updates actions, columns, sorting and deleted visibil
               const [sortButton] = all(root, (node) => node.tag === 'button' && node.class === 'data-table-sort');
               sortButton.onClick();
               await nextTick();
-              const firstSort = requestedSort;
+              const firstSort = preferences.values['table.accruals.sort'];
               sortButton.onClick();
               await nextTick();
-              const secondSort = requestedSort;
+              const secondSort = preferences.values['table.accruals.sort'];
               const [firstColumn, lastColumn] = all(root, (node) => node.tag === 'input' && node.type === 'checkbox');
               firstColumn.onChange();
               await nextTick();
@@ -361,7 +372,7 @@ test('the production table updates actions, columns, sorting and deleted visibil
               lastColumn.onChange();
               await nextTick();
               const visible = selectedColumns;
-              const finalSort = requestedSort;
+              const finalSort = preferences.values['table.accruals.sort'];
               const lastColumnDisabled = firstColumn.disabled;
               const headingsAfterHide = all(root, (node) => node.role === 'columnheader').length;
               const iconAfterHide = hasTrailingColumnIcon();
@@ -414,7 +425,7 @@ test('the production table updates actions, columns, sorting and deleted visibil
                 before, after, revoked, firstSort, secondSort, visible, finalSort, lastColumnDisabled,
                 headingsAfterHide, iconBeforeRowActions, iconWithRowActions, iconAfterHide, stableTrigger,
                 ribbonForLawyer, ribbonWhenHidden, ribbonWhenShown, ribbonAfterHide,
-                disabledWhileLoading, ribbonWithoutRestore, visibilityChanges, rowButtonClass,
+                disabledWhileLoading, ribbonWithoutRestore, rowButtonClass,
                 createForLawyer, ribbonTitles, createIsSecondary, createDisabled, createClicks,
               };
             }
@@ -432,10 +443,10 @@ test('the production table updates actions, columns, sorting and deleted visibil
     before: false,
     after: true,
     revoked: false,
-    firstSort: { key: 'name', direction: 'asc' },
-    secondSort: { key: 'name', direction: 'desc' },
+    firstSort: 'name',
+    secondSort: '-name',
     visible: ['name'],
-    finalSort: null,
+    finalSort: '',
     lastColumnDisabled: true,
     headingsAfterHide: 1,
     iconBeforeRowActions: true,
@@ -453,7 +464,13 @@ test('the production table updates actions, columns, sorting and deleted visibil
     ribbonAfterHide: ['button', 'ribbon data-table-deleted-ribbon bg-secondary', 'Показывать удаленные', 'Показывать удаленные', 'Показывать удаленные', false],
     disabledWhileLoading: true,
     ribbonWithoutRestore: false,
-    visibilityChanges: 2,
     rowButtonClass: 'btn btn-ghost-secondary btn-icon',
+  });
+
+  await new Promise(setImmediate);
+  assert.deepEqual(Object.fromEntries(saved), {
+    'table.accruals.hidden-columns': ['amount'],
+    'table.accruals.show-deleted': false,
+    'table.accruals.sort': '',
   });
 });

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import ReportNotice from '../components/ui/ReportNotice.vue';
-import { useServerTableSort } from '../use/tableSort';
+import { useServerTablePreferences } from '../use/tablePreferences';
 import useCreateNavigation from '../use/createNavigation';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import DataTable from './ui/DataTable.vue';
@@ -18,7 +18,8 @@ const { api, errorText } = useApi();
 const auth = useAuthStore();
 const items = ref<RenterContact[]>([]);
 const page = ref(1);
-const { sortQuery, changeSort } = useServerTableSort(() => void reload(1));
+const preferenceName = 'renter-contacts';
+const { listQuery } = useServerTablePreferences(preferenceName, () => void reload(1), { paginated: true });
 const total = ref(0);
 const query = ref('');
 const loading = ref(false);
@@ -55,7 +56,7 @@ async function reload(nextPage = page.value) {
       '/api/renters/' +
         props.renterId +
         '/contacts?' +
-        new URLSearchParams({ ...sortQuery.value, page: String(nextPage), query: query.value }),
+        new URLSearchParams({ ...listQuery.value, page: String(nextPage), query: query.value }),
       { signal: current.signal },
     );
 
@@ -100,6 +101,7 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.user ? {
     @action="reload()"
   />
   <DataTable
+    :preference-name="preferenceName"
     :create-action="createAction"
     mobile-list
     :rows="rows"
@@ -112,7 +114,6 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.user ? {
     :page="page"
     empty-text="Контактов пока нет."
     @page-change="reload"
-    @sort-change="changeSort"
   >
     <template #filters>
       <DataTableFilters>

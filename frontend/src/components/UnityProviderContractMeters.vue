@@ -109,6 +109,7 @@ function meterRoute(meter: Meter) {
 
 <template>
   <DataTable
+    preference-name="provider-meters"
     caption="Счетчики договора"
     hide-heading
     mobile-list

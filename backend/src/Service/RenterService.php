@@ -35,9 +35,9 @@ final readonly class RenterService
         }
         $total = (int) (clone $query)->select('COUNT(r.id)')->getQuery()->getSingleScalarResult();
         ListSort::apply($query, $input->sort, ['name' => 'LOWER(r.name)', 'ownership' => 'LOWER(o.name)', 'inn' => 'r.inn']);
-        $records = $query->addOrderBy('r.name', 'ASC')->addOrderBy('r.id', 'ASC')->setFirstResult(($input->page - 1) * 20)->setMaxResults(20)->getQuery()->getResult();
+        $records = $query->addOrderBy('r.name', 'ASC')->addOrderBy('r.id', 'ASC')->setFirstResult(($input->page - 1) * $input->pageSize)->setMaxResults($input->pageSize)->getQuery()->getResult();
 
-        return ['items' => array_map($this->present(...), $records), 'total' => $total, 'page' => $input->page, 'pageSize' => 20];
+        return ['items' => array_map($this->present(...), $records), 'total' => $total, 'page' => $input->page, 'pageSize' => $input->pageSize];
     }
 
     public function save(RenterInput $input, ?Renter $record = null): Renter

@@ -15,8 +15,6 @@ use Symfony\Component\HttpKernel\Exception\UnprocessableEntityHttpException;
 
 final readonly class RentalObjectService
 {
-    private const PAGE_SIZE = 20;
-
     public function __construct(
         private EntityManagerInterface $em,
         private LandLordService $landLords,
@@ -37,9 +35,9 @@ final readonly class RentalObjectService
         $total = (int) (clone $query)->select('COUNT(r.id)')->getQuery()->getSingleScalarResult();
         ListSort::apply($query, $input->sort, ['name' => 'LOWER(r.name)', 'landLord' => 'LOWER(l.name)', 'square' => 'r.square']);
         $records = $query->addOrderBy('r.name', 'ASC')->addOrderBy('r.id', 'ASC')
-            ->setFirstResult(($input->page - 1) * self::PAGE_SIZE)->setMaxResults(self::PAGE_SIZE)->getQuery()->getResult();
+            ->setFirstResult(($input->page - 1) * $input->pageSize)->setMaxResults($input->pageSize)->getQuery()->getResult();
 
-        return ['items' => array_map($this->present(...), $records), 'total' => $total, 'page' => $input->page, 'pageSize' => self::PAGE_SIZE];
+        return ['items' => array_map($this->present(...), $records), 'total' => $total, 'page' => $input->page, 'pageSize' => $input->pageSize];
     }
 
     public function present(RentalObject $record): array

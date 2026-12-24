@@ -56,6 +56,7 @@ interface TableSummaryValue {
 }
 
 export interface DataTableProps<T extends TableRecord> {
+  preferenceName: string;
   rows: readonly T[];
   columns: readonly TableColumn<T>[];
   initialHiddenColumns?: readonly TableColumn<T>['key'][];
@@ -82,7 +83,6 @@ export interface DataTableProps<T extends TableRecord> {
   rowLabel?: (row: T) => string;
   total?: number;
   page?: number;
-  pageSize?: number;
   clientPagination?: boolean;
   serverSorting?: boolean;
   deleteEndpoint?: string;

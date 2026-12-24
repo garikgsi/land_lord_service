@@ -33,8 +33,6 @@ use Symfony\Component\Security\Http\Attribute\CurrentUser;
 #[OA\Tag(name: 'Пользователи')]
 final class AdminUserController extends AbstractController
 {
-    public const PAGE_SIZE = 20;
-
     #[Route('', name: 'admin_users_list', methods: ['GET'])]
     #[OA\Get(description: 'ROLE_ADMIN. Поиск по имени, фамилии, email, должности или телефону без учёта регистра; email по возрастанию, 20 записей на страницу.', summary: 'Список пользователей')]
     #[OA\Parameter(name: 'role', description: 'Показать пользователей, которым назначена эта роль', in: 'query', schema: new OA\Schema(type: 'string', enum: Role::class))]
@@ -72,9 +70,9 @@ final class AdminUserController extends AbstractController
             'roles' => "CONCAT(u.roles, '')",
             'active' => 'CASE WHEN u.blocked = true THEN 2 WHEN u.active = true THEN 1 ELSE 0 END',
         ]);
-        $items = $query->addOrderBy('u.email', 'ASC')->addOrderBy('u.id', 'ASC')->setFirstResult(($input->page - 1) * self::PAGE_SIZE)->setMaxResults(self::PAGE_SIZE)->getQuery()->getResult();
+        $items = $query->addOrderBy('u.email', 'ASC')->addOrderBy('u.id', 'ASC')->setFirstResult(($input->page - 1) * $input->pageSize)->setMaxResults($input->pageSize)->getQuery()->getResult();
 
-        return $this->json(['items' => array_map($view->present(...), $items), 'total' => $total, 'page' => $input->page, 'pageSize' => self::PAGE_SIZE]);
+        return $this->json(['items' => array_map($view->present(...), $items), 'total' => $total, 'page' => $input->page, 'pageSize' => $input->pageSize]);
     }
 
     #[Route('', name: 'admin_users_create', methods: ['POST'])]

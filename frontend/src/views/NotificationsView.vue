@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { formatDate, formatDateTime } from '../use/dateFormat';
 import ReportNotice from '../components/ui/ReportNotice.vue';
-import { useServerTableSort } from '../use/tableSort';
+import { useServerTablePreferences } from '../use/tablePreferences';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useServiceSettingsStore } from '../store/serviceSettings';
 import { IconCheck } from '@tabler/icons-vue';
@@ -19,7 +19,8 @@ const notifications = useNotificationsStore();
 const settings = useServiceSettingsStore();
 const items = ref<Notification[]>([]);
 const page = ref(1);
-const { sortQuery, changeSort } = useServerTableSort(() => void load(1));
+const preferenceName = 'notifications';
+const { listQuery } = useServerTablePreferences(preferenceName, () => void load(1), { paginated: true });
 const total = ref(0);
 const query = ref('');
 const status = ref('all');
@@ -61,7 +62,7 @@ async function load(nextPage = page.value) {
   try {
     const result = await api<RegistryList<Notification>>(
       '/api/notifications?' +
-        new URLSearchParams({ ...sortQuery.value, page: String(nextPage), query: query.value, status: status.value }),
+        new URLSearchParams({ ...listQuery.value, page: String(nextPage), query: query.value, status: status.value }),
       { signal: current.signal },
     );
 
@@ -164,6 +165,7 @@ const tableActions = computed<TableAction[]>(() => [{
   />
   <section class="card">
     <DataTable
+      :preference-name="preferenceName"
       mobile-list
       :rows="rows"
       :columns="columns"
@@ -177,7 +179,6 @@ const tableActions = computed<TableAction[]>(() => [{
       :page="page"
       empty-text="Уведомлений пока нет."
       @page-change="load"
-      @sort-change="changeSort"
     >
       <template #filters>
         <DataTableFilters>

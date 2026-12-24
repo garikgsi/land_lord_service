@@ -129,11 +129,11 @@ final readonly class UnityProviderContractService
             ->addSelect('ec.color AS objectColor')->setParameter('ownerType', LandLord::colorType())
             ->addOrderBy('o.name', 'ASC')->addOrderBy('o.id', 'ASC')->addOrderBy('c.expiryDate', 'ASC')->addOrderBy('c.id', 'DESC');
         if ($paginate) {
-            $query->setFirstResult(($input->page - 1) * 20)->setMaxResults(20);
+            $query->setFirstResult(($input->page - 1) * $input->pageSize)->setMaxResults($input->pageSize);
         }
         $records = $query->getQuery()->getResult();
 
-        return ['items' => array_map(fn (array $row): array => $this->presentWithColor($row[0], $row['objectColor']), $records), 'total' => $total, 'page' => $input->page, 'pageSize' => 20];
+        return ['items' => array_map(fn (array $row): array => $this->presentWithColor($row[0], $row['objectColor']), $records), 'total' => $total, 'page' => $input->page, 'pageSize' => $input->pageSize];
     }
 
     public function save(
