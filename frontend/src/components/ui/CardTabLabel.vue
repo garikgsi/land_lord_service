@@ -10,6 +10,7 @@ import {
   IconListNumbers,
   IconPlug,
   IconReceipt2,
+  IconReportMoney,
   IconUsers,
 } from '@tabler/icons-vue';
 
@@ -20,6 +21,7 @@ const icons = {
   history: IconHistory,
   tenants: IconUsers,
   utilities: IconPlug,
+  expenses: IconReportMoney,
   egrn: IconFileCertificate,
   contacts: IconAddressBook,
   contracts: IconFileText,

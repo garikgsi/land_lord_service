@@ -5,6 +5,7 @@ import Badge from './ui/Badge.vue';
 import DetailsGrid from './ui/DetailsGrid.vue';
 import { contractPaymentAmountLabels, contractPaymentOrderLabels, contractPaymentPeriodLabels, contractStatusColors, contractStatusLabels, contractUtilityPaymentLabels } from '../store/contracts';
 import { formatDate } from '../use/dateFormat';
+import { formatRubles } from '../use/moneyFormat';
 import type { ContractDetailsProps } from '../types/components/ContractDetails';
 import type { DetailField } from '../types/components/ui/DetailsGrid';
 
@@ -44,12 +45,15 @@ const fields = computed<DetailField[]>(() => {
       value: contract.annulmentDate ? formatDate(contract.annulmentDate) : '—',
     },
     { label: 'Оплата коммуналки', value: contractUtilityPaymentLabels[contract.utilityPayment] },
-    { label: contractPaymentAmountLabels[contract.paymentPeriod ?? 'month'], value: contract.monthlyPayment.replace('.', ',') + ' ₽' },
+    {
+      label: contractPaymentAmountLabels[contract.paymentPeriod ?? 'month'],
+      value: formatRubles(contract.monthlyPayment),
+    },
     { label: 'Порядок оплаты', value: contractPaymentOrderLabels[contract.paymentOrder ?? 'advance'] },
     { label: 'Периодичность', value: contractPaymentPeriodLabels[contract.paymentPeriod ?? 'month'] },
     { label: 'Оплатить до', value: contract.paymentDueLastDay ? 'Последний день месяца' : String(contract.paymentDueDay ?? 5) },
     { label: 'Индексация при перезаключении', value: contract.indexationOnRenewal ? 'Да' : 'Нет' },
-    { label: 'Обеспечительный платёж', value: contract.securityPayment.replace('.', ',') + ' ₽' },
+    { label: 'Обеспечительный платёж', value: formatRubles(contract.securityPayment) },
     {
       label: 'Дата индексации',
       value: contract.increaseDate ? formatDate(contract.increaseDate) : '—',

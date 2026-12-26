@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import { formatDate } from '../use/dateFormat';
+import { formatBillingPeriod } from '../use/billingPeriodFormat';
 import ReportNotice from '../components/ui/ReportNotice.vue';
 import {
   IconAlertTriangle,
   IconCalendarRepeat,
+  IconCalendarTime,
   IconChartBar,
+  IconGauge,
   IconTrendingUp,
 } from '@tabler/icons-vue';
 import { computed, ref, watch, type Component } from 'vue';
@@ -12,32 +15,36 @@ import DashboardMiniChart from './ui/DashboardMiniChart.vue';
 import DashboardCardHeading from './DashboardCardHeading.vue';
 import DashboardDebtCards from './DashboardDebtCards.vue';
 import DashboardAccrualCards from './DashboardAccrualCards.vue';
+import DashboardObjectTaxCards from './DashboardObjectTaxCards.vue';
 import useApi from '../use/api';
 import type { DashboardMiniChartData } from '../types/components/ui/DashboardMiniChart';
 import type {
   DashboardAccrualSummary,
   DashboardContractSummary,
   DashboardDebtSummary,
+  DashboardMeterVerificationSummary,
+  DashboardObjectTaxSummary,
   DashboardReportData,
 } from '../types/models/DashboardReportSummary';
-import type { DashboardWidgetName } from '../types/models/UserPreferences';
 
 interface Metric {
   title: string;
   icon: Component;
   accent?: 'green' | 'red';
-  period: string;
+  period?: string;
   value?: string;
   detail?: string;
   chart?: DashboardMiniChartData;
 }
 
-const props = defineProps<{ name: DashboardWidgetName; filters: string }>();
+const props = defineProps<{ name: DashboardReportData['name']; filters: string }>();
 const { api, errorText } = useApi();
 const data = ref<DashboardReportData>();
 const error = ref('');
 const attempt = ref(0);
 const count = new Intl.NumberFormat('ru-RU');
+const shortMonth = new Intl.DateTimeFormat('ru-RU', { month: 'short', timeZone: 'UTC' });
+const utilityColors = ['blue', 'teal', 'indigo', 'orange', 'purple', 'cyan', 'pink', 'lime'];
 
 watch(() => [props.name, props.filters, attempt.value] as const, async ([name, filters], _, onCleanup) => {
   const controller = new AbortController();
@@ -55,6 +62,10 @@ watch(() => [props.name, props.filters, attempt.value] as const, async ([name, f
       result = { name, values: await api<DashboardDebtSummary>('/api/accruals/debt-summary' + query, request) };
     } else if (name === 'accrual-report') {
       result = { name, values: await api<DashboardAccrualSummary>('/api/accruals/report/summary' + query, request) };
+    } else if (name === 'object-tax-accruals') {
+      result = { name, values: await api<DashboardObjectTaxSummary>('/api/object-tax-accruals/summary' + query, request) };
+    } else if (name === 'meter-verifications') {
+      result = { name, values: await api<DashboardMeterVerificationSummary>('/api/meters/verification-deadlines/summary' + query, request) };
     } else {
       result = { name, values: await api<DashboardContractSummary>('/api/contracts/interventions/summary' + query, request) };
     }
@@ -117,7 +128,60 @@ function contractCards(summary: DashboardContractSummary): Metric[] {
   ];
 }
 
-const cards = computed(() => data.value?.name === 'contracts' ? contractCards(data.value.values) : []);
+function meterVerificationCards(summary: DashboardMeterVerificationSummary): Metric[] {
+  return [
+    {
+      title: 'Установленные счётчики',
+      icon: IconGauge,
+      value: count.format(summary.installed),
+      chart: summary.installedByUtility.length ? {
+        type: 'pie',
+        currency: false,
+        showLegend: true,
+        series: summary.installedByUtility.map(({ name, count: meters }, index) => ({
+          label: name,
+          value: meters,
+          color: 'var(--tblr-' + utilityColors[index % utilityColors.length] + ')',
+        })),
+      } : undefined,
+      detail: summary.installed === 0 ? 'Установленных счётчиков нет' : undefined,
+    },
+    {
+      title: 'Просроченные поверки',
+      icon: IconAlertTriangle,
+      accent: summary.overdue > 0 ? 'red' : 'green',
+      value: count.format(summary.overdue),
+    },
+    {
+      title: 'Ближайшая поверка',
+      icon: IconCalendarTime,
+      value: formatDate(summary.nextDate),
+      detail: summary.nextDate === null
+        ? 'Предстоящих поверок нет'
+        : [summary.nextObjectName, summary.nextUtilityName].join(' · '),
+    },
+    {
+      title: 'Календарь поверок',
+      period: 'Ближайшие 6 месяцев',
+      icon: IconChartBar,
+      chart: {
+        type: 'bar',
+        labels: summary.months.map(({ month }) => formatBillingPeriod(month)),
+        axisLabels: summary.months.map(({ month }) => shortMonth.format(new Date(month))),
+        series: [
+          { name: 'Поверки', color: 'blue', data: summary.months.map(({ count: verifications }) => verifications) },
+        ],
+      },
+    },
+  ];
+}
+
+
+const cards = computed(() => {
+  if (data.value?.name === 'meter-verifications') return meterVerificationCards(data.value.values);
+
+  return data.value?.name === 'contracts' ? contractCards(data.value.values) : [];
+});
 </script>
 
 <template>
@@ -144,6 +208,10 @@ const cards = computed(() => data.value?.name === 'contracts' ? contractCards(da
       v-else-if="data.name === 'accrual-report'"
       :summary="data.values"
     />
+    <DashboardObjectTaxCards
+      v-else-if="data.name === 'object-tax-accruals'"
+      :summary="data.values"
+    />
     <template v-else>
       <div class="row row-cards g-2">
         <div
@@ -162,7 +230,10 @@ const cards = computed(() => data.value?.name === 'contracts' ? contractCards(da
                 :icon-color="card.accent"
                 class="dashboard-metric-title mb-0"
               />
-              <div class="text-secondary small text-end">
+              <div
+                v-if="card.period"
+                class="text-secondary small text-end"
+              >
                 {{ card.period }}
               </div>
               <div
@@ -177,7 +248,7 @@ const cards = computed(() => data.value?.name === 'contracts' ? contractCards(da
                 class="dashboard-metric-chart"
               />
               <div
-                v-if="card.chart?.type === 'bar'"
+                v-if="card.chart?.type === 'bar' && card.chart.series.length > 1"
                 class="dashboard-metric-legend text-secondary"
               >
                 <span

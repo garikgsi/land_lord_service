@@ -59,7 +59,7 @@ class UnityProviderContract implements VersionedEntity
         private RentalObject $object,
         #[ORM\ManyToOne]
         #[ORM\JoinColumn(name: 'unity_provider_id', nullable: false, onDelete: 'RESTRICT')]
-        private UnityProvider $unityProvider,
+        private Contractor $unityProvider,
         #[ORM\Column(name: 'expiry_date', type: Types::DATE_IMMUTABLE, nullable: true)]
         private ?\DateTimeImmutable $expiryDate,
         #[ORM\Column(name: 'contract_num', type: Types::TEXT, nullable: true)]
@@ -122,7 +122,7 @@ class UnityProviderContract implements VersionedEntity
         return $this->object;
     }
 
-    public function getUnityProvider(): UnityProvider
+    public function getUnityProvider(): Contractor
     {
         return $this->unityProvider;
     }
@@ -157,7 +157,7 @@ class UnityProviderContract implements VersionedEntity
         return $this->unities;
     }
 
-    public function configure(RentalObject $object, UnityProvider $provider, ?\DateTimeImmutable $expiry, ?string $number, ?\DateTimeImmutable $date, bool $suspended, array $unities): void
+    public function configure(RentalObject $object, Contractor $provider, ?\DateTimeImmutable $expiry, ?string $number, ?\DateTimeImmutable $date, bool $suspended, array $unities): void
     {
         $this->object = $object;
         $this->unityProvider = $provider;

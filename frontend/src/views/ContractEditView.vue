@@ -24,6 +24,7 @@ import { useAuthStore } from '../store/auth';
 import { contractPaymentAmountLabels, contractPaymentOrderLabels, contractPaymentPeriodLabels, contractStatusColors, contractStatusLabels, contractUtilityPaymentLabels } from '../store/contracts';
 import useApi, { ApiError } from '../use/api';
 import { compareDecimal, signedAreaLimit } from '../use/decimal';
+import { formatMoney, formatRubles } from '../use/moneyFormat';
 import type { SpaceAvailability } from '../types/api/SpaceAvailability';
 import useContractPayments from '../use/contractPayments';
 import useContractValidation from '../use/contractValidation';
@@ -141,22 +142,17 @@ const generatedSpaceName = computed(() => {
     ? form.square + ' кв.м ' + initialRenter.value.name
     : 'Будет создано из площади и названия арендатора';
 });
-const securityCurrency = new Intl.NumberFormat('ru-RU', {
-  style: 'currency',
-  currency: 'RUB',
-  signDisplay: 'exceptZero',
-});
 const securityBadge = computed(() => {
   const balance = record.value?.securityBalance;
 
   if (!balance) return null;
 
   const debt = compareDecimal(balance.debt, '0') > 0;
-  const amount = debt ? ('-' + balance.debt) as `${number}` : balance.available;
+  const amount = debt ? '-' + balance.debt : balance.available;
   const belowRequiredAmount = compareDecimal(balance.available, balance.charged) < 0;
 
   return {
-    label: 'Обеспечительный платёж ' + securityCurrency.format(amount),
+    label: 'Обеспечительный платёж ' + formatRubles(amount, true),
     color: debt || belowRequiredAmount ? 'red' as const : 'green' as const,
   };
 });
@@ -281,8 +277,7 @@ const signingPreviewPath = computed(
 const signingMessage = computed(() => {
   if (!signingPreview.value) return '';
 
-  const [whole = '0', fraction = '00'] = signingPreview.value.totalAmount.split('.');
-  const amount = whole.replace(/\B(?=(\d{3})+(?!\d))/g, '\u00a0') + ',' + fraction;
+  const amount = formatMoney(signingPreview.value.totalAmount);
 
   return 'По договору будут созданы начисления на сумму ' + amount + ' руб. Продолжить?';
 });

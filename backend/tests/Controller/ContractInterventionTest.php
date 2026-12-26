@@ -15,7 +15,7 @@ use App\Entity\Ownership;
 use App\Entity\RentalObject;
 use App\Entity\Renter;
 use App\Entity\Space;
-use App\Entity\UnityProvider;
+use App\Entity\Contractor;
 use App\Entity\UnityProviderContract;
 use App\Entity\User;
 use App\Service\ContractInterventionService;
@@ -80,7 +80,7 @@ final class ContractInterventionTest extends WebTestCase
     public function testUpcomingFilterAndExcelIncludeBothBoundaryDaysAndIgnorePagination(): void
     {
         $today = new \DateTimeImmutable('today', new \DateTimeZone('Europe/Moscow'));
-        $supplier = new UnityProvider('Поставщик & партнёры');
+        $supplier = new Contractor('Поставщик & партнёры');
         $this->em->persist($supplier);
         foreach ([-1, ...range(0, 21), 45, 46] as $offset) {
             $date = $today->modify(sprintf('%+d days', $offset));
@@ -515,7 +515,7 @@ final class ContractInterventionTest extends WebTestCase
         $this->contract('2027-06-30');
         $owner = $this->object->getLandLord();
         $other = new RentalObject($owner, '100', 'Другой объект', 'Адрес');
-        $supplier = new UnityProvider('Поставщик');
+        $supplier = new Contractor('Поставщик');
         $expiry = new \DateTimeImmutable('2027-07-01');
         $color = new EntityColor(LandLord::colorType(), $owner->getId(), '#bdddc2');
         foreach ([$color, $other, $supplier, new UnityProviderContract($other, $supplier, $expiry), new UnityProviderContract($this->object, $supplier, $expiry)] as $entity) {
@@ -538,7 +538,7 @@ final class ContractInterventionTest extends WebTestCase
     public function testAttentionCombinesKindsAndFiltersBeforePagination(): void
     {
         $rental = $this->contract('2027-12-31', '2027-01-31');
-        $provider = new UnityProvider('Attention supplier');
+        $provider = new Contractor('Attention supplier');
         $utility = new UnityProviderContract($this->object, $provider, new \DateTimeImmutable('2028-01-01'), 'Utility-1');
         foreach ([$provider, $utility] as $entity) {
             $this->em->persist($entity);

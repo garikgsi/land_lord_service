@@ -21,16 +21,17 @@ const open = ref(false);
 const created = ref<ReferenceOption>();
 const form = ref<FormState | null>(null);
 const kind = computed(() => referenceCreationKind(props.endpoint));
-const canCreate = computed(
-  () =>
-    props.allowCreate &&
-    !!kind.value &&
-    (kind.value === 'meters'
-      ? auth.canInstallMeters
-      : ['unities', 'unity-providers', 'object-provider'].includes(kind.value ?? '')
-        ? auth.canManageMeters
-        : auth.canManageRentalRegistry),
-);
+const canCreate = computed(() => {
+  if (!props.allowCreate || !kind.value) return false;
+
+  if (kind.value === 'taxes') return true;
+
+  if (kind.value === 'meters') return auth.canInstallMeters;
+
+  return ['unities', 'contractors', 'object-provider'].includes(kind.value)
+    ? auth.canManageMeters
+    : auth.canManageRentalRegistry;
+});
 const initial = computed(() => (created.value?.id === model.value ? created.value : props.initial));
 const busy = computed(() => form.value?.saving ?? false);
 const creationTitle = computed(() =>
@@ -42,9 +43,10 @@ const components = {
   'land-lords': defineAsyncComponent(() => import('../LandLordForm.vue')),
   renters: defineAsyncComponent(() => import('../RenterForm.vue')),
   unities: defineAsyncComponent(() => import('../UnityForm.vue')),
-  'unity-providers': defineAsyncComponent(() => import('../UnityProviderForm.vue')),
+  contractors: defineAsyncComponent(() => import('../ContractorForm.vue')),
   ownerships: defineAsyncComponent(() => import('../NamedCatalogueForm.vue')),
   'contract-types': defineAsyncComponent(() => import('../NamedCatalogueForm.vue')),
+  'taxes': defineAsyncComponent(() => import('../TaxForm.vue')),
   'object-provider': defineAsyncComponent(() => import('../ObjectUnityProviderForm.vue')),
 };
 const creationComponent = computed(() => (kind.value ? components[kind.value] : null));
@@ -61,6 +63,9 @@ const creationProps = computed(() => {
 
   if (kind.value === 'ownerships' || kind.value === 'contract-types')
     return { modal: true, kind: kind.value };
+
+  if (kind.value === 'taxes')
+    return { modal: true, endpoint: '/api/taxes' };
 
   if (kind.value === 'object-provider')
     return {

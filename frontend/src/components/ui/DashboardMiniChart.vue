@@ -8,6 +8,11 @@ import type { DashboardMiniChartProps } from '../../types/components/ui/Dashboar
 
 const props = defineProps<DashboardMiniChartProps>();
 const percent = new Intl.NumberFormat('ru-RU', { style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const count = new Intl.NumberFormat('ru-RU');
+
+function formatPieValue(value: number, currency = true) {
+  return currency ? formatDashboardMoney(value) : count.format(value);
+}
 
 const chartHeight = computed(() => {
   if (props.chart.type === 'gauge') return 156;
@@ -74,7 +79,7 @@ const options = computed<ApexChartOptions>(() => {
 
           badge.className = 'badge project-badge project-badge--entity project-badge--wrap';
           badge.style.setProperty('--project-badge-base', slice.color);
-          badge.textContent = slice.label + ' · ' + formatDashboardMoney(slice.value);
+          badge.textContent = slice.label + ' · ' + formatPieValue(slice.value, chart.currency);
 
           return badge;
         },
@@ -104,7 +109,7 @@ const description = computed(() => {
   }
 
   if (chart.type === 'pie') {
-    return chart.series.map(({ label, value }) => label + ' ' + formatDashboardMoney(value)).join('. ');
+    return chart.series.map(({ label, value }) => label + ' ' + formatPieValue(value, chart.currency)).join('. ');
   }
 
   return chart.labels.map((label, index) =>
@@ -112,6 +117,32 @@ const description = computed(() => {
       ? formatDashboardMoney(data[index] ?? 0)
       : (data[index] ?? 0).toLocaleString('ru-RU')))].join(', '),
   ).join('. ');
+});
+const pieLegend = computed(() => {
+  const chart = props.chart;
+
+  if (chart.type !== 'pie' || !chart.showLegend) return [];
+
+  return chart.series.map(({ label, value, color }) => ({
+    label,
+    value: formatPieValue(value, chart.currency),
+    color,
+  }));
+});
+
+const labelledAxis = computed(() => props.chart.type === 'bar' && !!props.chart.axisLabels?.length);
+const barAxis = computed(() => {
+  const chart = props.chart;
+
+  if (chart.type !== 'bar') return [];
+
+  const values = chart.series.length === 1 ? chart.series[0].data : [];
+
+  return chart.labels.map((title, index) => ({
+    title,
+    label: chart.axisLabels?.[index],
+    value: values[index] === undefined ? undefined : count.format(values[index]),
+  }));
 });
 const signature = computed(() => JSON.stringify(props.chart));
 const { element, error } = useApexChartView(options, signature);
@@ -130,18 +161,43 @@ const { element, error } = useApexChartView(options, signature);
     >
     </div>
     <div
-      v-if="chart.type === 'bar' && chart.labels.length && !error"
+      v-if="barAxis.length && !error"
       class="dashboard-mini-chart-axis"
+      :class="{ 'dashboard-mini-chart-axis-labelled': labelledAxis }"
       aria-hidden="true"
     >
       <span
-        v-for="label in chart.labels"
-        :key="label"
+        v-for="category in barAxis"
+        :key="category.title"
         class="dashboard-mini-chart-axis-marker"
-        :title="label"
+        :title="category.title"
       >
+        <template v-if="category.label">
+          <span>
+            {{ category.label }}
+          </span>
+          <strong>
+            {{ category.value }}
+          </strong>
+        </template>
       </span>
     </div>
+    <ul
+      v-if="pieLegend.length"
+      class="list-unstyled d-flex flex-wrap gap-2 mt-2 mb-0 small"
+    >
+      <li
+        v-for="slice in pieLegend"
+        :key="slice.label"
+      >
+        <span
+          class="dashboard-mini-chart-legend-dot"
+          :style="{ backgroundColor: slice.color }"
+          aria-hidden="true"
+        />
+        {{ slice.label }} · {{ slice.value }}
+      </li>
+    </ul>
     <small
       v-if="error"
       class="text-secondary"
@@ -169,10 +225,31 @@ const { element, error } = useApexChartView(options, signature);
 
 .dashboard-mini-chart-axis-marker::before {
   position: absolute;
-  inset: 0 1.5px;
+  inset: 0 1.5px auto;
+  height: 2px;
   border-radius: 1px;
   background-color: var(--tblr-green);
   content: '';
+}
+
+.dashboard-mini-chart-axis-labelled {
+  height: auto;
+}
+
+.dashboard-mini-chart-axis-labelled .dashboard-mini-chart-axis-marker {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding-top: .25rem;
+  font-size: .6875rem;
+  text-align: center;
+}
+
+.dashboard-mini-chart-legend-dot {
+  display: inline-block;
+  width: .5rem;
+  height: .5rem;
+  border-radius: 50%;
 }
 
 .dashboard-mini-chart-pie :deep(.apexcharts-tooltip) {

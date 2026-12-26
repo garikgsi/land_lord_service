@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { formatDate, formatDateTime } from '../use/dateFormat';
+import { formatMoney, formatRubles } from '../use/moneyFormat';
 import ReportNotice from '../components/ui/ReportNotice.vue';
 import { useServerTablePreferences } from '../use/tablePreferences';
 import { contractPaymentOrderLabels, contractPaymentPeriodLabels, contractUtilityPaymentLabels } from '../store/contracts';
@@ -48,7 +49,6 @@ const period = new Intl.DateTimeFormat('ru-RU', {
   year: 'numeric',
   timeZone: 'UTC',
 });
-const rubles = new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB' });
 const percent = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 6 });
 const columns = computed<TableColumn<ContractHistoryRow>[]>(() => [
   { key: 'title', label: 'Событие' },
@@ -111,9 +111,9 @@ function historyDetails(entry: ContractHistory): string[] {
 
     if (amount === null) return [periodLabel];
 
-    const amountLabel = rubles.format(amount);
+    const amountLabel = formatRubles(amount);
     const change =
-      previousAmount === null ? amountLabel : rubles.format(previousAmount) + ' → ' + amountLabel;
+      previousAmount === null ? amountLabel : formatRubles(previousAmount) + ' → ' + amountLabel;
 
     return [
       periodLabel + ' · ' + change,
@@ -147,6 +147,9 @@ function display(
   if (field === 'paymentOrder') return contractPaymentOrderLabels[value as keyof typeof contractPaymentOrderLabels];
 
   if (field === 'paymentPeriod') return contractPaymentPeriodLabels[value as keyof typeof contractPaymentPeriodLabels];
+
+  if ((field === 'monthlyPayment' || field === 'securityPayment') && typeof value === 'string')
+    return formatMoney(value);
 
   if (typeof value === 'boolean') return value ? 'Да' : 'Нет';
 

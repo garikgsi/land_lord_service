@@ -1,9 +1,7 @@
-const fractionDigits = { minimumFractionDigits: 2, maximumFractionDigits: 2 };
-const regularMoney = new Intl.NumberFormat('ru-RU', { ...fractionDigits, signDisplay: 'negative' });
-const signedMoney = new Intl.NumberFormat('ru-RU', { ...fractionDigits, signDisplay: 'exceptZero' });
+import { formatMoney } from './moneyFormat.ts';
 
 export function formatTableMoney(amount: string, signed = false) {
-  const value = (signed ? signedMoney : regularMoney).format(amount as `${number}`);
+  const value = formatMoney(amount, signed);
 
   return {
     value,

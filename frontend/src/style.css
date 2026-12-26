@@ -87,6 +87,11 @@ a:focus-visible {
   text-decoration: none;
   font-size: 0.9375rem;
 }
+.workspace-nav-link > .workspace-nav-icon {
+  flex: none;
+  inline-size: 21px;
+  block-size: 21px;
+}
 .workspace-nav-link:hover {
   color: var(--tblr-body-color);
   background: var(--tblr-bg-surface-secondary);
@@ -1167,6 +1172,13 @@ a:focus-visible {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+.ts-wrapper.reference-select.single.has-items:not(.dropdown-active) .ts-control > input {
+  position: absolute;
+  inline-size: 1px;
+  min-inline-size: 0;
+  opacity: 0;
+  pointer-events: none;
 }
 .ts-wrapper.reference-select .ts-dropdown {
   z-index: 1050;

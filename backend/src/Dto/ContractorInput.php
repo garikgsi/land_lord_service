@@ -6,7 +6,7 @@ namespace App\Dto;
 
 use Symfony\Component\Validator\Constraints as Assert;
 
-final readonly class UnityProviderInput
+final readonly class ContractorInput
 {
     public function __construct(
         #[Assert\NotBlank(message: 'Укажите наименование.', normalizer: 'trim')]

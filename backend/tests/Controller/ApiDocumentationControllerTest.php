@@ -38,6 +38,27 @@ final class ApiDocumentationControllerTest extends WebTestCase
         self::assertSame([200, $expected], [$client->getResponse()->getStatusCode(), $actual]);
     }
 
+    public function testLegacyUtilitySupplierRoutesResolveToTheContractorController(): void
+    {
+        static::createClient();
+        $router = static::getContainer()->get('router');
+        $operations = [
+            ['GET', ''],
+            ['POST', ''],
+            ['GET', '/1'],
+            ['PUT', '/1'],
+            ['DELETE', '/1'],
+            ['POST', '/1/restore'],
+        ];
+        foreach ($operations as [$method, $suffix]) {
+            $router->getContext()->setMethod($method);
+            $canonical = $router->match('/api/contractors'.$suffix);
+            $legacy = $router->match('/api/unity-providers'.$suffix);
+            self::assertSame($canonical['_controller'], $legacy['_controller']);
+            self::assertSame($canonical['id'] ?? null, $legacy['id'] ?? null);
+        }
+    }
+
     public function testSpecificationDescribesAuthenticationRequestsAndSafeUserResponses(): void
     {
         $client = static::createClient();

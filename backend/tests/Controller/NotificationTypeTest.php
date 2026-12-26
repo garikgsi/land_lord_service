@@ -161,7 +161,7 @@ final class NotificationTypeTest extends WebTestCase
     {
         $owner = new LandLord('Owner');
         $object = new RentalObject($owner, '100', 'Supplier object', 'Address');
-        $provider = new \App\Entity\UnityProvider('Supplier');
+        $provider = new \App\Entity\Contractor('Supplier');
         $water = new Unity('Water', true);
         $power = new Unity('Power', true);
         foreach ([$owner, $object, $provider, $water, $power] as $entity) { $this->em->persist($entity); }
@@ -403,7 +403,7 @@ final class NotificationTypeTest extends WebTestCase
         $body = $this->supplierData();
         $lawyer = $this->user(['ROLE_LAWYER']);
         $object = $this->em->find(RentalObject::class, $body['objectId']);
-        $provider = $this->em->find(\App\Entity\UnityProvider::class, $body['unityProviderId']);
+        $provider = $this->em->find(\App\Entity\Contractor::class, $body['unityProviderId']);
         $water = $this->em->find(Unity::class, $body['unityIds'][0]);
         $link = new \App\Entity\ObjectUnityProvider($provider, $object, $water);
         $meter = new Meter($water, new \DateTimeImmutable('2020-01-01'), 0, new \DateTimeImmutable('2027-01-01'));

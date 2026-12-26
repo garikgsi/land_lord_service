@@ -17,7 +17,7 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 final readonly class ObjectUnityProviderService
 {
-    public function __construct(private EntityManagerInterface $em, private UnityProviderService $providers, private UnityService $unities)
+    public function __construct(private EntityManagerInterface $em, private ContractorService $providers, private UnityService $unities)
     {
     }
 

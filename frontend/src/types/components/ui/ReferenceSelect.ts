@@ -9,7 +9,8 @@ export type ReferenceCreationKind =
   | 'land-lords'
   | 'renters'
   | 'unities'
-  | 'unity-providers'
+  | 'contractors'
   | 'ownerships'
   | 'contract-types'
+  | 'taxes'
   | 'object-provider';

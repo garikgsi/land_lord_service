@@ -15,4 +15,4 @@ export interface RegistryTableRow {
   path: string;
 }
 
-export type RentalObjectTab = 'main' | 'spaces' | 'utilities' | 'egrn';
+export type RentalObjectTab = 'main' | 'spaces' | 'utilities' | 'expenses' | 'egrn';

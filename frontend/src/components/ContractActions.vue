@@ -11,6 +11,7 @@ import ReferenceSelect from './ui/ReferenceSelect.vue';
 import useApi, { ApiError } from '../use/api';
 import useContractValidation from '../use/contractValidation';
 import { indexedAmount, indexationPercent } from '../use/indexation';
+import { formatMoney } from '../use/moneyFormat';
 import type { Contract } from '../types/models/Contract';
 import type {
   ContractAction,
@@ -350,7 +351,7 @@ defineExpose({ busy, open });
           <div class="col-12 col-md-6">
             <TextInput
               id="index-current"
-              :model-value="contract.monthlyPayment"
+              :model-value="formatMoney(contract.monthlyPayment)"
               label="Текущий платёж за период, ₽"
               readonly
             />

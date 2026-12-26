@@ -8,9 +8,9 @@ use Doctrine\DBAL\Types\Types;
 use Doctrine\ORM\Mapping as ORM;
 
 #[ORM\Entity]
-#[ORM\Table(name: 'unity_providers')]
-#[ORM\Index(name: 'idx_unity_providers_unity_id', columns: ['unity_id'])]
-class UnityProvider implements VersionedEntity
+#[ORM\Table(name: 'contractors')]
+#[ORM\Index(name: 'idx_contractors_unity_id', columns: ['unity_id'])]
+class Contractor implements VersionedEntity
 {
     use HasDeletion;
 

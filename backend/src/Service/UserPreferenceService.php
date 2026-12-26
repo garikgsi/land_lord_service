@@ -13,16 +13,21 @@ use Symfony\Component\HttpKernel\Exception\UnprocessableEntityHttpException;
 final readonly class UserPreferenceService
 {
     public const THEME = 'theme';
-    public const DASHBOARD_WIDGETS = ['dashboard.debt-report', 'dashboard.accrual-report', 'dashboard.contracts'];
+    public const DASHBOARD_WIDGETS = [
+        'dashboard.debt-report', 'dashboard.accrual-report', 'dashboard.object-tax-accruals',
+        'dashboard.contracts', 'dashboard.meter-verifications',
+    ];
 
     private const TABLES = [
         'accrual-detail', 'accrual-types', 'accruals', 'admin-users', 'contract-accruals', 'contract-files',
         'contract-history', 'contract-meters', 'contract-types', 'contracts', 'dashboard-accruals',
-        'dashboard-contracts', 'dashboard-debts', 'land-lords', 'legal-rental-contracts', 'legal-utility-contracts',
+        'dashboard-contracts', 'dashboard-debts', 'dashboard-meter-verifications', 'land-lords', 'legal-rental-contracts',
+        'legal-utility-contracts',
         'meter-readings', 'meter-verifications', 'meters', 'notification-types', 'notifications',
-        'object-contracts', 'object-egrn-files', 'object-meters', 'object-utilities', 'objects', 'ownerships',
+        'object-contracts', 'object-egrn-files', 'object-meters', 'object-tax-accruals-object',
+        'object-tax-accruals-registry', 'object-utilities', 'objects', 'ownerships',
         'provider-contracts', 'provider-meters', 'renter-contacts', 'renters', 'space-contracts', 'space-meters',
-        'unities', 'unity-provider-contracts', 'unity-providers',
+        'taxes', 'unities', 'unity-provider-contracts', 'unity-providers',
     ];
 
     public function __construct(private Connection $connection)
@@ -58,6 +63,10 @@ final readonly class UserPreferenceService
         } elseif (in_array($key, self::DASHBOARD_WIDGETS, true)) {
             if (!is_bool($value)) {
                 throw new UnprocessableEntityHttpException('Состояние виджета должно быть true или false.');
+            }
+        } elseif (1 === preg_match('/^object-tax\.[1-9][0-9]{0,9}\.expanded$/D', $key)) {
+            if (!is_bool($value)) {
+                throw new UnprocessableEntityHttpException('Состояние обязательства должно быть true или false.');
             }
         } else {
             $this->validateTablePreference($key, $value);

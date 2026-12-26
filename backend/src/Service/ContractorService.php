@@ -5,29 +5,29 @@ declare(strict_types=1);
 namespace App\Service;
 
 use App\Dto\RegistryListQuery;
-use App\Dto\UnityProviderInput;
-use App\Entity\UnityProvider;
+use App\Dto\ContractorInput;
+use App\Entity\Contractor;
 use Doctrine\ORM\EntityManagerInterface;
 
-final readonly class UnityProviderService
+final readonly class ContractorService
 {
     public function __construct(private EntityManagerInterface $em)
     {
     }
 
-    public function find(int $id): ?UnityProvider
+    public function find(int $id): ?Contractor
     {
-        return $this->em->getRepository(UnityProvider::class)->find($id);
+        return $this->em->getRepository(Contractor::class)->find($id);
     }
 
-    public function present(UnityProvider $record): array
+    public function present(Contractor $record): array
     {
         return [...($record->isDeleted() ? ['isDeleted' => true] : []), 'id' => $record->getId(), 'name' => $record->getName()];
     }
 
     public function list(RegistryListQuery $input): array
     {
-        $query = $this->em->getRepository(UnityProvider::class)->createQueryBuilder('p', showDeleted: $input->showDeleted);
+        $query = $this->em->getRepository(Contractor::class)->createQueryBuilder('p', showDeleted: $input->showDeleted);
 
         if ('' !== trim($input->query)) {
             $query->andWhere('LOWER(p.name) LIKE :query')->setParameter('query', '%'.mb_strtolower(trim($input->query)).'%');
@@ -39,9 +39,9 @@ final readonly class UnityProviderService
         return ['items' => $items, 'total' => count($items), 'page' => 1, 'pageSize' => count($items)];
     }
 
-    public function save(UnityProviderInput $input, ?UnityProvider $record = null): UnityProvider
+    public function save(ContractorInput $input, ?Contractor $record = null): Contractor
     {
-        $record ??= new UnityProvider(trim($input->name));
+        $record ??= new Contractor(trim($input->name));
         $record->setName(trim($input->name));
         $this->em->persist($record);
         $this->em->flush();
@@ -49,7 +49,7 @@ final readonly class UnityProviderService
         return $record;
     }
 
-    public function remove(UnityProvider $record): void
+    public function remove(Contractor $record): void
     {
         $this->em->wrapInTransaction(function () use ($record): void {
             $this->em->refresh($record, \Doctrine\DBAL\LockMode::PESSIMISTIC_WRITE);

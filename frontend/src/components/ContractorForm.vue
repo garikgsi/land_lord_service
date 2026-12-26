@@ -8,11 +8,11 @@ import { computed, ref } from 'vue';
 import TextInput from './ui/TextInput.vue';
 import { useAuthStore } from '../store/auth';
 import useApi, { ApiError } from '../use/api';
-import type { UnityProvider } from '../types/models/Unity';
-import type { UnityProviderFormProps } from '../types/components/UnityProviderForm';
+import type { Contractor } from '../types/models/Contractor';
+import type { ContractorFormProps } from '../types/components/ContractorForm';
 
-const props = defineProps<UnityProviderFormProps>();
-const emit = defineEmits<{ saved: [record: UnityProvider]; cancel: [] }>();
+const props = defineProps<ContractorFormProps>();
+const emit = defineEmits<{ saved: [record: Contractor]; cancel: [] }>();
 const auth = useAuthStore();
 const { api, errorText } = useApi();
 const name = ref(props.initial?.name ?? '');
@@ -48,8 +48,8 @@ async function save() {
   error.value = '';
 
   try {
-    const record = await api<UnityProvider>(
-      '/api/unity-providers' + (props.initial ? '/' + props.initial.id : ''),
+    const record = await api<Contractor>(
+      '/api/contractors' + (props.initial ? '/' + props.initial.id : ''),
       {
         method: props.initial ? 'PUT' : 'POST',
         body: JSON.stringify(payload.value),

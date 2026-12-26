@@ -7,7 +7,8 @@ import DataTable from '../components/ui/DataTable.vue';
 import DataTableFilters from '../components/ui/DataTableFilters.vue';
 import { useAuthStore } from '../store/auth';
 import useApi from '../use/api';
-import type { Unity, UnityProvider } from '../types/models/Unity';
+import type { Contractor } from '../types/models/Contractor';
+import type { Unity } from '../types/models/Unity';
 import type { UtilityRegistryProps } from '../types/forms/Meter';
 import type { RegistryList } from '../types/api/Registry';
 import type { TableColumn, TableCreateAction } from '../types/components/ui/DataTable';
@@ -17,7 +18,7 @@ const props = defineProps<UtilityRegistryProps>();
 const auth = useAuthStore();
 const deleteEndpoint = computed(() => (auth.canManageMeters ? '/api/' + props.kind : undefined));
 const { api, errorText } = useApi();
-const items = ref<(Unity | UnityProvider)[]>([]);
+const items = ref<(Unity | Contractor)[]>([]);
 const query = ref('');
 const loading = ref(false);
 const preferenceName = computed(() => props.kind);
@@ -27,10 +28,13 @@ const searchOnInput = computed(() => props.kind === 'unity-providers');
 let controller: AbortController | undefined;
 let timer: ReturnType<typeof setTimeout> | undefined;
 const title = computed(() =>
-  props.kind === 'unities' ? 'Коммуникации' : 'Поставщики коммунальных услуг',
+  props.kind === 'unities' ? 'Коммуникации' : 'Поставщики',
 );
+const subtitle = computed(() => props.kind === 'unity-providers'
+  ? 'Получатели коммунальных и имущественных платежей'
+  : 'Справочные данные для договоров и приборов учёта.');
 const base = computed(() => '/catalogues/' + props.kind);
-const columns = computed<TableColumn<Unity | UnityProvider>[]>(() =>
+const columns = computed<TableColumn<Unity | Contractor>[]>(() =>
   props.kind === 'unities'
     ? [
         { key: 'name', label: 'Наименование' },
@@ -39,14 +43,14 @@ const columns = computed<TableColumn<Unity | UnityProvider>[]>(() =>
     : [{ key: 'name', label: 'Наименование' }],
 );
 
-function detail(row: Unity | UnityProvider) {
+function detail(row: Unity | Contractor) {
   return 'useMeter' in row
     ? (row.useMeter ? 'Возможна установка счётчика' : 'Без счётчика') +
         (row.unit ? ' · ' + row.unit : '')
     : '';
 }
 
-function rowRoute(row: Unity | UnityProvider) {
+function rowRoute(row: Unity | Contractor) {
   return base.value + '/' + row.id;
 }
 
@@ -60,7 +64,7 @@ async function load() {
   error.value = '';
 
   try {
-    const result = await api<RegistryList<Unity | UnityProvider>>(
+    const result = await api<RegistryList<Unity | Contractor>>(
       '/api/' + props.kind + '?' + new URLSearchParams({
         ...sortQuery.value,
         ...(showDeleted.value ? { showDeleted: '1' } : {}),
@@ -92,7 +96,7 @@ onBeforeUnmount(() => {
 });
 
 const createAction = computed<TableCreateAction | undefined>(() => auth.canManageMeters ? {
-  label: props.kind === 'unities' ? 'Добавить коммуникацию' : 'Добавить поставщика коммунальных услуг',
+  label: props.kind === 'unities' ? 'Добавить коммуникацию' : 'Добавить поставщика',
   mobileText: props.kind === 'unities' ? 'Коммуникация' : 'Поставщик',
   to: fromTable(base.value + '/new'),
 } : undefined);
@@ -105,7 +109,7 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canManag
         {{ title }}
       </h1>
       <p>
-        Справочные данные для договоров и приборов учёта.
+        {{ subtitle }}
       </p>
     </div>
   </div>

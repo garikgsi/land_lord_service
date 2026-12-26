@@ -13,7 +13,13 @@ final class MeterVoter extends Voter
 {
     protected function supports(string $attribute, mixed $subject): bool
     {
-        return in_array($attribute, ['METER_EDIT', 'METER_READING_EDIT', 'METER_INSTALL', 'SUPPLIER_CONTRACT_METER_DETACH'], true);
+        return in_array($attribute, [
+            'METER_EDIT',
+            'METER_READING_EDIT',
+            'METER_INSTALL',
+            'METER_VERIFICATION_DASHBOARD_VIEW',
+            'SUPPLIER_CONTRACT_METER_DETACH',
+        ], true);
     }
 
     protected function voteOnAttribute(string $attribute, mixed $subject, TokenInterface $token, ?Vote $vote = null): bool

@@ -80,9 +80,16 @@ defineExpose({ reload });
 <style scoped>
 .rental-object-overview {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   min-width: 0;
   gap: 1.5rem;
   align-items: start;
+}
+
+@media (min-width: 768px) {
+  .rental-object-overview {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  }
 }
 
 @media (min-width: 992px) {

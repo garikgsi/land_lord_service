@@ -25,7 +25,7 @@ use App\Entity\RenterContact;
 use App\Entity\Space;
 use App\Entity\SpaceMeter;
 use App\Entity\Unity;
-use App\Entity\UnityProvider;
+use App\Entity\Contractor;
 use App\Entity\User;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
@@ -75,7 +75,7 @@ final class DomainModelTest extends KernelTestCase
             $end = new \DateTimeImmutable('2026-11-30');
             $contract = new Contract($space, $renter, $landLord, $em->find(ContractType::class, 1), '0', $end, $start, 'N1', '10000.12345678901234567890123456789');
             $unity = new Unity('Вода', true);
-            $provider = new UnityProvider('Поставщик');
+            $provider = new Contractor('Поставщик');
             $meter = new Meter($unity, $start, 100, $end);
             $spaceMeter = new Meter($unity, $start, 0, new \DateTimeImmutable('2027-01-01'));
             $reading = new MeterReading($meter, new \DateTimeImmutable('2026-11-20 12:00:00'), 150);

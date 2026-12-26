@@ -31,6 +31,14 @@ export interface MeterVerification {
   nextVerificationDate: string | null;
 }
 
+export interface MeterVerificationDeadline extends NamedRecord {
+  objectName: string;
+  spaceName: string | null;
+  verificationDate: string | null;
+  nextVerificationDate: string;
+  verificationExpired: boolean;
+}
+
 export interface Meter extends NamedRecord {
   utility: Unity;
   createDate: string;

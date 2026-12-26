@@ -386,7 +386,7 @@ onBeforeUnmount(() => {
         >
           <component
             :is="section.icon"
-            :size="21"
+            class="workspace-nav-icon"
             stroke="1.7"
             aria-hidden="true"
           />
@@ -413,7 +413,7 @@ onBeforeUnmount(() => {
             :class="{ active: cataloguesActive }"
           >
             <IconBooks
-              :size="21"
+              class="workspace-nav-icon"
               stroke="1.7"
               aria-hidden="true"
             />
@@ -449,7 +449,7 @@ onBeforeUnmount(() => {
         >
           <component
             :is="section.icon"
-            :size="21"
+            class="workspace-nav-icon"
             stroke="1.7"
             aria-hidden="true"
           />

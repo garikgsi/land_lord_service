@@ -20,10 +20,7 @@ final readonly class ContractPaymentTerms
         ?\DateTimeImmutable $signedAt = null,
     ): \DateTimeImmutable {
         $next = $this->period->next($periodStart);
-        $dueMonth = ContractPaymentOrder::Advance === $this->order ? $periodStart : $next;
-        $lastDay = (int) $dueMonth->format('t');
-        $dueDay = min($this->day ?? $lastDay, $lastDay);
-        $due = $dueMonth->modify(sprintf('+%d days', $dueDay - 1));
+        $due = $this->calendarDueDate($periodStart);
 
         if (ContractPaymentOrder::Credit === $this->order && $this->period->start($leaseEnd) == $periodStart && $leaseEnd < $next->modify('-1 day')) {
             return $leaseEnd->modify('+5 days');
@@ -34,5 +31,14 @@ final readonly class ContractPaymentTerms
         }
 
         return $due;
+    }
+
+    public function calendarDueDate(\DateTimeImmutable $periodStart): \DateTimeImmutable
+    {
+        $dueMonth = ContractPaymentOrder::Advance === $this->order ? $periodStart : $this->period->next($periodStart);
+        $lastDay = (int) $dueMonth->format('t');
+        $dueDay = min($this->day ?? $lastDay, $lastDay);
+
+        return $dueMonth->modify(sprintf('+%d days', $dueDay - 1));
     }
 }

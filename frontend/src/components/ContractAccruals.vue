@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatBillingPeriod as period } from '../use/billingPeriodFormat';
 import { formatDate } from '../use/dateFormat';
 import ReportNotice from '../components/ui/ReportNotice.vue';
 import { showNotice } from '../use/notice';
@@ -27,6 +28,7 @@ import useEvent from '../use/event';
 import { contractAccrualMenuItems } from '../use/contractAccrualActions';
 import { compareDecimal } from '../use/decimal';
 import { formatTableMoney } from '../use/tableMoney';
+import { formatMoney, formatRubles } from '../use/moneyFormat';
 import type {
   ContractAccrualAction,
   ContractAccrualModalState,
@@ -224,17 +226,15 @@ function updateExportColumns(keys: string[]) {
   visibleExportColumns.value = keys.filter((key) => exportableColumns.has(key));
 }
 
-const rubles = new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB' });
-const rate = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 20 });
-const monthlyPaymentLabel = computed(
-  () => contractPaymentAmountLabels[props.paymentPeriod ?? 'month'] + ' ' + rate.format((props.monthlyPayment ?? '0') as `${number}`) + ' руб.',
+const monthlyPaymentLabel = computed(() =>
+  contractPaymentAmountLabels[props.paymentPeriod ?? 'month'] +
+  ' ' + formatMoney(props.monthlyPayment ?? '0') + ' руб.',
 );
 const contractBillingMonths = computed(() => {
   if (props.paymentPeriod === 'year') return 12;
 
   return props.paymentPeriod === 'quarter' ? 3 : 1;
 });
-const month = new Intl.DateTimeFormat('ru-RU', { month: 'long', timeZone: 'UTC' });
 const percent = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 });
 const utilityDebt = {
   unpaid: { label: 'Да', color: 'red' },
@@ -341,20 +341,6 @@ const debtSummary = computed(() => {
 const hasActions = computed(() => canRecordPayment.value || canCorrect.value);
 let controller: AbortController | undefined;
 let expiryTimer: ReturnType<typeof setTimeout> | undefined;
-
-function period(value: string, months = 1): string {
-  const year = value.slice(0, 4);
-
-  if (months === 12) return year + ' год';
-
-  if (months === 3) {
-    const quarter = Math.ceil(Number(value.slice(5, 7)) / 3);
-
-    return quarter + '-й квартал ' + year;
-  }
-
-  return month.format(new Date(value)) + ' ' + year;
-}
 
 function discountDetails(discount: ContractAccrual['discount']): string {
   if (!discount) return 'СКИДКА';
@@ -521,7 +507,7 @@ async function submit(row: MonetaryContractAccrual, request: ContractAccrualRequ
     if (request.kind === 'credit') {
       const result = await api<{ amount: `${number}` }>(url + '/deposit-credit', { method: 'POST' });
 
-      showNotice('Зачтено из обеспечительного платежа ' + rubles.format(result.amount) + '.');
+      showNotice('Зачтено из обеспечительного платежа ' + formatRubles(result.amount) + '.');
     } else if (request.kind === 'delete') {
       await api(url + '/payments/' + request.paymentId, { method: 'DELETE' });
       showNotice('Оплата удалена.');
@@ -541,7 +527,7 @@ async function submit(row: MonetaryContractAccrual, request: ContractAccrualRequ
         body: JSON.stringify(body),
       });
 
-      showNotice('Оплата на сумму ' + rubles.format(result.amount) + ' внесена.');
+      showNotice('Оплата на сумму ' + formatRubles(result.amount) + ' внесена.');
     } else {
       await api(url + '/corrections', {
         method: 'POST',

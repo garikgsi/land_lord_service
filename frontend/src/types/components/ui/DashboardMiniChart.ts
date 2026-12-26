@@ -6,10 +6,16 @@ interface DashboardChartSeries {
 
 export type DashboardMiniChartData =
   | { type: 'gauge'; series: { label: string; fraction: number | null; color: string }[] }
-  | { type: 'pie'; series: { label: string; value: number; color: string }[] }
+  | {
+      type: 'pie';
+      series: { label: string; value: number; color: string }[];
+      currency?: boolean;
+      showLegend?: boolean;
+    }
   | {
       type: 'bar';
       labels: string[];
+      axisLabels?: string[];
       series: DashboardChartSeries[];
       currency?: boolean;
     };

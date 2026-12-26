@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { formatDate } from '../use/dateFormat';
+import { formatMoney } from '../use/moneyFormat';
 import { IconReceipt, IconTrash } from '@tabler/icons-vue';
 import { computed } from 'vue';
 import FormModal from './ui/FormModal.vue';
@@ -26,10 +27,6 @@ const title = computed(() =>
 );
 const deletableIds = computed(() => new Set(props.deletablePayments.map(({ id }) => id)));
 const paymentActions = [{ value: 'delete', label: 'Удалить оплату', icon: IconTrash, iconColor: 'danger' }] as const;
-const amount = new Intl.NumberFormat('ru-RU', {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
 </script>
 
 <template>
@@ -65,12 +62,12 @@ const amount = new Intl.NumberFormat('ru-RU', {
             </time>
           </div>
           <div class="list-group-item-description">
-            {{ amount.format(payment.amount) }}&nbsp;руб.
+            {{ formatMoney(payment.amount) }}&nbsp;руб.
           </div>
         </div>
         <div class="list-group-item-actions">
           <ActionMenu
-            :label="'Действия с оплатой от ' + formatDate(payment.date) + ' на сумму ' + amount.format(payment.amount) + ' руб.'"
+            :label="'Действия с оплатой от ' + formatDate(payment.date) + ' на сумму ' + formatMoney(payment.amount) + ' руб.'"
             variant="ghost-secondary"
             :items="paymentActions"
             :disabled="!deletableIds.has(payment.id)"

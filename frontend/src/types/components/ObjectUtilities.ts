@@ -1,4 +1,5 @@
-import type { Unity, UnityProvider } from '../models/Unity';
+import type { Contractor } from '../models/Contractor';
+import type { Unity } from '../models/Unity';
 import type { Meter } from '../models/Meter';
 import type { UnityProviderContract } from '../models/UnityProviderContract';
 
@@ -6,7 +7,7 @@ export interface ObjectUtilityData {
   id: string;
   objectUnityProviderId: number | null;
   unity: Unity | null;
-  unityProvider: UnityProvider;
+  unityProvider: Contractor;
   meters: Meter[];
   contract: UnityProviderContract | null;
   expiryAttention: boolean;

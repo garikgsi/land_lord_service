@@ -26,6 +26,185 @@ nelmio_api_doc:
           name: X-Invitation-Token
           description: 'Токен приглашения для фото до активации. Не Bearer.'
       schemas:
+        TaxInput:
+          type: object
+          required: [name, period, paymentOrder]
+          properties:
+            name: { type: string, maxLength: 255, example: 'Аренда земли' }
+            period: { type: string, enum: [month, quarter, year] }
+            paymentOrder: { type: string, enum: [advance, credit] }
+            paymentDueDay: { type: integer, minimum: 1, maximum: 31, nullable: true, description: 'Справочное число месяца. Для аванса — в первом месяце периода, для кредита — в первом месяце следующего периода. Короткий месяц ограничивает число последним днём.' }
+            paymentDueLastDay: { type: boolean, default: false, description: 'Справочно подставить последний день месяца. Тогда paymentDueDay должен быть NULL.' }
+        Tax:
+          allOf:
+            - { $ref: '#/components/schemas/TaxInput' }
+            - { $ref: '#/components/schemas/ObjectTaxCreated' }
+            - type: object
+              required: [periodId]
+              properties:
+                periodId: { type: integer, enum: [1, 2, 3] }
+        TaxList:
+          type: object
+          required: [items, canCreateTypes, canEditTypes, today]
+          properties:
+            canCreateTypes: { type: boolean }
+            canEditTypes: { type: boolean }
+            today: { type: string, format: date, description: 'Текущая дата по Москве.' }
+            items:
+              type: array
+              items:
+                allOf:
+                  - { $ref: '#/components/schemas/Tax' }
+                  - type: object
+                    required: [periodLocked]
+                    properties:
+                      periodLocked: { type: boolean }
+        ObjectTaxInput:
+          type: object
+          required: [contractorId, active, validFrom]
+          properties:
+            taxId: { type: integer, minimum: 1, description: 'Обязателен при создании привязки.' }
+            contractorId: { type: integer, minimum: 1 }
+            active: { type: boolean }
+            validFrom: { type: string, format: date }
+            validUntil: { type: string, format: date, nullable: true, description: 'Включительно. NULL означает бессрочное действие.' }
+        ObjectTax:
+          allOf:
+            - { $ref: '#/components/schemas/Tax' }
+            - type: object
+              required: [taxId, objectId, objectName, contractorId, counterparty, linked, active, validFrom, validUntil]
+              properties:
+                taxId: { type: integer }
+                objectId: { type: integer }
+                objectName: { type: string }
+                contractorId: { type: integer }
+                counterparty: { type: string, description: 'Имя получателя из справочника поставщиков.' }
+                linked: { type: boolean }
+                active: { type: boolean }
+                validFrom: { type: string, format: date }
+                validUntil: { type: string, format: date, nullable: true, description: 'Включительно. NULL означает бессрочное действие.' }
+        ObjectTaxAccrualGroupList:
+          type: object
+          required: [items, canLink, canEditLink, canUnlink, canCreateTypes, canPost, today]
+          properties:
+            canLink: { type: boolean }
+            canEditLink: { type: boolean }
+            canUnlink: { type: boolean }
+            canCreateTypes: { type: boolean }
+            canPost: { type: boolean }
+            today: { type: string, format: date, description: 'Текущая дата по Москве.' }
+            items:
+              type: array
+              items:
+                allOf:
+                  - { $ref: '#/components/schemas/ObjectTax' }
+                  - type: object
+                    required: [periods]
+                    properties:
+                      periods:
+                        type: array
+                        items: { $ref: '#/components/schemas/ObjectTaxPeriod' }
+        ObjectTaxCreated:
+          type: object
+          required: [id]
+          properties:
+            id: { type: integer }
+        ObjectTaxPaymentInput:
+          type: object
+          required: [paymentDate, paymentSum]
+          properties:
+            paymentDate: { type: string, format: date, description: 'Фактическая дата, не позднее текущей даты по Москве.' }
+            paymentSum: { type: string, pattern: '^[0-9]{1,16}(\.[0-9]{1,2})?$', example: '2500.75', description: 'Положительная сумма в рублях.' }
+        ObjectTaxAccrualInput:
+          type: object
+          required: [periodStart, paymentDueDate, amount]
+          properties:
+            periodStart: { type: string, format: date, description: 'Первый день календарного периода.' }
+            paymentDueDate: { type: string, format: date, description: 'Фактический срок оплаты, выбранный бухгалтером.' }
+            amount: { type: string, pattern: '^[0-9]{1,16}(\.[0-9]{1,2})?$', example: '12500.50' }
+            payment: { $ref: '#/components/schemas/ObjectTaxPaymentInput' }
+        ObjectTaxPayment:
+          allOf:
+            - { $ref: '#/components/schemas/ObjectTaxPaymentInput' }
+            - { $ref: '#/components/schemas/ObjectTaxCreated' }
+            - type: object
+              required: [createdByName]
+              properties:
+                createdByName: { type: string }
+        ObjectTaxPeriodList:
+          type: object
+          required: [items, today]
+          properties:
+            today: { type: string, format: date }
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/ObjectTaxPeriod'
+        ObjectTaxPeriod:
+          type: object
+          required: [id, periodStart, coverageStart, periodEnd, expectedOn, paymentDueDate, status, accrual]
+          properties:
+            id: { type: string, format: date, description: 'Календарное начало периода.' }
+            periodStart: { type: string, format: date }
+            coverageStart: { type: string, format: date }
+            periodEnd: { type: string, format: date }
+            expectedOn: { type: string, format: date, description: 'С этой даты ожидается ручное начисление.' }
+            paymentDueDate: { type: string, format: date, nullable: true, description: 'Сохранённый дедлайн или справочная дата для ещё не созданной записи.' }
+            status: { type: string, enum: [expected, missing, awaitingPayment, overdue, paid, paidLate] }
+            accrual:
+              type: object
+              nullable: true
+              required: [id, amount, createdOn, paidAmount, outstandingAmount, outstandingAtDeadline, payments]
+              properties:
+                id: { type: integer }
+                amount: { type: string }
+                createdOn: { type: string, format: date }
+                paidAmount: { type: string }
+                outstandingAmount: { type: string }
+                outstandingAtDeadline: { type: string, nullable: true, description: 'Неоплаченная сумма по фактическим датам платежей на дедлайн включительно. До дедлайна NULL.' }
+                payments:
+                  type: array
+                  items: { $ref: '#/components/schemas/ObjectTaxPayment' }
+        ObjectTaxReportSummary:
+          type: object
+          required: [accrued, paid, outstanding, overdue, notOverdue, missing, months, objectDebts, objectAccruals]
+          properties:
+            accrued: { type: string, description: 'Сумма созданных начислений.' }
+            paid: { type: string, description: 'Фактически оплачено по выбранным начислениям, включая переплаты.' }
+            outstanding: { type: string, description: 'Сумма непогашенных остатков по начислениям.' }
+            overdue: { type: string, description: 'Сумма непогашенных остатков по просроченным начислениям.' }
+            notOverdue: { type: string, description: 'Сумма непогашенных остатков до срока оплаты.' }
+            missing: { type: integer, nullable: true, description: 'Число периодов с пропущенным начислением, когда фильтр включает периоды без начислений.' }
+            months:
+              type: array
+              description: 'Последние 12 месяцев с начислениями в выборке, группировка по началу периода.'
+              items:
+                type: object
+                required: [month, accrued, paid]
+                properties:
+                  month: { type: string, format: date }
+                  accrued: { type: string }
+                  paid: { type: string }
+            objectDebts:
+              type: array
+              description: 'Пять объектов с наибольшим просроченным остатком. Остатки других объектов суммируются.'
+              items:
+                type: object
+                required: [id, name, amount]
+                properties:
+                  id: { type: integer, nullable: true }
+                  name: { type: string }
+                  amount: { type: string }
+            objectAccruals:
+              type: array
+              description: 'Суммы по объектам за текущий период каждого обязательства: месяц, квартал или год. Пять крупнейших объектов и суммарная строка остальных.'
+              items:
+                type: object
+                required: [id, name, amount]
+                properties:
+                  id: { type: integer, nullable: true }
+                  name: { type: string }
+                  amount: { type: string }
         ObjectEgrnFile:
           type: object
           required: [id, date, name, canDelete]
@@ -239,7 +418,7 @@ nelmio_api_doc:
             unit:
               type: string
               nullable: true
-        UnityProvider:
+        Contractor:
           type: object
           required:
             - id
@@ -266,7 +445,7 @@ nelmio_api_doc:
             objectId:
               type: integer
             unityProvider:
-              $ref: '#/components/schemas/UnityProvider'
+              $ref: '#/components/schemas/Contractor'
             unity:
               $ref: '#/components/schemas/Unity'
         MeterInstallation:
@@ -474,7 +653,7 @@ nelmio_api_doc:
               type: integer
             pageSize:
               type: integer
-        UnityProviderList:
+        ContractorList:
           type: object
           required:
             - items
@@ -485,7 +664,7 @@ nelmio_api_doc:
             items:
               type: array
               items:
-                $ref: '#/components/schemas/UnityProvider'
+                $ref: '#/components/schemas/Contractor'
             total:
               type: integer
             page:
@@ -522,6 +701,88 @@ nelmio_api_doc:
               type: array
               items:
                 $ref: '#/components/schemas/Meter'
+            total:
+              type: integer
+            page:
+              type: integer
+            pageSize:
+              type: integer
+        MeterVerificationDeadlineSummary:
+          type: object
+          required: [installed, overdue, nextDate, nextObjectName, nextUtilityName, installedByUtility, months]
+          properties:
+            installed:
+              type: integer
+              minimum: 0
+            overdue:
+              type: integer
+              minimum: 0
+            nextDate:
+              type: string
+              format: date
+              nullable: true
+            nextObjectName:
+              type: string
+              nullable: true
+            nextUtilityName:
+              type: string
+              nullable: true
+            installedByUtility:
+              type: array
+              items:
+                type: object
+                required: [id, name, count]
+                properties:
+                  id:
+                    type: integer
+                  name:
+                    type: string
+                  count:
+                    type: integer
+                    minimum: 1
+            months:
+              type: array
+              minItems: 6
+              maxItems: 6
+              items:
+                type: object
+                required: [month, count]
+                properties:
+                  month:
+                    description: Первый день месяца. Текущий месяц учитывается с сегодняшнего дня.
+                    type: string
+                    format: date
+                  count:
+                    type: integer
+                    minimum: 0
+        MeterVerificationDeadlineList:
+          type: object
+          required: [items, total, page, pageSize]
+          properties:
+            items:
+              type: array
+              items:
+                type: object
+                required: [id, name, objectName, spaceName, verificationDate, nextVerificationDate, verificationExpired]
+                properties:
+                  id:
+                    type: integer
+                  name:
+                    type: string
+                  objectName:
+                    type: string
+                  spaceName:
+                    type: string
+                    nullable: true
+                  verificationDate:
+                    type: string
+                    format: date
+                    nullable: true
+                  nextVerificationDate:
+                    type: string
+                    format: date
+                  verificationExpired:
+                    type: boolean
             total:
               type: integer
             page:
@@ -927,7 +1188,11 @@ nelmio_api_doc:
                   type: boolean
                 dashboard.accrual-report:
                   type: boolean
+                dashboard.object-tax-accruals:
+                  type: boolean
                 dashboard.contracts:
+                  type: boolean
+                dashboard.meter-verifications:
                   type: boolean
         UserPreferenceInput:
           type: object

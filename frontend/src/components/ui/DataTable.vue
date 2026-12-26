@@ -10,7 +10,7 @@ import DataTableColumns from './DataTableColumns.vue';
 import DataTableActions from './DataTableActions.vue';
 import DataTableFilterReset from './DataTableFilterReset.vue';
 import { sortTableRows } from '../../use/tableSort';
-import { useTablePreferences } from '../../use/tablePreferences';
+import { useTableColumns } from '../../use/tablePreferences';
 import DeleteConfirmModal from './DeleteConfirmModal.vue';
 import useApi from '../../use/api';
 import useCreateNavigation from '../../use/createNavigation';
@@ -21,7 +21,6 @@ import type {
   TableColumn,
   TableRecord,
   TableRowAction,
-  TableSort,
 } from '../../types/components/ui/DataTable';
 
 const props = withDefaults(defineProps<DataTableProps<T>>(), {
@@ -32,14 +31,20 @@ const props = withDefaults(defineProps<DataTableProps<T>>(), {
   rowMenuLabel: 'Действия',
 });
 const {
-  hiddenColumns: savedHiddenColumns,
-  sort: savedSort,
+  savedHiddenColumns,
   showDeleted,
   pageSize,
-  setHiddenColumns,
-  setSort,
   toggleDeleted: toggleDeletedPreference,
-} = useTablePreferences(() => props.preferenceName);
+  dataColumns,
+  visibleColumns,
+  columnOptions,
+  sortableColumns,
+  sort,
+  isSortable,
+  updateSort,
+  updateColumns,
+  toggleColumn,
+} = useTableColumns(() => props.preferenceName, () => props.columns, () => props.initialHiddenColumns);
 const auth = useAuthStore();
 const emit = defineEmits<{
   pageChange: [page: number];
@@ -64,14 +69,6 @@ const deletedRibbon = computed(() => showDeleted.value
   : { color: 'bg-secondary', label: 'Показывать удаленные' },
 );
 const createButtonClass = computed(() => 'btn-' + (props.createAction?.variant ?? 'primary'));
-const hiddenColumns = computed(() => savedHiddenColumns.value ?? props.initialHiddenColumns ?? []);
-const dataColumns = computed(() => props.columns.filter((column) => column.key !== 'actions'));
-const visibleColumns = computed(() => {
-  const hidden = hiddenColumns.value;
-  const visible = props.columns.filter((column) => !hidden.includes(column.key));
-
-  return visible.some((column) => column.key !== 'actions') || !dataColumns.value.length ? visible : props.columns;
-});
 const summaryCells = computed(() => {
   const values = props.summary?.values;
 
@@ -107,31 +104,16 @@ const summaryActionLabel = computed(() => {
 
   return action ? action.label + ' ' + action.value : undefined;
 });
-const columnOptions = computed(() => {
-  const visible = new Set(visibleColumns.value.map((column) => column.key));
-  const visibleData = dataColumns.value.filter((column) => visible.has(column.key)).length;
-
-  return dataColumns.value.map((column) => ({
-    key: column.key,
-    label: column.label,
-    visible: visible.has(column.key),
-    canHide: !visible.has(column.key) || visibleData > 1,
-  }));
-});
 const hasPrimaryActions = computed(() => !!(props.showFilterReset || props.createAction || props.actions.length));
-const hasActions = computed(() => hasPrimaryActions.value || columnOptions.value.length > 0);
-const sortableColumns = computed(() => visibleColumns.value.filter(isSortable));
-const sort = computed(() => {
-  const value = savedSort.value;
-
-  return value && sortableColumns.value.some((column) => column.key === value.key) ? value : null;
-});
+const showColumnPicker = computed(() => !props.hideColumnPicker && columnOptions.value.length > 0);
+const hasActions = computed(() => hasPrimaryActions.value || showColumnPicker.value);
 const headers = computed(() => visibleColumns.value.map((column) => {
   const direction = sort.value?.key === column.key ? sort.value.direction : undefined;
 
   return {
     key: column.key,
     column,
+    headingClass: column.hideHeaderLabel ? 'visually-hidden' : undefined,
     sortable: isSortable(column),
     ariaSort: direction === 'asc' ? 'ascending' as const : direction === 'desc' ? 'descending' as const : undefined,
     icon: direction === 'asc' ? IconSortAscending : direction === 'desc' ? IconSortDescending : IconArrowsSort,
@@ -147,6 +129,7 @@ function headerCells() {
     ? [...headers.value, {
         key: 'row-actions',
         column: { key: 'actions', label: 'Действия', class: 'w-1' },
+        headingClass: undefined,
         sortable: false,
         ariaSort: undefined,
         icon: undefined,
@@ -317,16 +300,6 @@ function changePage(value: number) {
   else emit('pageChange', value);
 }
 
-function isSortable(column: TableColumn<T>) {
-  return column.sortable !== false && column.key !== 'actions';
-}
-
-function updateSort(value: TableSort | null) {
-  if (value && !sortableColumns.value.some((column) => column.key === value.key)) return;
-
-  setSort(value);
-}
-
 function sortBy(column: TableColumn<T>) {
   if (sort.value?.key !== column.key) {
     updateSort({ key: column.key, direction: 'asc' });
@@ -349,22 +322,6 @@ watch(exportColumnKeys, (keys, previous) => {
     emit('columnsChange', visibleColumns.value.map((column) => column.key));
   }
 }, { immediate: true });
-
-function updateColumns(hidden: string[]) {
-  if (sort.value && hidden.includes(sort.value.key)) setSort(null);
-
-  setHiddenColumns(hidden);
-}
-
-function toggleColumn(key: string) {
-  const column = columnOptions.value.find((option) => option.key === key);
-
-  if (!column?.canHide) return;
-
-  updateColumns(column.visible
-    ? [...hiddenColumns.value, key]
-    : hiddenColumns.value.filter((hidden) => hidden !== key));
-}
 
 function cellValue(row: T, column: TableColumn<T>) {
   if (column.value) return column.value(row);
@@ -514,7 +471,7 @@ function rowKeydown(event: KeyboardEvent, row: T) {
             </button>
           </template>
           <template
-            v-if="columnOptions.length"
+            v-if="showColumnPicker"
             #columns
           >
             <DataTableColumns
@@ -655,14 +612,15 @@ function rowKeydown(event: KeyboardEvent, row: T) {
       <thead role="rowgroup">
         <tr role="row">
           <th
-            v-for="{ key, column, sortable, ariaSort, icon } in headerCells()"
+            v-for="{ key, column, headingClass, sortable, ariaSort, icon } in headerCells()"
             :key="key"
             scope="col"
             role="columnheader"
             :class="column.class"
             :aria-sort="ariaSort"
           >
-            <div class="data-table-heading-cell">
+            <div class="data-table-heading-cell"
+                 :class="headingClass">
               <button
                 v-if="sortable"
                 type="button"

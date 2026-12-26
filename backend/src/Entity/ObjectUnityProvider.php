@@ -22,7 +22,7 @@ class ObjectUnityProvider
     public function __construct(
         #[ORM\ManyToOne]
         #[ORM\JoinColumn(name: 'unity_provider_id', nullable: false, onDelete: 'RESTRICT')]
-        private UnityProvider $unityProvider,
+        private Contractor $unityProvider,
         #[ORM\ManyToOne]
         #[ORM\JoinColumn(name: 'object_id', nullable: false, onDelete: 'RESTRICT')]
         private RentalObject $object,
@@ -37,12 +37,12 @@ class ObjectUnityProvider
         return $this->id;
     }
 
-    public function getUnityProvider(): UnityProvider
+    public function getUnityProvider(): Contractor
     {
         return $this->unityProvider;
     }
 
-    public function setUnityProvider(UnityProvider $unityProvider): void
+    public function setUnityProvider(Contractor $unityProvider): void
     {
         $this->unityProvider = $unityProvider;
     }

@@ -127,7 +127,7 @@ final readonly class ContractInterventionService
                        o.id, o.name, o.land_lord_id, NULL::integer, NULL::text, NULL::integer, NULL::text, p.id, p.name
                 FROM unity_provider_contracts c
                 JOIN objects o ON o.id = c.object_id
-                JOIN unity_providers p ON p.id = c.unity_provider_id
+                JOIN contractors p ON p.id = c.unity_provider_id
                 WHERE NOT c.is_deleted AND NOT o.is_deleted AND NOT p.is_deleted AND c.expiry_date IS NOT NULL
                   AND (LOWER(COALESCE(c.contract_num, '')) LIKE :query
                        OR LOWER(o.name) LIKE :query OR LOWER(p.name) LIKE :query)

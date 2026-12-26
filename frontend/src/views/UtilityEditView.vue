@@ -4,11 +4,12 @@ import useCreateNavigation from '../use/createNavigation';
 import { computed, onMounted, ref } from 'vue';
 import { RouterLink, useRoute, onBeforeRouteLeave } from 'vue-router';
 import UnityForm from '../components/UnityForm.vue';
-import UnityProviderForm from '../components/UnityProviderForm.vue';
+import ContractorForm from '../components/ContractorForm.vue';
 import useApi from '../use/api';
 import { useAuthStore } from '../store/auth';
 import type { FormState } from '../types/components/FormState';
-import type { Unity, UnityProvider } from '../types/models/Unity';
+import type { Contractor } from '../types/models/Contractor';
+import type { Unity } from '../types/models/Unity';
 import type { UtilityRegistryProps } from '../types/forms/Meter';
 
 const props = defineProps<UtilityRegistryProps>();
@@ -16,7 +17,7 @@ const { returnAfterCreate, returnAfterSave } = useCreateNavigation();
 const route = useRoute();
 const auth = useAuthStore();
 const { api, errorText } = useApi();
-const record = ref<Unity | UnityProvider>();
+const record = ref<Unity | Contractor>();
 const form = ref<FormState | null>(null);
 const loading = ref(true);
 const error = ref('');
@@ -40,7 +41,7 @@ const providerRecord = computed(() =>
 async function load() {
   try {
     if (editing.value)
-      record.value = await api<Unity | UnityProvider>('/api/' + props.kind + '/' + route.params.id);
+      record.value = await api<Unity | Contractor>('/api/' + props.kind + '/' + route.params.id);
   } catch (e) {
     error.value = errorText(e);
   } finally {
@@ -48,7 +49,7 @@ async function load() {
   }
 }
 
-async function saved(value: Unity | UnityProvider) {
+async function saved(value: Unity | Contractor) {
   record.value = value;
 
   if (!editing.value) await returnAfterCreate(base.value);
@@ -97,7 +98,7 @@ onMounted(load);
       @saved="saved"
       @cancel="$router.push(base)"
     />
-    <UnityProviderForm
+    <ContractorForm
       v-else
       ref="form"
       :initial="providerRecord"

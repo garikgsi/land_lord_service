@@ -16,7 +16,7 @@ use App\Entity\Meter;
 use App\Entity\ObjectMeter;
 use App\Entity\RentalObject;
 use App\Entity\Unity;
-use App\Entity\UnityProvider;
+use App\Entity\Contractor;
 use App\Entity\UnityProviderContract;
 use App\Entity\User;
 use App\Exception\InputException;
@@ -145,7 +145,7 @@ final readonly class UnityProviderContractService
     ): UnityProviderContract
     {
         $object = $this->em->getRepository(RentalObject::class)->find($input->objectId) ?? throw new InputException('objectId', 'Объект не найден.');
-        $provider = $this->em->getRepository(UnityProvider::class)->find($input->unityProviderId) ?? throw new InputException('unityProviderId', 'Поставщик не найден.');
+        $provider = $this->em->getRepository(Contractor::class)->find($input->unityProviderId) ?? throw new InputException('unityProviderId', 'Поставщик не найден.');
         if (1 !== count($input->unityIds)) {
             throw new InputException('unityIds', 'Выберите одну коммуникацию.');
         }

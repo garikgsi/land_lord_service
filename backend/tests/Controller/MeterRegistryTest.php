@@ -7,8 +7,10 @@ namespace App\Tests\Controller;
 use App\Entity\AccessToken;
 use App\Entity\LandLord;
 use App\Entity\Meter;
+use App\Entity\ObjectMeter;
 use App\Entity\RentalObject;
 use App\Entity\Space;
+use App\Entity\SpaceMeter;
 use App\Entity\Unity;
 use App\Entity\User;
 use App\Service\MeterScheduleService;
@@ -301,6 +303,141 @@ final class MeterRegistryTest extends WebTestCase
         $after = $this->call('GET', '/api/calendar/meters?start=2027-02-01&end=2027-03-01');
 
         self::assertSame(['2027-02-28', '2027-02-28', []], [$date, $before['items'][0]['start'], $after['items']]);
+    }
+
+    public function testTechnicianCanListOverdueVerificationsForInstalledMeters(): void
+    {
+        $today = new \DateTimeImmutable('today');
+        $produced = $today->modify('-1 year');
+        $utility = $this->em->find(Unity::class, $this->unityId);
+        $object = $this->em->find(RentalObject::class, $this->objectId);
+        $space = $this->em->find(Space::class, $this->spaceId);
+        $overdue = new Meter($utility, $produced, 0, $today->modify('-1 day'));
+        $roomMeter = new Meter($utility, $produced, 0, $today->modify('-2 days'));
+        $dueToday = new Meter($utility, $produced, 0, $today);
+        $uninstalled = new Meter($utility, $produced, 0, $today->modify('-3 days'));
+        $deleted = new Meter($utility, $produced, 0, $today->modify('-4 days'));
+        $deleted->markDeleted();
+
+        foreach ([
+            $overdue, $roomMeter, $dueToday, $uninstalled, $deleted,
+            new ObjectMeter($object, $overdue), new SpaceMeter($space, $roomMeter),
+            new ObjectMeter($object, $dueToday), new ObjectMeter($object, $deleted),
+        ] as $record) {
+            $this->em->persist($record);
+        }
+        $this->em->flush();
+
+        $technician = $this->token(['ROLE_TECHNICIAN']);
+        $path = '/api/meters/verification-deadlines?objectId='.$this->objectId;
+        $this->call('GET', $path, token: $this->token(['ROLE_LAWYER']));
+        self::assertResponseStatusCodeSame(403);
+
+        $this->call('GET', $path.'&sort=invalid', token: $technician);
+        self::assertResponseStatusCodeSame(422);
+
+        $all = $this->call('GET', $path, token: $technician);
+        self::assertResponseIsSuccessful();
+        self::assertSame([$roomMeter->getId(), $overdue->getId(), $dueToday->getId()], array_column($all['items'], 'id'));
+        self::assertSame([true, true, false], array_column($all['items'], 'verificationExpired'));
+        self::assertSame(['Meter object', 'Meter object', 'Meter object'], array_column($all['items'], 'objectName'));
+        self::assertSame(['Room', null, null], array_column($all['items'], 'spaceName'));
+
+        foreach (['ROLE_ADMIN', 'ROLE_SUPER_ADMIN'] as $role) {
+            $adminList = $this->call('GET', $path, token: $this->token([$role]));
+            self::assertResponseIsSuccessful();
+            self::assertSame($all, $adminList);
+        }
+
+        $summaryPath = '/api/meters/verification-deadlines/summary';
+        $this->call('GET', $summaryPath, token: $this->token(['ROLE_LAWYER']));
+        self::assertResponseStatusCodeSame(403);
+        $this->call('GET', $summaryPath.'?objectId=0', token: $technician);
+        self::assertResponseStatusCodeSame(422);
+        $emptySummary = $this->call('GET', $summaryPath.'?objectId=2147483647', token: $technician);
+        self::assertResponseIsSuccessful();
+        self::assertSame([0, 0, null], [$emptySummary['installed'], $emptySummary['overdue'], $emptySummary['nextDate']]);
+        self::assertSame([null, null, []], [$emptySummary['nextObjectName'], $emptySummary['nextUtilityName'], $emptySummary['installedByUtility']]);
+        self::assertSame([0, 0, 0, 0, 0, 0], array_column($emptySummary['months'], 'count'));
+
+        $allObjectsSummary = $this->call('GET', $summaryPath, token: $technician);
+        self::assertResponseIsSuccessful();
+        self::assertGreaterThanOrEqual(3, $allObjectsSummary['installed']);
+
+        $summaryPath .= '?objectId='.$this->objectId;
+        $summary = $this->call('GET', $summaryPath, token: $technician);
+        self::assertResponseIsSuccessful();
+        self::assertSame([3, 2, $today->format('Y-m-d')], [$summary['installed'], $summary['overdue'], $summary['nextDate']]);
+        self::assertSame($summary, $this->call('GET', $summaryPath));
+
+        $filtered = $path.'&overdueOnly=1&pageSize=1';
+        $firstPage = $this->call('GET', $filtered, token: $technician);
+        $secondPage = $this->call('GET', $filtered.'&page=2', token: $technician);
+        self::assertResponseIsSuccessful();
+        self::assertSame(2, $firstPage['total']);
+        self::assertSame([$roomMeter->getId()], array_column($firstPage['items'], 'id'));
+        self::assertSame([$overdue->getId()], array_column($secondPage['items'], 'id'));
+
+        $this->call('POST', '/api/meters/'.$overdue->getId().'/verifications', [
+            'verificationDate' => $today->format('Y-m-d'),
+            'nextVerificationDate' => $today->modify('+1 year')->format('Y-m-d'),
+        ]);
+        self::assertResponseStatusCodeSame(201);
+        $afterVerification = $this->call('GET', $filtered, token: $technician);
+        self::assertSame(1, $afterVerification['total']);
+        self::assertSame([$roomMeter->getId()], array_column($afterVerification['items'], 'id'));
+        $summary = $this->call('GET', $summaryPath, token: $technician);
+        self::assertSame([3, 1, $today->format('Y-m-d')], [$summary['installed'], $summary['overdue'], $summary['nextDate']]);
+    }
+
+    public function testVerificationDashboardSummarizesUtilitiesAndSixCalendarMonths(): void
+    {
+        $today = new \DateTimeImmutable('today');
+        $month = $today->modify('first day of this month');
+        $produced = $today->modify('-1 year');
+        $electricity = $this->em->find(Unity::class, $this->unityId);
+        $water = new Unity('Water', true, 'm³');
+        $object = $this->em->find(RentalObject::class, $this->objectId);
+        $room = $this->em->find(Space::class, $this->spaceId);
+        $earliest = new Meter($water, $produced, 0, $today);
+        $overdue = new Meter($electricity, $produced, 0, $today->modify('-1 day'));
+        $nextMonth = new Meter($electricity, $produced, 0, $month->modify('+1 month'));
+        $lastDay = new Meter($water, $produced, 0, $month->modify('+6 months -1 day'));
+        $outside = new Meter($electricity, $produced, 0, $month->modify('+6 months'));
+        $uninstalled = new Meter($water, $produced, 0, $today);
+        $deleted = new Meter($water, $produced, 0, $today);
+        $deleted->markDeleted();
+
+        foreach ([
+            $water, $earliest, $overdue, $nextMonth, $lastDay, $outside, $uninstalled, $deleted,
+            new SpaceMeter($room, $earliest), new ObjectMeter($object, $overdue), new ObjectMeter($object, $nextMonth),
+            new ObjectMeter($object, $lastDay), new ObjectMeter($object, $outside), new ObjectMeter($object, $deleted),
+        ] as $record) {
+            $this->em->persist($record);
+        }
+        $this->em->flush();
+
+        $summary = $this->call('GET', '/api/meters/verification-deadlines/summary?objectId='.$this->objectId);
+        self::assertResponseIsSuccessful();
+        self::assertSame([
+            'installed' => 5,
+            'overdue' => 1,
+            'nextDate' => $today->format('Y-m-d'),
+            'nextObjectName' => 'Meter object',
+            'nextUtilityName' => 'Water',
+            'installedByUtility' => [
+                ['id' => $electricity->getId(), 'name' => 'Electricity', 'count' => 3],
+                ['id' => $water->getId(), 'name' => 'Water', 'count' => 2],
+            ],
+            'months' => [
+                ['month' => $month->format('Y-m-d'), 'count' => 1],
+                ['month' => $month->modify('+1 month')->format('Y-m-d'), 'count' => 1],
+                ['month' => $month->modify('+2 months')->format('Y-m-d'), 'count' => 0],
+                ['month' => $month->modify('+3 months')->format('Y-m-d'), 'count' => 0],
+                ['month' => $month->modify('+4 months')->format('Y-m-d'), 'count' => 0],
+                ['month' => $month->modify('+5 months')->format('Y-m-d'), 'count' => 1],
+            ],
+        ], $summary);
     }
 
     public function testVerificationDeadlineIsStillValidOnDueDate(): void

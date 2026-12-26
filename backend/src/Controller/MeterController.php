@@ -6,6 +6,7 @@ namespace App\Controller;
 
 use App\Dto\MeterInput;
 use App\Dto\MeterListQuery;
+use App\Dto\MeterVerificationDeadlineQuery;
 use App\Entity\Meter;
 use App\Service\MeterService;
 use App\Service\RegistryRestoration;
@@ -15,6 +16,7 @@ use Symfony\Bridge\Doctrine\Attribute\MapEntity;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpKernel\Attribute\MapQueryParameter;
 use Symfony\Component\HttpKernel\Attribute\MapQueryString;
 use Symfony\Component\HttpKernel\Attribute\MapRequestPayload;
 use Symfony\Component\Routing\Attribute\Route;
@@ -39,6 +41,39 @@ final class MeterController extends AbstractController
         }
 
         return $this->json($records->list($input));
+    }
+
+    #[Route('/verification-deadlines/summary', methods: ['GET'])]
+    #[IsGranted('METER_VERIFICATION_DASHBOARD_VIEW')]
+    #[OA\Get(description: 'Количество приборов по коммуникациям, просроченные поверки, ближайшая поверка с объектом и коммуникацией, календарь на текущий и пять следующих месяцев. При указанном objectId сводка ограничена объектом и его помещениями.', summary: 'Сводка поверок счётчиков для дашборда')]
+    #[OA\Parameter(name: 'objectId', description: 'Объект', in: 'query', schema: new OA\Schema(type: 'integer', maximum: 2147483647, minimum: 1))]
+    #[OA\Response(response: 200, description: 'Сводка поверок', content: new OA\JsonContent(ref: '#/components/schemas/MeterVerificationDeadlineSummary'))]
+    #[OA\Response(ref: '#/components/responses/Unauthorized', response: 401)]
+    #[OA\Response(ref: '#/components/responses/Forbidden', response: 403)]
+    #[OA\Response(ref: '#/components/responses/ValidationError', response: 422)]
+    public function verificationDeadlineSummary(
+        MeterService $records,
+        #[MapQueryParameter(options: ['min_range' => 1, 'max_range' => 2147483647], validationFailedStatusCode: 422)]
+        ?int $objectId = null
+    ): JsonResponse
+    {
+        return $this->json($records->verificationDeadlineSummary($objectId));
+    }
+
+    #[Route('/verification-deadlines', methods: ['GET'])]
+    #[IsGranted('METER_VERIFICATION_DASHBOARD_VIEW')]
+    #[OA\Get(description: 'Список установленных приборов для администратора и технаря. По умолчанию отсортирован по дате следующей поверки. overdueOnly оставляет даты раньше сегодняшней.', summary: 'Сроки поверки счётчиков для дашборда')]
+    #[OA\Response(response: 200, description: 'Сроки поверки', content: new OA\JsonContent(ref: '#/components/schemas/MeterVerificationDeadlineList'))]
+    #[OA\Response(ref: '#/components/responses/Unauthorized', response: 401)]
+    #[OA\Response(ref: '#/components/responses/Forbidden', response: 403)]
+    #[OA\Response(ref: '#/components/responses/ValidationError', response: 422)]
+    public function verificationDeadlines(
+        #[MapQueryString(validationFailedStatusCode: 422)]
+        MeterVerificationDeadlineQuery $input,
+        MeterService $records
+    ): JsonResponse
+    {
+        return $this->json($records->verificationDeadlines($input));
     }
 
     #[Route('/{id}', requirements: ['id' => '\\d+'], methods: ['GET'])]

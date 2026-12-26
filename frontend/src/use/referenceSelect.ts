@@ -5,6 +5,8 @@ export function referenceCreationKind(endpoint: string): ReferenceCreationKind |
 
   if (/^\/api\/objects\/\d+\/unity-providers$/.test(path)) return 'object-provider';
 
+  if (path === '/api/unity-providers') return 'contractors';
+
   const kind = path?.replace('/api/', '');
 
   return [
@@ -12,9 +14,10 @@ export function referenceCreationKind(endpoint: string): ReferenceCreationKind |
     'land-lords',
     'renters',
     'unities',
-    'unity-providers',
+    'contractors',
     'ownerships',
     'contract-types',
+    'taxes',
   ].includes(kind ?? '')
     ? (kind as ReferenceCreationKind)
     : null;

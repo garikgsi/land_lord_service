@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import FormModal from './ui/FormModal.vue';
-import UnityProviderForm from './UnityProviderForm.vue';
+import ContractorForm from './ContractorForm.vue';
 import type { FormState } from '../types/components/FormState';
-import type { UnityProvider } from '../types/models/Unity';
+import type { Contractor } from '../types/models/Contractor';
 
-const emit = defineEmits<{ created: [record: UnityProvider]; close: [] }>();
+const emit = defineEmits<{ created: [record: Contractor]; close: [] }>();
 const form = ref<FormState | null>(null);
 const busy = computed(() => form.value?.saving ?? false);
 
@@ -21,7 +21,7 @@ function close() {
     :busy="busy"
     @close="close"
   >
-    <UnityProviderForm
+    <ContractorForm
       ref="form"
       modal
       @saved="emit('created', $event)"

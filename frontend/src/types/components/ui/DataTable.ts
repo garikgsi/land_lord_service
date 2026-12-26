@@ -25,6 +25,7 @@ export interface TableColumnOption {
 export interface TableColumn<T extends TableRecord> {
   key: Extract<keyof T, string> | 'actions';
   label: string;
+  hideHeaderLabel?: boolean;
   class?: string;
   value?: (row: T) => string | number;
   sortValue?: (row: T) => TableSortValue;
@@ -67,6 +68,7 @@ export interface DataTableProps<T extends TableRecord> {
   };
   caption: string;
   hideHeading?: boolean;
+  hideColumnPicker?: boolean;
   hidePagination?: boolean;
   mobileList?: boolean;
   mobileTitle?: (row: T) => string;

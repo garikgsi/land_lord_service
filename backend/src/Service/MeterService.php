@@ -7,12 +7,15 @@ namespace App\Service;
 use App\Dto\MeterInput;
 use App\Dto\MeterInstallationInput;
 use App\Dto\MeterListQuery;
+use App\Dto\MeterVerificationDeadlineQuery;
 use App\Entity\Meter;
 use App\Entity\ObjectMeter;
 use App\Entity\SpaceMeter;
 use App\Exception\InputException;
 use Doctrine\DBAL\LockMode;
+use Doctrine\DBAL\Types\Types;
 use Doctrine\ORM\EntityManagerInterface;
+use Doctrine\ORM\QueryBuilder;
 
 final readonly class MeterService
 {
@@ -32,7 +35,7 @@ final readonly class MeterService
         $installation = $this->installations->present($meter);
 
         return [...($meter->isDeleted() ? ['isDeleted' => true] : []),
-            'id' => $meter->getId(), 'name' => $meter->getUtility()->getName().' · '.($meter->getSerialNumber() ?? '#'.$meter->getId()),
+            'id' => $meter->getId(), 'name' => $this->name($meter),
             'utility' => $this->unities->present($meter->getUtility()),
             'model' => $meter->getModel(), 'comment' => $meter->getComment(),
             'createDate' => $meter->getCreateDate()->format('Y-m-d'), 'startRead' => $meter->getStartRead(),
@@ -45,14 +48,8 @@ final readonly class MeterService
 
     public function list(MeterListQuery $input, bool $paginate = true): array
     {
-        $query = $this->em->getRepository(Meter::class)->createQueryBuilder('m', showDeleted: $input->showDeleted)
-            ->join('m.utility', 'u')->addSelect('u')
-            ->leftJoin(ObjectMeter::class, 'om', 'WITH', 'om.meter = m')->leftJoin('om.object', 'o')
-            ->leftJoin(SpaceMeter::class, 'sm', 'WITH', 'sm.meter = m')->leftJoin('sm.space', 's')->leftJoin('s.object', 'so');
-
-        if (null !== $input->objectId) {
-            $query->andWhere('(o.id = :object AND o.isDeleted = false) OR (so.id = :object AND s.isDeleted = false AND so.isDeleted = false)')->setParameter('object', $input->objectId);
-        }
+        $query = $this->registryQuery($input->showDeleted);
+        $this->filterObject($query, $input->objectId);
 
         if (null !== $input->spaceId) {
             $query->andWhere('s.id = :space AND s.isDeleted = false')->setParameter('space', $input->spaceId);
@@ -67,7 +64,7 @@ final readonly class MeterService
         }
 
         if ('installed' === $input->state) {
-            $query->andWhere('(om.id IS NOT NULL AND o.isDeleted = false) OR (sm.id IS NOT NULL AND s.isDeleted = false AND so.isDeleted = false)');
+            $this->filterInstalled($query);
         } elseif ('uninstalled' === $input->state) {
             $query->andWhere('(om.id IS NULL OR o.isDeleted = true) AND (sm.id IS NULL OR s.isDeleted = true OR so.isDeleted = true)');
         }
@@ -92,6 +89,141 @@ final readonly class MeterService
         $items = $query->getQuery()->getResult();
 
         return ['items' => array_map($this->present(...), $items), 'total' => $total, 'page' => $input->page, 'pageSize' => $input->pageSize];
+    }
+
+    public function verificationDeadlines(MeterVerificationDeadlineQuery $input): array
+    {
+        $today = new \DateTimeImmutable('today');
+        $query = $this->verificationDeadlineQuery($input->objectId);
+
+        if ($input->overdueOnly) {
+            $query->andWhere('m.nextVerificationDate < :today')->setParameter('today', $today, Types::DATE_IMMUTABLE);
+        }
+
+        $total = (int) (clone $query)->select('COUNT(m.id)')->getQuery()->getSingleScalarResult();
+        ListSort::apply($query, $input->sort, [
+            'name' => "LOWER(CONCAT(u.name, ' ', COALESCE(m.serialNumber, '')))",
+            'objectName' => 'LOWER(COALESCE(o.name, so.name))',
+            'nextVerificationDate' => 'm.nextVerificationDate',
+        ]);
+        $rows = $query
+            ->addSelect('o.name AS objectName', 'so.name AS spaceObjectName', 's.name AS spaceName')
+            ->addOrderBy('m.id', 'DESC')
+            ->setFirstResult(($input->page - 1) * $input->pageSize)
+            ->setMaxResults($input->pageSize)
+            ->getQuery()->getResult();
+
+        $items = array_map(function (array $row) use ($today): array {
+            $meter = $row[0];
+
+            return [
+                'id' => $meter->getId(),
+                'name' => $this->name($meter),
+                'objectName' => $row['objectName'] ?? $row['spaceObjectName'],
+                'spaceName' => $row['spaceName'],
+                'verificationDate' => $meter->getVerificationDate()?->format('Y-m-d'),
+                ...$this->verifications->state($meter, $today),
+            ];
+        }, $rows);
+
+        return ['items' => $items, 'total' => $total, 'page' => $input->page, 'pageSize' => $input->pageSize];
+    }
+
+    public function verificationDeadlineSummary(?int $objectId): array
+    {
+        $today = new \DateTimeImmutable('today');
+        $query = $this->verificationDeadlineQuery($objectId)
+            ->setParameter('today', $today, Types::DATE_IMMUTABLE);
+        $utilities = (clone $query)
+            ->select(
+                'u.id AS id', 'u.name AS name', 'COUNT(m.id) AS installedCount',
+                'SUM(CASE WHEN m.nextVerificationDate < :today THEN 1 ELSE 0 END) AS overdueCount',
+            )
+            ->groupBy('u.id, u.name')
+            ->orderBy('u.name', 'ASC')
+            ->addOrderBy('u.id', 'ASC')
+            ->getQuery()->getArrayResult();
+        $next = (clone $query)
+            ->select('m.nextVerificationDate AS date', 'COALESCE(o.name, so.name) AS objectName', 'u.name AS utilityName')
+            ->andWhere('m.nextVerificationDate >= :today')
+            ->orderBy('m.nextVerificationDate', 'ASC')
+            ->addOrderBy('m.id', 'DESC')
+            ->setMaxResults(1)
+            ->getQuery()->getOneOrNullResult();
+
+        return [
+            'installed' => (int) array_sum(array_column($utilities, 'installedCount')),
+            'overdue' => (int) array_sum(array_column($utilities, 'overdueCount')),
+            'nextDate' => ($next['date'] ?? null)?->format('Y-m-d'),
+            'nextObjectName' => $next['objectName'] ?? null,
+            'nextUtilityName' => $next['utilityName'] ?? null,
+            'installedByUtility' => array_map(static fn (array $row): array => [
+                'id' => (int) $row['id'], 'name' => $row['name'], 'count' => (int) $row['installedCount'],
+            ], $utilities),
+            'months' => $this->verificationMonths($query, $today),
+        ];
+    }
+
+    /** @return list<array{month: string, count: int}> */
+    private function verificationMonths(QueryBuilder $query, \DateTimeImmutable $today): array
+    {
+        $start = $today->modify('first day of this month');
+        $end = $start->modify('+6 months');
+        $rows = $query
+            ->select('m.nextVerificationDate AS deadline', 'COUNT(m.id) AS meterCount')
+            ->andWhere('m.nextVerificationDate >= :today AND m.nextVerificationDate < :end')
+            ->setParameter('end', $end, Types::DATE_IMMUTABLE)
+            ->groupBy('m.nextVerificationDate')
+            ->getQuery()->getArrayResult();
+
+        $months = [];
+        for ($month = $start; $month < $end; $month = $month->modify('+1 month')) {
+            $months[$month->format('Y-m-d')] = 0;
+        }
+
+        foreach ($rows as $row) {
+            $months[$row['deadline']->format('Y-m-01')] += (int) $row['meterCount'];
+        }
+
+        return array_map(
+            static fn (string $month, int $count): array => ['month' => $month, 'count' => $count],
+            array_keys($months),
+            array_values($months),
+        );
+    }
+
+    private function verificationDeadlineQuery(?int $objectId): QueryBuilder
+    {
+        $query = $this->registryQuery();
+        $this->filterInstalled($query);
+        $this->filterObject($query, $objectId);
+
+        return $query;
+    }
+
+    private function registryQuery(bool $showDeleted = false): QueryBuilder
+    {
+        return $this->em->getRepository(Meter::class)->createQueryBuilder('m', showDeleted: $showDeleted)
+            ->join('m.utility', 'u')->addSelect('u')
+            ->leftJoin(ObjectMeter::class, 'om', 'WITH', 'om.meter = m')->leftJoin('om.object', 'o')
+            ->leftJoin(SpaceMeter::class, 'sm', 'WITH', 'sm.meter = m')->leftJoin('sm.space', 's')->leftJoin('s.object', 'so');
+    }
+
+    private function filterInstalled(QueryBuilder $query): void
+    {
+        $query->andWhere('(om.id IS NOT NULL AND o.isDeleted = false) OR (sm.id IS NOT NULL AND s.isDeleted = false AND so.isDeleted = false)');
+    }
+
+    private function filterObject(QueryBuilder $query, ?int $objectId): void
+    {
+        if (null !== $objectId) {
+            $query->andWhere('(o.id = :object AND o.isDeleted = false) OR (so.id = :object AND s.isDeleted = false AND so.isDeleted = false)')->setParameter('object', $objectId);
+        }
+    }
+
+    private function name(Meter $meter): string
+    {
+        return $meter->getUtility()->getName().' · '.($meter->getSerialNumber() ?? '#'.$meter->getId());
     }
 
     public function save(MeterInput $input, ?Meter $meter = null): Meter

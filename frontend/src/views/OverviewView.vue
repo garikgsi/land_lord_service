@@ -6,7 +6,9 @@ import { useAuthStore } from '../store/auth';
 import ContractAccruals from '../components/ContractAccruals.vue';
 import ContractInterventionsTable from '../components/ContractInterventionsTable.vue';
 import DashboardWidget from '../components/DashboardWidget.vue';
+import DashboardMeterVerifications from '../components/DashboardMeterVerifications.vue';
 import DashboardReportSummary from '../components/DashboardReportSummary.vue';
+import ObjectTaxes from '../components/ObjectTaxes.vue';
 import {
   IconBuildingEstate,
   IconCalendarMonth,
@@ -22,9 +24,17 @@ const canViewAccrualDashboard = computed(
     auth.isSuperAdmin ||
     (auth.user?.roles.some((role) => role === 'ROLE_ACCOUNTANT' || role === 'ROLE_DIRECTOR') ?? false),
 );
+const canViewMeterVerifications = computed(
+  () => auth.isAdmin || (auth.user?.roles.includes('ROLE_TECHNICIAN') ?? false),
+);
+const showPlaceholders = computed(
+  () => !auth.canViewLegalDashboard && !canViewMeterVerifications.value,
+);
 const debtFilters = ref('');
 const accrualFilters = ref('');
+const objectTaxFilters = ref('unpaidOrUnaccrued=1');
 const contractFilters = ref('');
+const meterVerificationFilters = ref('');
 const accrualReportTitle = 'Отчет по долгам';
 const accrualHiddenColumns = ['contract', 'objectName'] as const;
 const description = computed(() =>
@@ -124,8 +134,43 @@ const summaries = computed(() =>
     />
   </DashboardWidget>
 
+  <DashboardWidget
+    v-if="canViewAccrualDashboard"
+    name="object-tax-accruals"
+    title="Имущественные начисления"
+    description="Начисления, оплаты и задолженность по объектам."
+    class="mb-3"
+  >
+    <template #summary>
+      <DashboardReportSummary
+        name="object-tax-accruals"
+        :filters="objectTaxFilters"
+      />
+    </template>
+    <ObjectTaxes
+      dashboard
+      @summary-filters-change="objectTaxFilters = $event"
+    />
+  </DashboardWidget>
+
+  <DashboardWidget
+    v-if="canViewMeterVerifications"
+    name="meter-verifications"
+    title="Поверки счётчиков"
+    description="Сроки поверки приборов на объектах и в помещениях."
+    class="mb-3"
+  >
+    <template #summary>
+      <DashboardReportSummary
+        name="meter-verifications"
+        :filters="meterVerificationFilters"
+      />
+    </template>
+    <DashboardMeterVerifications @summary-filters-change="meterVerificationFilters = $event" />
+  </DashboardWidget>
+
   <div
-    v-if="!auth.canViewLegalDashboard"
+    v-if="showPlaceholders"
     class="summary-grid"
   >
     <RouterLink
@@ -156,7 +201,7 @@ const summaries = computed(() =>
   </div>
 
   <div
-    v-if="!auth.canViewLegalDashboard"
+    v-if="showPlaceholders"
     class="overview-grid"
   >
     <section class="card overview-properties">

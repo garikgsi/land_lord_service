@@ -11,6 +11,7 @@ import {
   normalizeAccrualDecimal,
 } from '../use/accrualDiscount';
 import { addDecimal, compareDecimal } from '../use/decimal';
+import { formatMoney } from '../use/moneyFormat';
 import type {
   ContractAccrualModalState,
   ContractAccrualRequest,
@@ -48,11 +49,7 @@ const deletionSummary = computed(() => {
     '0',
   );
 
-  return count + ' ' + paymentWord + ' на общую сумму ' + formatAmount(total) + ' руб.';
-});
-const number = new Intl.NumberFormat('ru-RU', {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 20,
+  return count + ' ' + paymentWord + ' на общую сумму ' + formatMoney(total) + ' руб.';
 });
 const titles = {
   payment: 'Внести оплату',
@@ -91,12 +88,12 @@ const confirmation = computed(
     confirmingDiscount.value,
 );
 const decreasedBy = computed(() =>
-  amountValid.value ? formatAmount(discountAmount(baseAmount, amount.value)) : '',
+  amountValid.value ? formatMoney(discountAmount(baseAmount, amount.value)) : '',
 );
 const percentLabel = computed(() => normalizeAccrualDecimal(percent.value).replace('.', ','));
 const percentError = computed(() => (percentValid.value ? '' : 'Введите процент от 0 до 100.'));
 const amountError = computed(() =>
-  amountValid.value ? '' : 'Введите сумму от 0 до ' + formatAmount(baseAmount) + ' руб.',
+  amountValid.value ? '' : 'Введите сумму от 0 до ' + formatMoney(baseAmount) + ' руб.',
 );
 const paymentAmountError = computed(() =>
   paymentAmountValid.value || !paymentAmount.value ? '' : 'Введите положительную сумму оплаты.',
@@ -112,10 +109,6 @@ const submitClass = computed(() => {
 
   return 'btn-danger';
 });
-
-function formatAmount(value: string): string {
-  return number.format(normalizeAccrualDecimal(value) as `${number}`);
-}
 
 function updatePercent(value: string) {
   percent.value = value;
@@ -254,7 +247,7 @@ function submit() {
           <strong>
             {{ period }}
           </strong>
-          на сумму {{ formatAmount(action.row.fullAccrual.amount) }} руб.
+          на сумму {{ formatMoney(action.row.fullAccrual.amount) }} руб.
           <template v-if="!draft">
             Возможно образование задолженности.
           </template>
@@ -283,7 +276,7 @@ function submit() {
             <strong>
               {{ period }}
             </strong>
-            на сумму {{ formatAmount(selectedPayment.amount) }} руб. будет аннулирована, возможно
+            на сумму {{ formatMoney(selectedPayment.amount) }} руб. будет аннулирована, возможно
             образование задолженности. Вы уверены, что хотите продолжить?
           </p>
         </template>

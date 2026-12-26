@@ -2,6 +2,7 @@
 import CardTabLabel from '../components/ui/CardTabLabel.vue';
 import ReportNotice from '../components/ui/ReportNotice.vue';
 import { showNotice } from '../use/notice';
+import ObjectTaxes from '../components/ObjectTaxes.vue';
 import ObjectEgrnFiles from '../components/ObjectEgrnFiles.vue';
 import FormBackButton from '../components/ui/FormBackButton.vue';
 import useCreateNavigation from '../use/createNavigation';
@@ -36,7 +37,7 @@ const { api, errorText } = useApi();
 const validation = useRentalObjectValidation();
 const objects = computed(() => props.kind === 'objects');
 const creating = computed(() => !route.params.id);
-const tabOrder: RentalObjectTab[] = ['main', 'spaces', 'utilities', 'egrn'];
+const tabOrder: RentalObjectTab[] = ['main', 'spaces', 'utilities', 'expenses', 'egrn'];
 const activeTab = computed<RentalObjectTab>(
   () =>
     (['meters', 'providers'].includes(String(route.query.tab))
@@ -44,6 +45,9 @@ const activeTab = computed<RentalObjectTab>(
       : tabOrder.find((tab) => tab === route.query.tab)) ?? 'main',
 );
 const mainTabButton = ref<HTMLButtonElement | null>(null);
+const expensesTabButton = ref<HTMLButtonElement | null>(null);
+const expensesActive = computed(() => activeTab.value === 'expenses');
+const expensesTabIndex = computed(() => expensesActive.value ? 0 : -1);
 const egrnTabButton = ref<HTMLButtonElement | null>(null);
 const egrnActive = computed(() => activeTab.value === 'egrn');
 const egrnTabIndex = computed(() => egrnActive.value ? 0 : -1);
@@ -148,7 +152,9 @@ async function tabKeydown(event: KeyboardEvent) {
 
   await selectTab(tabOrder[index]);
   await nextTick();
-  [mainTabButton.value, spacesTabButton.value, metersTabButton.value, egrnTabButton.value][index]?.focus();
+  const buttons = [mainTabButton, spacesTabButton, metersTabButton, expensesTabButton, egrnTabButton];
+
+  buttons[index]?.value?.focus();
 }
 
 function clearServerErrors() {
@@ -369,6 +375,23 @@ onBeforeUnmount(() => controller?.abort());
           />
         </button>
         <button
+          id="object-tax-accruals-tab"
+          ref="expensesTabButton"
+          type="button"
+          class="nav-link"
+          :class="{ active: expensesActive }"
+          role="tab"
+          :aria-selected="expensesActive"
+          aria-controls="object-tax-accruals-panel"
+          :tabindex="expensesTabIndex"
+          @click="selectTab('expenses')"
+        >
+          <CardTabLabel
+            icon="expenses"
+            label="Имущество"
+          />
+        </button>
+        <button
           id="object-egrn-tab"
           ref="egrnTabButton"
           type="button"
@@ -515,6 +538,18 @@ onBeforeUnmount(() => controller?.abort());
             @updated="meterSettingsUpdated"
           />
         </template>
+      </div>
+      <div
+        v-if="rentalObjectRecord && expensesActive"
+        id="object-tax-accruals-panel"
+        class="tab-pane active"
+        role="tabpanel"
+        aria-labelledby="object-tax-accruals-tab"
+      >
+        <ObjectTaxes
+          :key="rentalObjectRecord.id"
+          :object-id="rentalObjectRecord.id"
+        />
       </div>
       <div
         v-if="rentalObjectRecord && egrnActive"

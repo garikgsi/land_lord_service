@@ -3,6 +3,7 @@ import ReportNotice from '../components/ui/ReportNotice.vue';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import useApexChartView from '../use/apexChartView';
 import useApi from '../use/api';
+import { formatRubles } from '../use/moneyFormat';
 import type { RentalObjectOverviewProps } from '../types/components/RentalObjectOverview';
 import type { RentalObjectFinancePeriod } from '../types/api/RentalObjectFinances';
 import type { ApexGroupedBarOptions } from '../types/use/ApexChart';
@@ -15,7 +16,6 @@ const error = ref('');
 let controller: AbortController | undefined;
 
 const month = new Intl.DateTimeFormat('ru-RU', { month: 'long', timeZone: 'UTC' });
-const currency = new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB' });
 const axisAmount = new Intl.NumberFormat('ru-RU', { notation: 'compact', maximumFractionDigits: 1 });
 const labels = computed(() => periods.value.map(({ periodMonth }) =>
   month.format(new Date(periodMonth)) + ' ' + periodMonth.slice(0, 4),
@@ -42,7 +42,7 @@ const options = computed<ApexGroupedBarOptions>(() => ({
   grid: { borderColor: 'var(--tblr-border-color)' },
   stroke: { width: 0 },
   dataLabels: { enabled: false },
-  xaxis: { categories: labels.value, labels: { rotate: -55, rotateAlways: true, hideOverlappingLabels: false, trim: false } },
+  xaxis: { categories: labels.value, labels: { rotate: -90, rotateAlways: true, hideOverlappingLabels: false, trim: false } },
   yaxis: { min: 0, labels: { formatter: (value) => axisAmount.format(value) + ' ₽' } },
   legend: { position: 'bottom', horizontalAlign: 'left' },
   tooltip: {
@@ -53,7 +53,7 @@ const options = computed<ApexGroupedBarOptions>(() => ({
         const period = periods.value[dataPointIndex];
         const exact = seriesIndex === 0 ? period?.accrued : period?.paid;
 
-        return currency.format(exact ?? value);
+        return formatRubles(exact ?? value);
       },
     },
   },
@@ -118,12 +118,10 @@ defineExpose({ reload });
       action-title="Повторить загрузку данных о финансах объекта"
       @action="initialize"
     />
-    <div class="object-finance-chart-scroll">
-      <div
-        ref="element"
-        class="object-finance-chart"
-      >
-      </div>
+    <div
+      ref="element"
+      class="object-finance-chart"
+    >
     </div>
   </section>
 </template>
@@ -132,12 +130,13 @@ defineExpose({ reload });
 .rental-object-finances {
   min-width: 0;
 }
-.object-finance-chart-scroll {
-  overflow-x: auto;
-  overflow-y: hidden;
-}
 .object-finance-chart {
-  min-width: 39rem;
   min-height: 290px;
+}
+
+@media (max-width: 359px) {
+  .object-finance-chart :deep(.apexcharts-xaxis-label) {
+    font-size: 9px;
+  }
 }
 </style>
