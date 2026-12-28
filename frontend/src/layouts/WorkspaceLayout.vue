@@ -363,20 +363,23 @@ onBeforeUnmount(() => {
           </span>
           <Badge
             v-if="section.hasUnread"
-            class="ms-auto"
+            class="workspace-counter ms-auto"
             color="red"
             pill
             size="small"
           >
             {{ notifications.countLabel }}
           </Badge>
-          <span
+          <Badge
             v-else-if="section.hasCalendarTasks"
-            class="badge rounded-pill bg-red text-red-fg ms-auto"
+            class="workspace-counter ms-auto"
+            color="red"
+            pill
+            size="small"
             aria-hidden="true"
           >
             {{ calendarTasks.pendingCount }}
-          </span>
+          </Badge>
         </RouterLink>
         <details
           class="workspace-nav-group"
@@ -555,17 +558,20 @@ onBeforeUnmount(() => {
               stroke="1.7"
               aria-hidden="true"
             />
-            <span
+            <Badge
               v-if="calendarTasks.pendingCount"
-              class="badge bg-red text-red-fg badge-notification"
+              class="workspace-counter badge-notification"
+              color="red"
+              pill
+              size="small"
               aria-hidden="true"
             >
               {{ calendarTasks.pendingCount }}
-            </span>
+            </Badge>
           </RouterLink>
           <RouterLink
             to="/notifications"
-            class="btn btn-icon notification-bell"
+            class="btn btn-icon position-relative flex-shrink-0"
             :aria-label="notifications.accessibleLabel"
             title="Уведомления"
           >
@@ -575,6 +581,7 @@ onBeforeUnmount(() => {
             />
             <Badge
               v-if="notifications.unreadCount"
+              class="workspace-counter badge-notification"
               aria-hidden="true"
               color="red"
               pill
@@ -688,3 +695,10 @@ onBeforeUnmount(() => {
     </div>
   </div>
 </template>
+
+<style scoped>
+.workspace-counter {
+  min-inline-size: 1.25rem;
+  font-variant-numeric: tabular-nums;
+}
+</style>

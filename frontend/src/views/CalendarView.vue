@@ -509,13 +509,19 @@ const calendarOptions: CalendarOptions = {
       Календарь
     </h1>
   </div>
-  <p
+  <div
     v-if="overdueCount"
-    class="bg-red text-red-fg fw-bold rounded p-3 mb-3"
+    class="alert alert-danger"
     role="status"
   >
-    У вас {{ overdueCount }} неисполненных задач за прошлые месяцы!
-  </p>
+    <IconAlertCircle
+      class="alert-icon"
+      aria-hidden="true"
+    />
+    <div class="alert-heading mb-0">
+      У вас {{ overdueCount }} неисполненных задач за прошлые месяцы!
+    </div>
+  </div>
   <ReportNotice
     v-if="scopeError || error"
     :message="scopeError || error"
@@ -707,7 +713,7 @@ const calendarOptions: CalendarOptions = {
     <div class="modal-body">
       <div
         v-if="isOverdue(selected)"
-        class="alert alert-minor alert-danger"
+        class="alert alert-danger"
         role="status"
       >
         <IconAlertCircle

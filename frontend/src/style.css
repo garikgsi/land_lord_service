@@ -1371,15 +1371,6 @@ a:focus-visible {
   }
 }
 
-.notification-bell {
-  position: relative;
-  flex-shrink: 0;
-}
-.notification-bell .project-badge {
-  position: absolute;
-  top: -0.25rem;
-  right: -0.3rem;
-}
 .notification-message {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
