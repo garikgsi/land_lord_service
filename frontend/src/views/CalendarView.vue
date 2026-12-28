@@ -3,7 +3,7 @@ import { RouterLink, useRoute } from 'vue-router';
 import { formatDate, formatDateTime } from '../use/dateFormat';
 import ReportNotice from '../components/ui/ReportNotice.vue';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { IconCheck, IconPlus } from '@tabler/icons-vue';
+import { IconAlertCircle, IconCheck, IconPlus } from '@tabler/icons-vue';
 import FullCalendar, {
   type CalendarOptions,
   type EventSourceFuncInfo,
@@ -92,6 +92,12 @@ const linkedEventId = computed(() => {
 });
 let requestedEventId = linkedEventId.value;
 const calendarTasks = useCalendarTasksStore();
+const moscowCalendarDate = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'Europe/Moscow',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
 const overdueMenu = ref<HTMLDetailsElement | null>(null);
 const overdueCount = computed(() => calendarTasks.overdueTasks.length);
 const overdueLinks = computed(() => calendarTasks.overdueTasks.map((task) => ({
@@ -112,6 +118,21 @@ const employees = ref<CalendarEmployee[]>([]);
 const employeesLoading = ref(false);
 const employeesError = ref('');
 const statusColor = computed(() => selected.value?.status === 'submitted-late' ? 'orange' : 'green');
+const overdueAlertTitle = computed(() =>
+  selected.value?.responsible ? 'Ваше поручение ещё не выполнено!' : 'Задача не выполнена в срок!',
+);
+const assignmentDetails = computed(() => {
+  const item = selected.value;
+
+  if (!item) return '';
+
+  const [date, time] = formatDateTime(item.createdAt, 'Europe/Moscow').split(' ');
+  const createdAt = time ? date + ' в ' + time.slice(0, 5) : '';
+
+  if (item.createdByName) return ['Задачу поставил', item.createdByName, createdAt].filter(Boolean).join(' ');
+
+  return createdAt ? 'Задача поставлена ' + createdAt : '';
+});
 const error = ref('');
 const actionError = ref('');
 const saving = ref(false);
@@ -180,6 +201,10 @@ async function loadScopes() {
   }
 }
 
+function isOverdue(item: CalendarEvent, today = moscowCalendarDate.format(new Date())): boolean {
+  return item.start.slice(0, 10) < today && !isCalendarEventCompleted(item.status);
+}
+
 async function events(info: EventSourceFuncInfo): Promise<EventInput[]> {
   controller?.abort();
   const scope = activeScope.value;
@@ -227,18 +252,28 @@ async function events(info: EventSourceFuncInfo): Promise<EventInput[]> {
       eventsPerDay.set(item.start, (eventsPerDay.get(item.start) ?? 0) + 1);
     }
 
+    const today = moscowCalendarDate.format(new Date());
+
     return visibleItems.map((item) => {
       const label = item.calendarLabel ?? { text: item.summary ?? item.title };
       const color = item.personalEventId && item.color ? entityColor(item.color) : categories[item.category].color;
+
+      const overdue = isOverdue(item, today);
 
       return {
         id: item.id,
         title: [label.text, label.communication, label.objectName].filter(Boolean).join(' '),
         start: item.start,
         allDay: item.allDay,
+        className: overdue ? 'calendar-event-overdue' : undefined,
         color,
         contrastColor: colorStyle(color).color,
-        extendedProps: { item, label, spacious: eventsPerDay.get(item.start) === 1 },
+        extendedProps: {
+          item,
+          label,
+          spacious: eventsPerDay.get(item.start) === 1,
+          overdue,
+        },
       };
     });
   } catch (e) {
@@ -634,6 +669,9 @@ const calendarOptions: CalendarOptions = {
         >
           <span class="visually-hidden">
             {{ eventCategoryLabel(event.extendedProps.item) }}.
+            <template v-if="event.extendedProps.overdue">
+              Просрочено.
+            </template>
           </span>
           <span class="calendar-event-title">
             <template v-if="event.extendedProps.label.communication">
@@ -668,13 +706,32 @@ const calendarOptions: CalendarOptions = {
   >
     <div class="modal-body">
       <div
-        v-if="statusLabel(selected)"
+        v-if="isOverdue(selected)"
+        class="alert alert-minor alert-danger"
+        role="status"
+      >
+        <IconAlertCircle
+          class="alert-icon"
+          aria-hidden="true"
+        />
+        <div
+          class="alert-heading"
+          :class="{ 'mb-0': !assignmentDetails }"
+        >
+          {{ overdueAlertTitle }}
+        </div>
+        <div
+          v-if="assignmentDetails"
+          class="alert-description"
+        >
+          {{ assignmentDetails }}
+        </div>
+      </div>
+      <div
+        v-else-if="statusLabel(selected)"
         class="d-flex flex-wrap align-items-center gap-2 mb-3"
       >
-        <Badge
-          v-if="statusLabel(selected)"
-          :color="statusColor"
-        >
+        <Badge :color="statusColor">
           {{ statusLabel(selected) }}
         </Badge>
         <span
@@ -923,6 +980,10 @@ const calendarOptions: CalendarOptions = {
   min-width: 0;
   padding: 0.25rem;
   white-space: normal;
+}
+
+.calendar-surface :deep(.calendar-event-overdue) {
+  border: 3px solid var(--tblr-danger);
 }
 
 .calendar-event-title {

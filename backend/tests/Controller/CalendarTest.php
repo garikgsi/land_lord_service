@@ -308,8 +308,11 @@ final class CalendarTest extends WebTestCase
         }
 
         [$employee, $owner] = $this->session(['ROLE_LAWYER']);
-        [, $director] = $this->session(['ROLE_DIRECTOR']);
+        [$creator, $director] = $this->session(['ROLE_DIRECTOR']);
         [, $otherDirector] = $this->session(['ROLE_DIRECTOR']);
+        $creator->setFirstName('Иван');
+        $creator->setLastName('Иванов');
+        $this->em->flush();
         $input = ['title' => 'Встреча', 'date' => '2027-01-15', 'description' => 'Подготовить документы', 'color' => '#B6DFE3', 'responsibleId' => $employee->getId()];
         $url = '/api/calendar/personal/events';
         $range = '?start=2027-01-15&end=2027-01-16';
@@ -317,9 +320,24 @@ final class CalendarTest extends WebTestCase
         self::assertSame('#b6dfe3', $event['color']);
         self::assertSame($input['description'], $event['description']);
         self::assertSame($employee->getId(), $event['responsible']['id']);
+        self::assertArrayNotHasKey('createdByName', $event);
         self::assertFalse($event['canEdit']);
+        $created = $db->fetchAssociative(
+            "SELECT jsonb_exists(to_jsonb(e), 'created_at') AS has_created_at, to_jsonb(e)->>'created_at' AS created_at
+             FROM personal_calendar_events e WHERE e.id = ?",
+            [$event['personalEventId']],
+        );
+        if ($created['has_created_at']) {
+            self::assertNotEmpty($created['created_at']);
+            self::assertSame($created['created_at'], $event['createdAt']);
+        } else {
+            self::assertArrayNotHasKey('createdAt', $event);
+        }
         self::assertSame([$event], $this->call('GET', $url.$range, $director)['items']);
-        self::assertSame([array_replace($event, ['canEdit' => true])], $this->call('GET', $url.$range, $owner)['items']);
+        $assignedEvents = $this->call('GET', $url.$range, $owner)['items'];
+        self::assertSame('Иванов Иван', $assignedEvents[0]['createdByName']);
+        unset($assignedEvents[0]['createdByName']);
+        self::assertSame([array_replace($event, ['canEdit' => true])], $assignedEvents);
         self::assertSame([], $this->call('GET', $url.$range, $otherDirector)['items']);
 
         $item = $url.'/'.$event['personalEventId'];
@@ -328,6 +346,7 @@ final class CalendarTest extends WebTestCase
         $result = $this->call('PUT', $item, $owner, $edit);
         self::assertSame($event['color'], $result['color']);
         self::assertSame($event['description'], $result['description']);
+        self::assertSame($event['createdAt'] ?? null, $result['createdAt'] ?? null);
         self::assertSame(null, $this->call('PUT', $item, $owner, [...$edit, 'color' => '', 'description' => ''])['color']);
     }
 
@@ -390,6 +409,7 @@ final class CalendarTest extends WebTestCase
         self::assertSame('pending', $event['status']);
         self::assertTrue($event['canComplete']);
         self::assertNull($event['responsible']);
+        self::assertArrayNotHasKey('createdByName', $event);
 
         $range = '?start=2027-01-16&end=2027-01-17';
         self::assertSame([$event], $this->call('GET', $url.$range, $token)['items']);

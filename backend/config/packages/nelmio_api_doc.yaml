@@ -2253,6 +2253,13 @@ nelmio_api_doc:
               description: Может ли текущий пользователь отметить поручение выполненным
             responsible:
               $ref: '#/components/schemas/CalendarEmployee'
+            createdByName:
+              type: string
+              description: Фамилия и имя постановщика поручения, доступные исполнителю при наличии имени или фамилии
+            createdAt:
+              type: string
+              format: date-time
+              description: Время создания личного события или поручения, если оно было зафиксировано
             roleEventId:
               type: integer
               description: ID события ролевого календаря

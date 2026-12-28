@@ -74,13 +74,16 @@ final readonly class PersonalCalendarService
             ->addOrderBy('e.id', 'ASC')
             ->getQuery()->getResult();
         $withCompletion = $this->hasCompletionStorage();
-        $completions = $withCompletion ? $this->completions(array_map(static fn (CalendarEvent $event): int => $event->getId(), $events)) : [];
+        $eventIds = array_map(static fn (CalendarEvent $event): int => $event->getId(), $events);
+        $completions = $withCompletion ? $this->completions($eventIds) : [];
+        $creationTimes = $this->creationTimes($eventIds);
 
         return array_map(fn (CalendarEvent $event): PersonalCalendarEventView => $this->view(
             $event,
             $user,
             $withCompletion,
             $completions[$event->getId()] ?? null,
+            $creationTimes,
         ), $events);
     }
 
@@ -243,6 +246,23 @@ final readonly class PersonalCalendarService
         ], $rows);
     }
 
+    /** @param list<int> $eventIds
+     *
+     * @return array<int, string|null>
+     */
+    private function creationTimes(array $eventIds): array
+    {
+        if ([] === $eventIds) {
+            return [];
+        }
+
+        return $this->db->fetchAllKeyValue(
+            "SELECT e.id, to_jsonb(e)->>'created_at' FROM personal_calendar_events e WHERE e.id IN (?)",
+            [$eventIds],
+            [ArrayParameterType::INTEGER],
+        );
+    }
+
     private function normalizeColor(?string $color): ?string
     {
         return null === $color || '' === $color ? null : strtolower($color);
@@ -255,10 +275,22 @@ final readonly class PersonalCalendarService
 
     /**
      * @param array{userId: int, userName: string, completedAt: string}|null $completion
+     * @param array<int, string|null>|null                                   $creationTimes
      */
-    private function view(CalendarEvent $event, User $actor, bool $withCompletion, ?array $completion = null): PersonalCalendarEventView
+    private function view(
+        CalendarEvent $event,
+        User $actor,
+        bool $withCompletion,
+        ?array $completion = null,
+        ?array $creationTimes = null
+    ): PersonalCalendarEventView
     {
         $owner = $event->getUser();
+        $isOwner = $owner->getId() === $actor->getId();
+        $creator = $event->getCreatedBy();
+        $assigned = null !== $creator && $creator->getId() !== $owner->getId();
+        $creatorName = $assigned && $isOwner ? trim($creator->getLastName().' '.$creator->getFirstName()) : '';
+        $creationTimes ??= $this->creationTimes([$event->getId()]);
 
         return new PersonalCalendarEventView(
             $event->getId(),
@@ -266,18 +298,13 @@ final readonly class PersonalCalendarService
             $event->getDescription(),
             $event->getColor(),
             $event->getEventDate()->format('Y-m-d'),
-            $owner->getId() === $actor->getId(),
-            $this->isAssigned($event) ? ['id' => $owner->getId(), 'name' => $this->name($owner)] : null,
+            $isOwner,
+            $assigned ? ['id' => $owner->getId(), 'name' => $this->name($owner)] : null,
             $withCompletion,
             $completion,
+            createdByName: '' === $creatorName ? null : $creatorName,
+            createdAt: $creationTimes[$event->getId()] ?? null,
         );
-    }
-
-    private function isAssigned(CalendarEvent $event): bool
-    {
-        $creator = $event->getCreatedBy();
-
-        return null !== $creator && $creator->getId() !== $event->getUser()->getId();
     }
 
     /** @param array{id: int|string, title: string, event_date: string} $row */

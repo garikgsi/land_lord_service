@@ -76,6 +76,8 @@ export interface CalendarEvent {
   canEdit?: boolean;
   canComplete?: boolean;
   responsible?: CalendarEmployee | null;
+  createdByName?: string;
+  createdAt?: string;
   completion?: CalendarCompletion | null;
   status?: 'pending' | 'completed' | 'submitted' | 'submitted-late';
 }

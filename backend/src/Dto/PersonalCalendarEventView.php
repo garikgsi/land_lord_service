@@ -20,6 +20,8 @@ final readonly class PersonalCalendarEventView implements \JsonSerializable
         private ?array $responsible = null,
         private bool $canComplete = false,
         private ?array $completion = null,
+        private ?string $createdByName = null,
+        private ?string $createdAt = null,
     ) {
     }
 
@@ -39,6 +41,12 @@ final readonly class PersonalCalendarEventView implements \JsonSerializable
             'canEdit' => $this->canEdit,
             'responsible' => $this->responsible,
         ];
+        if (null !== $this->createdByName) {
+            $event['createdByName'] = $this->createdByName;
+        }
+        if (null !== $this->createdAt) {
+            $event['createdAt'] = $this->createdAt;
+        }
         if ($this->canComplete || null !== $this->completion || null !== $this->responsible) {
             $event['status'] = null === $this->completion ? 'pending' : 'completed';
             $event['canComplete'] = $this->canComplete && null === $this->completion;
