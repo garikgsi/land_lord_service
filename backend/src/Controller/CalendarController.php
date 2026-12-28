@@ -9,6 +9,7 @@ use App\Dto\ContractCalendarQuery;
 use App\Dto\PersonalCalendarEventInput;
 use App\Dto\PersonalCalendarEventView;
 use App\Entity\User;
+use App\Service\CalendarTaskSummaryService;
 use App\Service\PersonalCalendarService;
 use App\Service\RoleCalendarService;
 use OpenApi\Attributes as OA;
@@ -23,6 +24,20 @@ use Symfony\Component\Security\Http\Attribute\CurrentUser;
 #[OA\Tag(name: 'Календарь')]
 final class CalendarController extends AbstractController
 {
+    #[Route('/tasks', methods: ['GET'])]
+    #[OA\Get(description: 'Считает доступные ролевые и личные задачи со сроком по текущую дату включительно. Границы дня и месяца определяются по Москве.', summary: 'Счётчик невыполненных задач и задачи прошлых месяцев')]
+    #[OA\Response(response: 200, description: 'Количество и просроченные задачи в порядке возрастания дедлайна', content: new OA\JsonContent(ref: '#/components/schemas/CalendarTaskSummary'))]
+    #[OA\Response(response: 401, description: 'Требуется авторизация')]
+    #[OA\Response(response: 503, description: 'Хранилище календаря недоступно')]
+    public function tasks(
+        #[CurrentUser]
+        User $user,
+        CalendarTaskSummaryService $tasks
+    ): JsonResponse
+    {
+        return $this->json($tasks->summarize($user));
+    }
+
     #[Route('/scopes', methods: ['GET'])]
     #[OA\Get(summary: 'Доступные календари')]
     #[OA\Response(response: 200, description: 'Ролевые календари и собственный личный календарь', content: new OA\JsonContent(ref: '#/components/schemas/CalendarScopes'))]
@@ -57,7 +72,7 @@ final class CalendarController extends AbstractController
     }
 
     #[Route('/{scope}/events', requirements: ['scope' => 'all|lawyer|technician|accountant|personal'], methods: ['GET'])]
-    #[OA\Get(description: 'Связанная операция может автоматически закрыть одну задачу после успешного сохранения.', summary: 'События выбранного календаря')]
+    #[OA\Get(description: 'Связанная операция может автоматически закрыть одну задачу после успешного сохранения. Календарь бухгалтера включает создание и оплату имущественных начислений и доступен также директору.', summary: 'События выбранного календаря')]
     #[OA\Response(response: 200, description: 'События', content: new OA\JsonContent(ref: '#/components/schemas/ContractCalendar'))]
     #[OA\Response(response: 403, description: 'Ролевой календарь недоступен')]
     public function events(

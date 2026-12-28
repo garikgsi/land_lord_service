@@ -631,7 +631,12 @@ final class ContractSigningAccrualTest extends WebTestCase
         self::assertResponseIsSuccessful();
         self::assertSame([], $missing['items']);
 
+        $december = $this->call('GET', $contract.'?periodMonth=2026-12-01&accrualType=rent')['items'][0];
+        self::assertSame('2027-02-15', $december['paymentDueDate']);
         $path = '/api/accruals?allPeriods=1&objectId='.$body['objectId'];
+        $beforeDeadline = $this->call('GET', $path.'&unpaidOnly=0', token: $director);
+        self::assertSame('90.52', $beforeDeadline['totals']['remaining']);
+        $this->clock->modify('2027-02-15 00:00:00 +03:00');
         $first = $this->call('GET', $path.'&unpaidOnly=0&page=1', token: $director);
         $second = $this->call('GET', $path.'&unpaidOnly=0&page=2', token: $director);
         self::assertCount(20, $first['items']);
@@ -712,7 +717,7 @@ final class ContractSigningAccrualTest extends WebTestCase
             self::assertEqualsCanonicalizing(['8.00', '100.01'], $paymentByDate[46428]);
             self::assertStringContainsString('formatCode="dd.mm.yyyy"', $zip->getFromName('xl/styles.xml'));
 
-            foreach (['A' => '1090.17', 'B' => '120.06', 'D' => '970.11'] as $column => $total) {
+            foreach (['A' => '1090.17', 'B' => '120.06', 'D' => '170.03'] as $column => $total) {
                 $sum = '0';
                 foreach ($xml->query(sprintf('//s:row[@r > 1]/s:c[starts-with(@r, "%s") and @t="n"]/s:v', $column)) as $cell) {
                     $sum = bcadd($sum, $cell->textContent, 2);

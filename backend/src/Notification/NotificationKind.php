@@ -11,6 +11,7 @@ enum NotificationKind: int
     case MeterReading = 3;
     case SupplierContractExpiry = 4;
     case UnsignedContract = 5;
+    case ObjectTaxPayment = -1;
 
     /** @return list<string> */
     public static function codes(): array
@@ -29,6 +30,7 @@ enum NotificationKind: int
             self::MeterReading => 'meter.reading',
             self::SupplierContractExpiry => 'supplier_contract.expiry',
             self::UnsignedContract => 'contract.unsigned',
+            self::ObjectTaxPayment => 'object_tax.payment',
         };
     }
 }

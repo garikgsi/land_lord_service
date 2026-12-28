@@ -1,7 +1,7 @@
 doctrine:
   dbal:
-    # Snapshots and DBAL-managed user preferences are maintained by explicit migrations.
-    schema_filter: ~^(?!.*_history$|user_preferences$|push_devices$|push_receipts$)~
+    # Snapshots and DBAL-managed tables are maintained by explicit migrations.
+    schema_filter: ~^(?!.*_history$|(?:public\.)?(?:user_preferences|push_devices|push_receipts|notification_channel_schedules|user_notification_channel_schedules|production_calendar_years)$)~
     types:
       decimal: App\Doctrine\UnboundedNumericType
     url: '%env(resolve:DATABASE_URL)%'

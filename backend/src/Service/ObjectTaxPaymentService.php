@@ -4,12 +4,15 @@ declare(strict_types=1);
 
 namespace App\Service;
 
+use App\Calendar\CalendarScope;
 use App\Dto\ObjectTaxBalance;
 use App\Dto\ObjectTaxPaymentInput;
 use App\Entity\ObjectTaxAccrual;
 use App\Entity\ObjectTaxPayment;
 use App\Entity\User;
 use App\Exception\InputException;
+use App\Notification\NotificationKind;
+use Doctrine\DBAL\LockMode;
 use Doctrine\ORM\EntityManagerInterface;
 use Psr\Clock\ClockInterface;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
@@ -19,6 +22,7 @@ final readonly class ObjectTaxPaymentService
     public function __construct(
         private EntityManagerInterface $em,
         private ClockInterface $clock,
+        private RoleCalendarService $calendar,
     ) {
     }
 
@@ -51,11 +55,24 @@ final readonly class ObjectTaxPaymentService
 
     public function create(ObjectTaxAccrual $accrual, ObjectTaxPaymentInput $input, User $actor): ObjectTaxPayment
     {
-        $payment = $this->prepare($accrual, $input, $actor);
-        $this->em->persist($payment);
-        $this->em->flush();
+        return $this->em->wrapInTransaction(function () use ($accrual, $input, $actor): ObjectTaxPayment {
+            $this->em->lock($accrual, LockMode::PESSIMISTIC_WRITE);
+            $payment = $this->prepare($accrual, $input, $actor);
+            $this->em->persist($payment);
+            $this->em->flush();
 
-        return $payment;
+            $this->calendar->completeForChange(
+                CalendarScope::Accountant,
+                NotificationKind::ObjectTaxPayment->code(),
+                'object-tax-accrual',
+                $accrual->id,
+                $actor,
+                $accrual->paymentDueDate,
+                fn (): bool => !$this->hasOutstandingBalance($accrual, $this->today()),
+            );
+
+            return $payment;
+        });
     }
 
     public function delete(ObjectTaxAccrual $accrual, int $paymentId): void
@@ -81,6 +98,13 @@ final readonly class ObjectTaxPaymentService
         }
 
         return new ObjectTaxPayment($accrual, $date, $input->paymentSum, $actor, $this->clock->now());
+    }
+
+    public function hasOutstandingBalance(ObjectTaxAccrual $accrual, \DateTimeImmutable $today): bool
+    {
+        $payments = $this->byAccrual([$accrual])[$accrual->id] ?? [];
+
+        return '0.00' !== $this->balance($accrual, $payments, $today)->outstandingAmount;
     }
 
     /** @param list<ObjectTaxPayment> $payments */

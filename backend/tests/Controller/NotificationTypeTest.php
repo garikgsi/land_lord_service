@@ -65,10 +65,17 @@ final class NotificationTypeTest extends WebTestCase
     public function testSeededTypesUseAgreedDaysAndRoles(): void
     {
         $rows = static::getContainer()->get(NotificationTypeService::class)->list()['items'];
-        self::assertSame([null, null, null, null, null], array_column($rows, 'contractTypeId'));
-        self::assertSame([[1, 2, 3, 4, 5], [30, 30, 7, 30, 7], [['ROLE_LAWYER'], ['ROLE_LAWYER'], ['ROLE_TECHNICIAN'], ['ROLE_LAWYER'], ['ROLE_LAWYER', 'ROLE_DIRECTOR']], [true, true, true, true, true]], [array_column($rows, 'id'), array_column($rows, 'days'), array_column($rows, 'roles'), array_column($rows, 'isActive')]);
-        self::assertSame(['contract.expiry', 'contract.indexation', null, null, null], array_column($rows, 'event'));
-        self::assertSame('Начавшийся неподписанный договор', $rows[4]['name']);
+        self::assertSame([-1, 1, 2, 3, 4, 5], array_column($rows, 'id'));
+        self::assertSame(array_fill(0, 6, null), array_column($rows, 'contractTypeId'));
+        self::assertSame([7, 30, 30, 7, 30, 7], array_column($rows, 'days'));
+        self::assertSame([
+            ['ROLE_ACCOUNTANT'], ['ROLE_LAWYER'], ['ROLE_LAWYER'],
+            ['ROLE_TECHNICIAN'], ['ROLE_LAWYER'], ['ROLE_LAWYER', 'ROLE_DIRECTOR'],
+        ], array_column($rows, 'roles'));
+        self::assertSame(array_fill(0, 6, true), array_column($rows, 'isActive'));
+        self::assertSame([null, 'contract.expiry', 'contract.indexation', null, null, null], array_column($rows, 'event'));
+        self::assertSame('Оплата имущественного начисления', $rows[0]['name']);
+        self::assertSame('Начавшийся неподписанный договор', $rows[5]['name']);
     }
 
     public function testDirectorCanViewSettingsAndOnlyAdministratorsCanWrite(): void

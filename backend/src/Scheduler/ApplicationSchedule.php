@@ -36,6 +36,7 @@ final class ApplicationSchedule implements ScheduleProviderInterface
 
         return $this->schedule ??= (new Schedule($this->events))
             ->with(
+                RecurringMessage::every('6 hours', new RunCommandMessage('app:notifications:refresh-calendar --no-interaction --no-ansi'), $firstRun),
                 RecurringMessage::every('1 minute', new RunCommandMessage(self::MONTHLY_ACCRUALS), $firstRun),
                 RecurringMessage::every('1 minute', new RunCommandMessage('app:notifications:generate --no-interaction --no-ansi'), $firstRun),
                 RecurringMessage::every('1 minute', new RunCommandMessage('app:notifications:deliver --no-interaction --no-ansi'), $firstRun),

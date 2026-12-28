@@ -4,16 +4,19 @@ declare(strict_types=1);
 
 namespace App\Command;
 
+use App\Notification\NotificationKind;
 use App\Service\ContractNotificationService;
 use App\Service\MeterCalendarService;
 use App\Service\MeterNotificationService;
+use App\Service\NotificationTypeService;
+use App\Service\ObjectTaxNotificationService;
 use App\Service\RoleCalendarService;
 use App\Service\UnityProviderContractNotificationService;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Style\SymfonyStyle;
 
-#[AsCommand(name: 'app:notifications:generate', description: 'Создать общие события ролевых календарей по договорам и счётчикам.')]
+#[AsCommand(name: 'app:notifications:generate', description: 'Создать общие события ролевых календарей по договорам, счётчикам и имущественным начислениям.')]
 final readonly class GenerateNotificationsCommand
 {
     public function __construct(
@@ -22,6 +25,8 @@ final readonly class GenerateNotificationsCommand
         private UnityProviderContractNotificationService $suppliers,
         private MeterCalendarService $meterCalendar,
         private RoleCalendarService $calendar,
+        private ObjectTaxNotificationService $objectTaxes,
+        private NotificationTypeService $types,
     ) {
     }
 
@@ -37,6 +42,10 @@ final readonly class GenerateNotificationsCommand
             + $this->meters->generate(calendar: $this->calendar)
             + $this->suppliers->generate(calendar: $this->calendar)
             + $this->meterCalendar->publishVerifications($this->calendar);
+        $propertyPayment = $this->types->configuration(NotificationKind::ObjectTaxPayment);
+        if (null !== $propertyPayment) {
+            $count += $this->objectTaxes->generate($propertyPayment);
+        }
 
         $io->success('Сформировано событий календаря: '.$count);
 

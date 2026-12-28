@@ -1231,6 +1231,86 @@ nelmio_api_doc:
               type: boolean
               default: true
               description: Показывать учёт передачи показаний и формировать напоминания для всех пользователей.
+        NotificationDeliveryWindow:
+          type: object
+          required: [start, end, enabled]
+          properties:
+            start:
+              type: string
+              pattern: '^(?:[01][0-9]|2[0-3]):[0-5][0-9]$'
+              example: '10:00'
+              description: Начало окна отправки по Москве включительно.
+            end:
+              type: string
+              pattern: '^(?:[01][0-9]|2[0-3]):[0-5][0-9]$'
+              example: '18:00'
+              description: Конец окна по Москве, позже начала. Начиная с этого времени отправка приостанавливается.
+            enabled:
+              type: boolean
+              description: Получать оповещения по каналу. Для общего окна передаётся true.
+            weekdays:
+              type: array
+              minItems: 1
+              maxItems: 7
+              uniqueItems: true
+              default: [1, 2, 3, 4, 5]
+              description: Дни недели. ISO 1 — понедельник, 7 — воскресенье.
+              items:
+                type: integer
+                minimum: 1
+                maximum: 7
+            excludeHolidays:
+              type: boolean
+              default: true
+              description: Исключить официальные праздники и применить переносы рабочих дней.
+        NotificationChannelScheduleInput:
+          type: object
+          required: [schedule]
+          properties:
+            schedule:
+              nullable: true
+              allOf:
+                - $ref: '#/components/schemas/NotificationDeliveryWindow'
+        PersonalNotificationSchedulesInput:
+          type: object
+          required: [channels]
+          properties:
+            channels:
+              type: array
+              minItems: 1
+              description: Каждый изменяемый канал передаётся один раз.
+              items:
+                type: object
+                required: [channel, schedule]
+                properties:
+                  channel:
+                    type: string
+                    example: push
+                  schedule:
+                    nullable: true
+                    allOf:
+                      - $ref: '#/components/schemas/NotificationDeliveryWindow'
+        NotificationChannelScheduleList:
+          type: object
+          required: [channels]
+          properties:
+            channels:
+              type: array
+              items:
+                type: object
+                required: [channel, label, common, personal]
+                properties:
+                  channel:
+                    type: string
+                    example: push
+                  label:
+                    type: string
+                  common:
+                    $ref: '#/components/schemas/NotificationDeliveryWindow'
+                  personal:
+                    nullable: true
+                    allOf:
+                      - $ref: '#/components/schemas/NotificationDeliveryWindow'
         ContractSigningPreview:
           type: object
           required: [asOf, monthCount, totalAmount, periods, confirmation]
@@ -2127,7 +2207,7 @@ nelmio_api_doc:
               description: Цвет личного события. Для ролевого календаря цвет группы определяется по category.
             category:
               type: string
-              enum: [contract-renewal, contract-indexation, contract-termination, contract-signing, meter-verification, meter-reading, other, personal]
+              enum: [contract-renewal, contract-indexation, contract-termination, contract-signing, meter-verification, meter-reading, object-tax-accrual, object-tax-payment, other, personal]
             summary:
               type: string
               description: Короткое название в превью
@@ -2185,6 +2265,24 @@ nelmio_api_doc:
               type: string
               enum: [pending, completed, submitted, submitted-late]
               description: Состояние ролевого события, поручения или передачи показаний
+        CalendarTaskSummary:
+          type: object
+          required: [pendingCount, overdueTasks]
+          properties:
+            pendingCount:
+              type: integer
+              minimum: 0
+              description: Число доступных невыполненных задач со сроком по сегодняшнюю дату включительно по Москве
+            overdueTasks:
+              type: array
+              description: Невыполненные задачи со сроком до начала текущего месяца по Москве, от ранних сроков к поздним
+              items:
+                type: object
+                required: [id, title, date]
+                properties:
+                  id: { type: string, example: "role-123", description: "Идентификатор события ролевого или личного календаря" }
+                  title: { type: string }
+                  date: { type: string, format: "date" }
         ContractCalendar:
           type: object
           required: [items]

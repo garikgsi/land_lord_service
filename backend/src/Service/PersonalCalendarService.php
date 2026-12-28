@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Service;
 
+use App\Dto\CalendarTaskSummary;
 use App\Dto\ContractCalendarQuery;
 use App\Dto\PersonalCalendarEventInput;
 use App\Dto\PersonalCalendarEventView;
@@ -81,6 +82,32 @@ final readonly class PersonalCalendarService
             $withCompletion,
             $completions[$event->getId()] ?? null,
         ), $events);
+    }
+
+    public function summarizePending(User $user, string $monthStart, string $today): CalendarTaskSummary
+    {
+        $this->requireStorage();
+        $query = <<<'SQL'
+            SELECT COUNT(*) AS pending_count,
+                   COALESCE(json_agg(json_build_object('id', 'personal-' || e.id, 'title', e.title, 'date', e.event_date))
+                       FILTER (WHERE e.event_date < :month_start), '[]'::json) AS overdue_tasks
+            FROM personal_calendar_events e
+            WHERE e.event_date <= :today
+            SQL;
+
+        $query .= $this->hasDetails()
+            ? ' AND (e.user_id = :user OR e.created_by_id = :user)'
+            : ' AND e.user_id = :user';
+
+        if ($this->hasCompletionStorage()) {
+            $query .= ' AND NOT EXISTS (SELECT 1 FROM personal_calendar_completions c WHERE c.event_id = e.id)';
+        }
+
+        return CalendarTaskSummary::fromRow($this->db->fetchAssociative($query, [
+            'month_start' => $monthStart,
+            'today' => $today,
+            'user' => $user->getId(),
+        ]));
     }
 
     public function create(User $user, PersonalCalendarEventInput $input): PersonalCalendarEventView

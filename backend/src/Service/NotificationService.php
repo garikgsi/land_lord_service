@@ -168,6 +168,7 @@ final readonly class NotificationService
             NotificationKind::ContractIndexation->code() => 'contract-indexation',
             NotificationKind::UnsignedContract->code(), ContractNotificationEvent::Signing->value => 'contract-signing',
             NotificationKind::MeterReading->code() => 'meter-reading',
+            NotificationKind::ObjectTaxPayment->code() => 'object-tax-payment',
             default => 'other',
         };
         $calendarLabel = ['text' => $title];

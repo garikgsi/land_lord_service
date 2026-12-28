@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Entity;
 
 use App\Calendar\CalendarScope;
+use App\Notification\NotificationKind;
 use Doctrine\DBAL\Types\Types;
 use Doctrine\ORM\Mapping as ORM;
 
@@ -86,8 +87,9 @@ class Notification
 
     public function getTaskPath(): ?string
     {
+        $scope = NotificationKind::ObjectTaxPayment->code() === $this->kind ? CalendarScope::Accountant : CalendarScope::Lawyer;
         if (null === $this->dueDate || !preg_match('/^personal:([1-9][0-9]*)(?::[0-9]{4}-[0-9]{2}-[0-9]{2})?$/D', $this->deduplicationKey ?? '', $matches)
-            || !CalendarScope::Lawyer->allows($this->user)) {
+            || !$scope->allows($this->user)) {
             return null;
         }
 

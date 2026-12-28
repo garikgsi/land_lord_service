@@ -25,16 +25,16 @@ import { useServiceSettingsStore } from '../store/serviceSettings';
 import { useNotificationsStore } from '../store/notifications';
 import { useUserPreferencesStore } from '../store/userPreferences';
 import type { Theme } from '../types/models/UserPreferences';
-import type { ContractCalendar } from '../types/api/ContractCalendar';
+import { useCalendarTasksStore } from '../store/calendarTasks';
 import UserAvatar from '../components/UserAvatar.vue';
 import { sections } from '../router';
 import useApi from '../use/api';
-import { isCalendarEventCompleted } from '../use/calendarEvent';
 
 const auth = useAuthStore();
 const roles = useRolesStore();
 const settings = useServiceSettingsStore();
 const notifications = useNotificationsStore();
+const calendarTasks = useCalendarTasksStore();
 const preferences = useUserPreferencesStore();
 const darkTheme = ref(false);
 
@@ -79,6 +79,8 @@ const visibleSections = computed(() =>
       active: currentSection.value?.path === section.path,
       ariaCurrent: currentSection.value?.path === section.path ? ('page' as const) : undefined,
       hasUnread: section.path === '/notifications' && notifications.unreadCount > 0,
+      hasCalendarTasks: section.path === '/calendar' && calendarTasks.pendingCount > 0,
+      ariaLabel: section.path === '/calendar' ? calendarTasks.accessibleLabel : undefined,
     })),
 );
 const route = useRoute();
@@ -135,57 +137,22 @@ const apiLinkClass = computed(() =>
   connection.value === 'ready' ? 'text-success' : 'text-danger',
 );
 let notificationTimer: ReturnType<typeof setInterval> | undefined;
-const moscowDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Moscow' });
-const calendarEventCount = ref(0);
-const calendarBadgeBell = computed(() => calendarEventCount.value > 99);
-const calendarLabel = computed(() =>
-  calendarEventCount.value > 0
-    ? 'Календарь. Невыполненных событий на сегодня ' + calendarEventCount.value
-    : 'Календарь',
-);
-let calendarDay = '';
-let calendarRequest: AbortController | undefined;
 
-async function refreshCalendarToday() {
-  const start = moscowDate.format(new Date());
-
-  if (calendarDay !== start) {
-    calendarDay = start;
-    calendarEventCount.value = 0;
-  }
-
+async function refreshCalendarTasks() {
   if (!auth.user || !navigator.onLine) return;
 
-  calendarRequest?.abort();
-  const current = new AbortController();
-
-  calendarRequest = current;
-  const tomorrow = new Date(start + 'T00:00:00Z');
-
-  tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
-  const range = new URLSearchParams({ start, end: tomorrow.toISOString().slice(0, 10) });
-
-  try {
-    const { items } = await api<ContractCalendar>('/api/calendar/all/events?' + range, { signal: current.signal });
-
-    if (!current.signal.aborted && moscowDate.format(new Date()) === start) {
-      calendarEventCount.value = items.filter((event) => event.start === start && !isCalendarEventCompleted(event.status)).length;
-    }
-  } catch {
-    // Keep the last result for this date until the next workspace refresh.
-  }
+  await calendarTasks.refresh();
 }
 
 watch(() => auth.user?.id, () => {
-  calendarRequest?.abort();
-  calendarEventCount.value = 0;
-  void refreshCalendarToday();
+  calendarTasks.reset();
+  void refreshCalendarTasks();
 }, { immediate: true });
 
 async function refreshWorkspace() {
   if (!auth.user || !navigator.onLine) return;
 
-  await Promise.allSettled([settings.refresh(), notifications.refresh(), preferences.refresh(), refreshCalendarToday()]);
+  await Promise.allSettled([settings.refresh(), notifications.refresh(), preferences.refresh(), refreshCalendarTasks()]);
 }
 
 let connectionTimer: ReturnType<typeof setInterval> | undefined;
@@ -308,7 +275,7 @@ onMounted(() => {
   });
   void notifications.refresh().catch(() => {});
   notificationTimer = setInterval(refreshWorkspace, 30000);
-  events.on('calendar-events-changed', refreshCalendarToday);
+  events.on('calendar-events-changed', refreshCalendarTasks);
   events.on('browser-focus', refreshWorkspace);
   events.on('browser-online', refreshWorkspace);
   events.on('browser-online', preferences.retry);
@@ -317,8 +284,8 @@ onMounted(() => {
 onBeforeUnmount(() => {
   clearInterval(connectionTimer);
   clearInterval(notificationTimer);
-  calendarRequest?.abort();
-  events.off('calendar-events-changed', refreshCalendarToday);
+  calendarTasks.reset();
+  events.off('calendar-events-changed', refreshCalendarTasks);
   events.off('browser-focus', refreshWorkspace);
   events.off('browser-online', refreshWorkspace);
   events.off('browser-online', preferences.retry);
@@ -383,6 +350,7 @@ onBeforeUnmount(() => {
           class="workspace-nav-link"
           :class="{ active: section.active }"
           :aria-current="section.ariaCurrent"
+          :aria-label="section.ariaLabel"
         >
           <component
             :is="section.icon"
@@ -402,6 +370,13 @@ onBeforeUnmount(() => {
           >
             {{ notifications.countLabel }}
           </Badge>
+          <span
+            v-else-if="section.hasCalendarTasks"
+            class="badge rounded-pill bg-red text-red-fg ms-auto"
+            aria-hidden="true"
+          >
+            {{ calendarTasks.pendingCount }}
+          </span>
         </RouterLink>
         <details
           class="workspace-nav-group"
@@ -572,8 +547,8 @@ onBeforeUnmount(() => {
           <RouterLink
             to="/calendar"
             class="btn btn-icon position-relative flex-shrink-0"
-            :aria-label="calendarLabel"
-            title="Календарь"
+            :aria-label="calendarTasks.accessibleLabel"
+            :title="calendarTasks.accessibleLabel"
           >
             <IconCalendarMonth
               :size="21"
@@ -581,17 +556,11 @@ onBeforeUnmount(() => {
               aria-hidden="true"
             />
             <span
-              v-if="calendarEventCount"
+              v-if="calendarTasks.pendingCount"
               class="badge bg-red text-red-fg badge-notification"
               aria-hidden="true"
             >
-              <IconBell
-                v-if="calendarBadgeBell"
-                :size="11"
-              />
-              <template v-else>
-                {{ calendarEventCount }}
-              </template>
+              {{ calendarTasks.pendingCount }}
             </span>
           </RouterLink>
           <RouterLink

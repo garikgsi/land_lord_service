@@ -7,10 +7,13 @@ namespace App\Tests\Controller;
 use App\Calendar\CalendarScope;
 use App\Entity\AccessToken;
 use App\Entity\User;
+use App\Notification\NotificationKind;
+use App\Service\NotificationService;
 use App\Service\RoleCalendarService;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
+use Symfony\Component\Clock\MockClock;
 
 final class CalendarTest extends WebTestCase
 {
@@ -52,6 +55,96 @@ final class CalendarTest extends WebTestCase
         $this->call('GET', '/api/calendar/meters'.$range, $attorney, expected: 403);
         $this->call('GET', '/api/calendar/contracts'.$range, $combined, expected: 403);
         $this->call('PUT', '/api/calendar/technician/events/1/complete', $attorney, expected: 403);
+    }
+
+    public function testObjectTaxPaymentNotificationLinksToTheSharedAccountantTask(): void
+    {
+        [$accountant, $accountantToken] = $this->session(['ROLE_ACCOUNTANT']);
+        [, $directorToken] = $this->session(['ROLE_DIRECTOR']);
+        [, $lawyerToken] = $this->session(['ROLE_LAWYER']);
+        $calendar = static::getContainer()->get(RoleCalendarService::class);
+        $kind = NotificationKind::ObjectTaxPayment->code();
+        $title = 'Оплатить Имущественный налог за 2026 год по объекту Объект1';
+        $dueDate = '2027-01-15';
+        $eventId = $calendar->publishNew(CalendarScope::Accountant, 'tax-test:'.$accountant->getId(), $kind, 'object-tax-accrual', 123, [
+            'start' => $dueDate,
+            'title' => $title,
+            'category' => 'object-tax-payment',
+        ]);
+        self::assertNotNull($eventId);
+        $notification = static::getContainer()->get(NotificationService::class)->notify(
+            $accountant,
+            $kind,
+            $title,
+            $title,
+            new \DateTimeImmutable($dueDate),
+            deduplicationKey: 'personal:'.$eventId,
+        );
+        $record = $this->call('GET', '/api/notifications/'.$notification->getId(), $accountantToken);
+        self::assertSame($title, $record['message']);
+        self::assertSame('/calendar?event='.$eventId.'&date='.$dueDate, $record['taskPath']);
+        $range = '?start=2027-01-15&end=2027-01-16';
+        $eventIds = array_column($this->call('GET', '/api/calendar/accountant/events'.$range, $accountantToken)['items'], 'roleEventId');
+        self::assertContains($eventId, $eventIds);
+        $eventIds = array_column($this->call('GET', '/api/calendar/all/events'.$range, $directorToken)['items'], 'roleEventId');
+        self::assertContains($eventId, $eventIds);
+        $this->call('GET', '/api/calendar/accountant/events'.$range, $lawyerToken, expected: 403);
+    }
+
+    public function testTaskSummaryCountsDueTasksAndListsPreviousMonthsByDeadline(): void
+    {
+        static::getContainer()->set('clock', new MockClock('2027-02-28 21:05:00 UTC'));
+        $calendar = static::getContainer()->get(RoleCalendarService::class);
+        if (!$calendar->isAvailable()) {
+            self::markTestSkipped('Apply Version20261204180000 to the test database manually.');
+        }
+
+        [$lawyerUser, $lawyer] = $this->session(['ROLE_LAWYER']);
+        [, $director] = $this->session(['ROLE_DIRECTOR']);
+        [, $viewer] = $this->session([]);
+        $url = '/api/calendar/tasks';
+        $before = $this->call('GET', $url, $lawyer);
+        $viewerBefore = $this->call('GET', $url, $viewer);
+
+        $personal = '/api/calendar/personal/events';
+        $assigned = $this->call('POST', $personal, $director, [
+            'title' => 'Поручение', 'date' => '2027-02-28', 'responsibleId' => $lawyerUser->getId(),
+        ], 201);
+        $old = $this->call('POST', $personal, $lawyer, ['title' => 'Старое событие', 'date' => '2025-01-31'], 201);
+        $current = $this->call('POST', $personal, $lawyer, ['title' => 'Текущий месяц', 'date' => '2027-03-01'], 201);
+        $this->call('POST', $personal, $lawyer, ['title' => 'Будущий месяц', 'date' => '2027-04-01'], 201);
+        $this->call('POST', $personal, $lawyer, ['title' => 'Завтрашнее событие', 'date' => '2027-03-02'], 201);
+        $this->call('POST', $personal, $viewer, ['title' => 'Чужое событие', 'date' => '2026-01-30'], 201);
+
+        $key = 'task-summary-'.bin2hex(random_bytes(6));
+        $role = $calendar->publishNew(CalendarScope::Lawyer, $key, 'contract.expiry', 'contract', 42, [
+            'title' => 'Продление договора', 'start' => '2026-12-10',
+        ]);
+        $calendar->publishNew(CalendarScope::Lawyer, $key.'-future', 'contract.expiry', 'contract', 42, [
+            'title' => 'Будущее продление договора', 'start' => '2027-03-02',
+        ]);
+        $calendar->publishNew(CalendarScope::Accountant, $key.'-accountant', 'object_tax.payment', 'object_tax_accrual', 42, [
+            'title' => 'Событие бухгалтера', 'start' => '2026-12-11',
+        ]);
+        $this->call('PUT', $personal.'/'.$old['personalEventId'].'/complete', $lawyer);
+        $this->call('PUT', $personal.'/'.$current['personalEventId'].'/complete', $lawyer);
+        $old = $this->call('POST', $personal, $lawyer, ['title' => 'Старый дедлайн', 'date' => '2025-01-31'], 201);
+        $this->call('POST', $personal, $lawyer, ['title' => 'Начало месяца', 'date' => '2027-03-01'], 201);
+
+        $summary = $this->call('GET', $url, $lawyer);
+        self::assertSame($before['pendingCount'] + 4, $summary['pendingCount']);
+        $newOverdue = array_values(array_filter($summary['overdueTasks'], static fn (array $task): bool => !in_array($task, $before['overdueTasks'], true)));
+        self::assertSame([
+            ['id' => $old['id'], 'title' => 'Старый дедлайн', 'date' => '2025-01-31'],
+            ['id' => 'role-'.$role, 'title' => 'Продление договора', 'date' => '2026-12-10'],
+            ['id' => $assigned['id'], 'title' => 'Поручение', 'date' => '2027-02-28'],
+        ], $newOverdue);
+
+        $this->call('PUT', $personal.'/'.$assigned['personalEventId'].'/complete', $director);
+        $after = $this->call('GET', $url, $lawyer);
+        self::assertSame($summary['pendingCount'] - 1, $after['pendingCount']);
+        self::assertNotContains($newOverdue[2], $after['overdueTasks']);
+        self::assertSame($viewerBefore['pendingCount'] + 1, $this->call('GET', $url, $viewer)['pendingCount']);
     }
 
     public function testCalendarValidatesPersonalTitlesAndDates(): void

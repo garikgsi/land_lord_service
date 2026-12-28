@@ -26,7 +26,10 @@ use App\Service\ContractorService;
 use App\Service\ObjectTaxAccrualService;
 use App\Service\ObjectTaxPaymentService;
 use App\Service\ObjectTaxService;
+use App\Service\RoleCalendarService;
+use App\Service\ServiceSettingsService;
 use App\Service\TaxService;
+use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\LockMode;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\EntityRepository;
@@ -44,8 +47,8 @@ final class ObjectTaxTest extends TestCase
     {
         $em = $this->createStub(EntityManagerInterface::class);
         $clock = new MockClock('2027-04-01 10:00:00 Europe/Moscow');
-        $payments = new ObjectTaxPaymentService($em, $clock);
-        $service = new ObjectTaxAccrualService($em, $payments, $clock);
+        $payments = new ObjectTaxPaymentService($em, $clock, $this->calendar($em));
+        $service = new ObjectTaxAccrualService($em, $payments, $clock, $this->calendar($em));
         $assignment = $this->assignment($this->type());
         $assignment->validUntil = new \DateTimeImmutable('2027-04-15');
 
@@ -68,8 +71,8 @@ final class ObjectTaxTest extends TestCase
     {
         $em = $this->createStub(EntityManagerInterface::class);
         $clock = new MockClock('2027-02-11 21:00:00 UTC');
-        $payments = new ObjectTaxPaymentService($em, $clock);
-        $service = new ObjectTaxAccrualService($em, $payments, $clock);
+        $payments = new ObjectTaxPaymentService($em, $clock, $this->calendar($em));
+        $service = new ObjectTaxAccrualService($em, $payments, $clock, $this->calendar($em));
         $type = $this->type();
         $type->period = new Period(1, 'Месяц');
         $type->paymentOrder = ContractPaymentOrder::Advance;
@@ -93,10 +96,16 @@ final class ObjectTaxTest extends TestCase
         $repository->method('findOneBy')->willReturn(null);
         $em->expects(self::once())->method('getRepository')->with(ObjectTaxAccrual::class)->willReturn($repository);
         $clock = new MockClock('2027-06-01 12:00:00 Europe/Moscow');
-        $service = new ObjectTaxAccrualService($em, new ObjectTaxPaymentService($em, $clock), $clock);
+        $service = new ObjectTaxAccrualService(
+            $em,
+            new ObjectTaxPaymentService($em, $clock, $this->calendar($em)),
+            $clock,
+            $this->calendar($em),
+        );
         $type = $this->type();
         $actor = new User('accountant@example.com');
         $assignment = $this->assignment($type);
+        (new \ReflectionProperty(ObjectTax::class, 'id'))->setValue($assignment, 17);
         $saved = [];
         $transaction = false;
         $em->expects(self::exactly(3))->method('refresh')->willReturnCallback(
@@ -150,7 +159,12 @@ final class ObjectTaxTest extends TestCase
         $em->expects(self::never())->method('persist');
         $em->expects(self::never())->method('flush');
         $clock = new MockClock('2027-06-01 12:00:00 Europe/Moscow');
-        $service = new ObjectTaxAccrualService($em, new ObjectTaxPaymentService($em, $clock), $clock);
+        $service = new ObjectTaxAccrualService(
+            $em,
+            new ObjectTaxPaymentService($em, $clock, $this->calendar($em)),
+            $clock,
+            $this->calendar($em),
+        );
 
         $this->expectException(InputException::class);
         $service->create($this->assignment($this->type()), new ObjectTaxAccrualInput(
@@ -165,7 +179,7 @@ final class ObjectTaxTest extends TestCase
     {
         $em = $this->createStub(EntityManagerInterface::class);
         $clock = new MockClock('2027-05-29 09:00:00 Europe/Moscow');
-        $service = new ObjectTaxPaymentService($em, $clock);
+        $service = new ObjectTaxPaymentService($em, $clock, $this->calendar($em));
         $type = $this->type();
         $actor = new User('accountant@example.com');
         $date = static fn (string $value) => new \DateTimeImmutable($value);
@@ -234,7 +248,7 @@ final class ObjectTaxTest extends TestCase
             $this->expectException(NotFoundHttpException::class);
         }
 
-        new ObjectTaxPaymentService($em, $clock)->delete($accrual, 12);
+        new ObjectTaxPaymentService($em, $clock, $this->calendar($em))->delete($accrual, 12);
 
         self::assertTrue($payment->isDeleted());
         self::assertSame('40.00', $payment->paymentSum);
@@ -367,6 +381,11 @@ final class ObjectTaxTest extends TestCase
         self::assertSame($assignment, $result);
         self::assertFalse($result->isDeleted());
         self::assertSame($provider, $result->contractor);
+    }
+
+    private function calendar(EntityManagerInterface $em): RoleCalendarService
+    {
+        return new RoleCalendarService($this->createStub(Connection::class), new ServiceSettingsService($em));
     }
 
     private function assignment(Tax $type): ObjectTax

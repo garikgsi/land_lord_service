@@ -34,7 +34,7 @@ final class NotificationTypeController extends AbstractController
         return $this->json($types->list($sort));
     }
 
-    #[Route('/{id}', requirements: ['id' => '\d+'], methods: ['GET'])]
+    #[Route('/{id}', requirements: ['id' => '\d+|-1'], methods: ['GET'])]
     #[OA\Get(summary: 'Настройки типа уведомления')]
     #[OA\Response(response: 200, description: 'Настройки', content: new OA\JsonContent(ref: '#/components/schemas/NotificationType'))]
     public function show(
@@ -62,7 +62,7 @@ final class NotificationTypeController extends AbstractController
         return $this->json($types->present($types->save($input)), 201);
     }
 
-    #[Route('/{id}', requirements: ['id' => '\d+'], methods: ['PUT'])]
+    #[Route('/{id}', requirements: ['id' => '\d+|-1'], methods: ['PUT'])]
     #[IsGranted('ROLE_ADMIN')]
     #[OA\Put(description: 'Настройки считываются из БД при следующей генерации. Для timing=lead days — число дней до события (0 — день события); для timing=repeat — интервал повторения, минимум 1 день. Пустые roles исключают всех получателей. Уже созданные уведомления не удаляются.', summary: 'Изменить настройки типа уведомления')]
     #[OA\RequestBody(required: true, content: new OA\JsonContent(ref: new Model(type: NotificationTypeInput::class)))]

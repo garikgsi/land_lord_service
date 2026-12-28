@@ -5,6 +5,8 @@ export type CalendarEventCategory =
   | 'contract-signing'
   | 'meter-verification'
   | 'meter-reading'
+  | 'object-tax-accrual'
+  | 'object-tax-payment'
   | 'other'
   | 'personal';
 
@@ -76,6 +78,17 @@ export interface CalendarEvent {
   responsible?: CalendarEmployee | null;
   completion?: CalendarCompletion | null;
   status?: 'pending' | 'completed' | 'submitted' | 'submitted-late';
+}
+
+export interface OverdueCalendarTask {
+  id: string;
+  title: string;
+  date: string;
+}
+
+export interface CalendarTaskSummary {
+  pendingCount: number;
+  overdueTasks: OverdueCalendarTask[];
 }
 
 export interface ContractCalendar {

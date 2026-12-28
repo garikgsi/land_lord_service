@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { useRoute } from 'vue-router';
+import { RouterLink, useRoute } from 'vue-router';
 import { formatDate, formatDateTime } from '../use/dateFormat';
 import ReportNotice from '../components/ui/ReportNotice.vue';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
@@ -22,6 +22,7 @@ import EntityPreviewBadge from '../components/ui/EntityPreviewBadge.vue';
 import ColorInput from '../components/ui/ColorInput.vue';
 import DataTableFilters from '../components/ui/DataTableFilters.vue';
 import FormModal from '../components/ui/FormModal.vue';
+import { useCalendarTasksStore } from '../store/calendarTasks';
 import { entityColor } from '../store/colors';
 import { useServiceSettingsStore } from '../store/serviceSettings';
 import type {
@@ -33,6 +34,7 @@ import type {
   CalendarScopeId,
   CalendarScopes,
   ContractCalendar,
+  OverdueCalendarTask,
   PersonalCalendarForm,
 } from '../types/api/ContractCalendar';
 import useApi from '../use/api';
@@ -49,13 +51,15 @@ const categories = {
   'meter-verification': { label: 'Поверка счётчика', color: entityColor('#f59f00') },
   'meter-reading': { label: 'Передача показаний', color: entityColor('#0ca678') },
   'contract-signing': { label: 'Подписание договора', color: entityColor('#4263eb') },
+  'object-tax-accrual': { label: 'Начислить по имуществу', color: entityColor('#7048e8') },
+  'object-tax-payment': { label: 'Оплатить по имуществу', color: entityColor('#c2255c') },
   other: { label: 'Другие напоминания', color: entityColor('#182433') },
   personal: { label: 'Личные события', color: entityColor('#17a2b8') },
 };
 const calendarCategories: Record<Exclude<CalendarScopeId, 'all'>, CalendarEventCategory[]> = {
   lawyer: ['contract-renewal', 'contract-indexation', 'contract-termination', 'contract-signing'],
   technician: ['meter-verification', 'meter-reading'],
-  accountant: [],
+  accountant: ['object-tax-accrual', 'object-tax-payment'],
   personal: ['personal'],
 };
 const statuses = {
@@ -71,10 +75,30 @@ const browserEvents = useEvent();
 const calendar = ref<InstanceType<typeof FullCalendar> | null>(null);
 const selected = ref<CalendarEvent>();
 const route = useRoute();
-const linkedDate = typeof route.query.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(route.query.date)
-  && Number.isFinite(Date.parse(route.query.date)) ? route.query.date : undefined;
-let linkedEvent = linkedDate && typeof route.query.event === 'string' && /^[1-9]\d*$/.test(route.query.event)
-  ? Number(route.query.event) : undefined;
+const linkedDate = computed(() => {
+  const date = route.query.date;
+
+  return typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date)
+    && Number.isFinite(Date.parse(date)) ? date : undefined;
+});
+const linkedEventId = computed(() => {
+  const event = route.query.event;
+
+  if (typeof event !== 'string') return;
+
+  if (/^[1-9]\d*$/.test(event)) return 'role-' + event;
+
+  return /^(role|personal)-[1-9]\d*$/.test(event) ? event : undefined;
+});
+let requestedEventId = linkedEventId.value;
+const calendarTasks = useCalendarTasksStore();
+const overdueMenu = ref<HTMLDetailsElement | null>(null);
+const overdueCount = computed(() => calendarTasks.overdueTasks.length);
+const overdueLinks = computed(() => calendarTasks.overdueTasks.map((task) => ({
+  ...task,
+  deadline: formatDate(task.date),
+  to: { path: '/calendar', query: { date: task.date, event: task.id } },
+})));
 const personalForm = ref<PersonalCalendarForm>();
 const scopes = ref<CalendarScope[]>([]);
 const activeScope = ref<CalendarScopeId>();
@@ -179,9 +203,11 @@ async function events(info: EventSourceFuncInfo): Promise<EventInput[]> {
 
     if (current.signal.aborted || scope !== activeScope.value) return [];
 
-    if (linkedEvent && linkedDate && query.get('start')! <= linkedDate && linkedDate < query.get('end')!) {
-      selected.value = items.find((item) => item.roleEventId === linkedEvent && item.start === linkedDate);
-      linkedEvent = undefined;
+    const date = linkedDate.value;
+
+    if (requestedEventId && date && info.startStr.slice(0, 10) <= date && date < info.endStr.slice(0, 10)) {
+      selected.value = items.find((item) => item.id === requestedEventId && item.start === date);
+      requestedEventId = undefined;
 
       if (!selected.value) error.value = 'Задача не найдена или недоступна.';
     }
@@ -219,6 +245,40 @@ async function events(info: EventSourceFuncInfo): Promise<EventInput[]> {
     if (!current.signal.aborted) error.value = errorText(e);
 
     return [];
+  }
+}
+
+function openLinkedTask(date: string, id: string) {
+  requestedEventId = id;
+  actionError.value = '';
+  resetFilters();
+  calendar.value?.getApi().gotoDate(date);
+  retry();
+}
+
+function closeOverdueMenu(restoreFocus = false) {
+  const menu = overdueMenu.value;
+
+  if (!menu?.open) return;
+
+  menu.open = false;
+
+  if (restoreFocus) menu.querySelector('summary')?.focus();
+}
+
+function leaveOverdueMenu(event: FocusEvent) {
+  if (!(event.relatedTarget instanceof Node) || !overdueMenu.value?.contains(event.relatedTarget)) {
+    closeOverdueMenu();
+  }
+}
+
+function selectOverdueTask(event: MouseEvent, task: OverdueCalendarTask) {
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+
+  closeOverdueMenu(true);
+
+  if (linkedDate.value === task.date && linkedEventId.value === task.id) {
+    openLinkedTask(task.date, task.id);
   }
 }
 
@@ -342,6 +402,12 @@ async function savePersonal() {
   }
 }
 
+// The hash router can open a different task while FullCalendar stays mounted.
+watch([linkedDate, linkedEventId], ([date, id]) => {
+  if (date && id) openLinkedTask(date, id);
+  else requestedEventId = undefined;
+});
+
 watch([activeScope, completionFilter], ([scope], [previousScope]) => {
   if (scope !== previousScope) {
     selected.value = undefined;
@@ -369,7 +435,7 @@ const calendarOptions: CalendarOptions = {
   plugins: [themePlugin, dayGridPlugin, listPlugin, interactionPlugin],
   locale: ruLocale,
   initialView: 'dayGridMonth',
-  initialDate: linkedDate,
+  initialDate: linkedDate.value,
   height: 'auto',
   headerToolbar: {
     left: 'prev,next today',
@@ -408,6 +474,13 @@ const calendarOptions: CalendarOptions = {
       Календарь
     </h1>
   </div>
+  <p
+    v-if="overdueCount"
+    class="bg-red text-red-fg fw-bold rounded p-3 mb-3"
+    role="status"
+  >
+    У вас {{ overdueCount }} неисполненных задач за прошлые месяцы!
+  </p>
   <ReportNotice
     v-if="scopeError || error"
     :message="scopeError || error"
@@ -508,6 +581,44 @@ const calendarOptions: CalendarOptions = {
               aria-hidden="true"
             />
             Событие
+          </button>
+          <details
+            v-if="overdueCount"
+            ref="overdueMenu"
+            class="dropdown"
+            @focusout="leaveOverdueMenu"
+            @keydown.esc.stop.prevent="closeOverdueMenu(true)"
+          >
+            <summary class="btn btn-danger dropdown-toggle calendar-overdue-toggle">
+              Просроченные
+            </summary>
+            <div
+              class="dropdown-menu dropdown-menu-end show calendar-overdue-menu"
+              data-bs-popper="static"
+            >
+              <RouterLink
+                v-for="task in overdueLinks"
+                :key="task.id"
+                :to="task.to"
+                class="dropdown-item d-block"
+                @click="selectOverdueTask($event, task)"
+              >
+                <span class="d-block">
+                  {{ task.title }}
+                </span>
+                <span class="d-block small text-secondary">
+                  {{ task.deadline }}
+                </span>
+              </RouterLink>
+            </div>
+          </details>
+          <button
+            v-else
+            type="button"
+            class="btn btn-danger dropdown-toggle"
+            disabled
+          >
+            Просроченные
           </button>
         </template>
       </DataTableFilters>
@@ -766,6 +877,30 @@ const calendarOptions: CalendarOptions = {
 </template>
 
 <style scoped>
+.calendar-surface :deep(.data-table-filter-actions) {
+  flex-wrap: wrap;
+  block-size: auto;
+}
+
+.calendar-overdue-toggle {
+  min-block-size: var(--table-filter-height);
+}
+
+.calendar-overdue-toggle::-webkit-details-marker {
+  display: none;
+}
+
+.calendar-overdue-menu {
+  inline-size: min(22rem, calc(100vw - 3rem));
+  max-block-size: min(20rem, 45vh);
+  overflow-y: auto;
+}
+
+.calendar-overdue-menu .dropdown-item {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .calendar-legend {
   font-size: 0.875rem;
 }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Service;
 
+use App\Calendar\CalendarScope;
 use App\Dto\ObjectTaxAccrualInput;
 use App\Dto\ObjectTaxPeriod;
 use App\Entity\ObjectTax;
@@ -18,10 +19,13 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 final readonly class ObjectTaxAccrualService
 {
+    public const string CREATION_EVENT = 'object_tax.accrual';
+
     public function __construct(
         private EntityManagerInterface $em,
         private ObjectTaxPaymentService $payments,
         private ClockInterface $clock,
+        private RoleCalendarService $calendar,
     ) {
     }
 
@@ -42,6 +46,19 @@ final readonly class ObjectTaxAccrualService
         }
 
         return $grouped;
+    }
+
+    /** @return list<ObjectTaxAccrual> */
+    public function dueBetween(\DateTimeImmutable $from, \DateTimeImmutable $through): array
+    {
+        return $this->em->getRepository(ObjectTaxAccrual::class)->createQueryBuilder('a')
+            ->join('a.objectTax', 'assignment')->addSelect('assignment')
+            ->join('assignment.object', 'o')->addSelect('o')
+            ->join('assignment.tax', 't')->addSelect('t')
+            ->where('o.isDeleted = false AND a.paymentDueDate BETWEEN :from AND :through')
+            ->setParameter('from', $from)->setParameter('through', $through)
+            ->orderBy('a.paymentDueDate', 'ASC')->addOrderBy('a.id', 'ASC')
+            ->getQuery()->getResult();
     }
 
     public function get(ObjectTax $assignment, int $id): ObjectTaxAccrual
@@ -119,8 +136,22 @@ final readonly class ObjectTaxAccrualService
                 $this->em->persist($payment);
             }
 
+            $this->calendar->completeForChange(
+                CalendarScope::Accountant,
+                self::CREATION_EVENT,
+                'object-tax',
+                $assignment->id,
+                $actor,
+                eventKey: self::creationEventKey($assignment, $start),
+            );
+
             return $accrual;
         });
+    }
+
+    public static function creationEventKey(ObjectTax $assignment, \DateTimeImmutable $start): string
+    {
+        return self::CREATION_EVENT.':'.$assignment->id.':'.$start->format('Y-m-d');
     }
 
     private function period(ObjectTax $assignment, \DateTimeImmutable $start): ObjectTaxPeriod

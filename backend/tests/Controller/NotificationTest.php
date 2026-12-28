@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Tests\Controller;
 
+use App\Dto\NotificationDeliveryWindow;
 use App\Dto\NotificationTypeInput;
 use App\Entity\AccessToken;
 use App\Entity\Contract;
@@ -21,15 +22,20 @@ use App\Notification\NotificationSenderInterface;
 use App\Notification\PushNotificationSender;
 use App\Service\ContractNotificationService;
 use App\Service\ContractService;
+use App\Service\NotificationChannelScheduleService;
 use App\Service\NotificationDeliveryService;
 use App\Service\NotificationService;
 use App\Service\NotificationTypeService;
+use App\Service\ProductionCalendarService;
 use App\Service\RoleCalendarService;
+use App\Service\ServiceSettingsService;
+use Doctrine\DBAL\Connection;
 use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psr\Log\NullLogger;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
+use Symfony\Component\Clock\MockClock;
 
 final class NotificationTest extends WebTestCase
 {
@@ -77,16 +83,22 @@ final class NotificationTest extends WebTestCase
         }
         $this->client->request($method, $path, server: $headers, content: null === $body ? null : json_encode($body, JSON_THROW_ON_ERROR));
 
-        return json_decode($this->client->getResponse()->getContent(), true, flags: JSON_THROW_ON_ERROR);
+        $response = $this->client->getResponse();
+        if (204 === $response->getStatusCode()) {
+            return [];
+        }
+
+        return json_decode($response->getContent(), true, flags: JSON_THROW_ON_ERROR);
     }
 
-    private function contract(string $end = '2027-03-31', int $typeId = 1): Contract
+    private function contract(string $end = '2027-03-31', int $typeId = 1, bool $signed = true): Contract
     {
         $owner = new LandLord('Owner');
         $object = new RentalObject($owner, '100', 'Object', 'Address');
         $space = new Space($object, 'Space', '50');
         $renter = new Renter($this->em->find(Ownership::class, 1), 'Renter');
         $contract = new Contract($space, $renter, $owner, $this->em->find(ContractType::class, $typeId), '0', new \DateTimeImmutable($end), new \DateTimeImmutable('2026-01-01'), 'N-1', '100');
+        $contract->setSigned($signed);
         foreach ([$owner, $object, $space, $renter, $contract] as $entity) {
             $this->em->persist($entity);
         }
@@ -365,14 +377,12 @@ final class NotificationTest extends WebTestCase
         $calendar = static::getContainer()->get(RoleCalendarService::class);
         $lawyer = $this->user(['ROLE_LAWYER']);
         $types->save(new NotificationTypeInput('Подписать юрадрес', 3, ['ROLE_LAWYER'], true, 2, ContractNotificationEvent::Signing));
-        $rental = $this->contract();
-        $address = $this->contract(typeId: 2);
+        $rental = $this->contract(signed: false);
+        $address = $this->contract(typeId: 2, signed: false);
         $signed = $this->contract(typeId: 2);
         foreach ([$rental, $address, $signed] as $contract) {
             $contract->setContractDate(new \DateTimeImmutable('2027-03-01'));
         }
-        $rental->setSigned(false);
-        $address->setSigned(false);
         $this->em->flush();
         $generator = $this->generator();
         self::assertSame(0, $generator->generate(new \DateTimeImmutable('2027-02-25'), $calendar));
@@ -578,7 +588,7 @@ final class NotificationTest extends WebTestCase
                 $this->ids[] = $delivery->getNotification()->getId();
             }
         };
-        $worker = new NotificationDeliveryService($this->em, new NullLogger(), static::getContainer()->get(\App\Service\ServiceSettingsService::class), [$push, $mail]);
+        $worker = $this->deliveryWorker([$push, $mail]);
         self::assertSame(2, $db->fetchOne("SELECT count(*) FROM notification_deliveries d JOIN notifications n ON n.id = d.notification_id WHERE n.id = ? AND d.next_attempt_at = n.created_at + interval '10 minutes'", [$id]));
         self::assertSame(0, $worker->run()['sent']);
         $db->executeStatement("UPDATE notification_deliveries SET next_attempt_at = '2000-01-01'");
@@ -610,7 +620,7 @@ final class NotificationTest extends WebTestCase
                 ++$this->sent;
             }
         };
-        $worker = new NotificationDeliveryService($this->em, new NullLogger(), static::getContainer()->get(\App\Service\ServiceSettingsService::class), [$email, static::getContainer()->get(PushNotificationSender::class)]);
+        $worker = $this->deliveryWorker([$email, static::getContainer()->get(PushNotificationSender::class)]);
         $first = $worker->run();
         $db = $this->em->getConnection();
         $pushAttempts = $db->fetchOne("SELECT attempt_count FROM notification_deliveries WHERE notification_id = ? AND channel = 'push'", [$record->getId()]);
@@ -625,6 +635,147 @@ final class NotificationTest extends WebTestCase
         );
     }
 
+    public function testChannelSchedulesArePersonalAndCanBeReset(): void
+    {
+        $admin = $this->user(['ROLE_ADMIN']);
+        $user = $this->user();
+        $other = $this->user();
+
+        $common = '/api/settings/notification-channels';
+        $personal = '/api/me/notification-channels';
+        $this->call('GET', $common, $user);
+        self::assertResponseStatusCodeSame(403);
+        $this->call('PUT', $common.'/push', $admin, ['schedule' => ['start' => '09:00', 'end' => '16:00', 'enabled' => true]]);
+        self::assertResponseStatusCodeSame(204);
+        $this->call('PUT', $personal.'/push', $user, ['schedule' => ['start' => '20:00', 'end' => '18:00', 'enabled' => true]]);
+        self::assertResponseStatusCodeSame(422);
+
+        $before = array_column($this->call('GET', $personal, $user)['channels'], null, 'channel');
+        self::assertSame('09:00', $before['push']['common']['start']);
+        self::assertSame('10:00', $before['email']['common']['start']);
+        self::assertSame([1, 2, 3, 4, 5], $before['email']['common']['weekdays']);
+        self::assertTrue($before['email']['common']['excludeHolidays']);
+        self::assertNull($before['push']['personal']);
+
+        $override = ['start' => '20:00', 'end' => '22:00', 'enabled' => false, 'weekdays' => [1, 6], 'excludeHolidays' => false];
+        $this->call('PUT', $personal.'/push', $user, ['schedule' => [...$override, 'weekdays' => [1, 1]]]);
+        self::assertResponseStatusCodeSame(422);
+        $this->call('PUT', $personal.'/push', $user, ['schedule' => $override]);
+        self::assertResponseStatusCodeSame(204);
+        $saved = array_column($this->call('GET', $personal, $user)['channels'], null, 'channel');
+        $isolated = array_column($this->call('GET', $personal, $other)['channels'], null, 'channel');
+        self::assertSame($override, $saved['push']['personal']);
+        self::assertNull($isolated['push']['personal']);
+
+        $this->call('PUT', $personal.'/push', $user, ['schedule' => ['start' => '19:00', 'end' => '22:00', 'enabled' => false]]);
+        self::assertResponseStatusCodeSame(204);
+        $legacyUpdate = array_column($this->call('GET', $personal, $user)['channels'], null, 'channel');
+        self::assertSame([...$override, 'start' => '19:00'], $legacyUpdate['push']['personal']);
+
+        $this->call('PUT', $personal.'/push', $user, ['schedule' => null]);
+        self::assertResponseStatusCodeSame(204);
+        $reset = array_column($this->call('GET', $personal, $user)['channels'], null, 'channel');
+        self::assertNull($reset['push']['personal']);
+
+        $this->call('PATCH', $personal, $user, ['channels' => [
+            ['channel' => 'email', 'schedule' => $override],
+            ['channel' => 'db', 'schedule' => $override],
+        ]]);
+        self::assertResponseStatusCodeSame(404);
+        $rolledBack = array_column($this->call('GET', $personal, $user)['channels'], null, 'channel');
+        self::assertNull($rolledBack['email']['personal']);
+
+        $this->call('PATCH', $personal, $user, ['channels' => [
+            ['channel' => 'email', 'schedule' => $override],
+            ['channel' => 'push', 'schedule' => ['start' => '22:00', 'end' => '20:00', 'enabled' => true]],
+        ]]);
+        self::assertResponseStatusCodeSame(422);
+        $invalid = array_column($this->call('GET', $personal, $user)['channels'], null, 'channel');
+        self::assertNull($invalid['email']['personal']);
+
+        $this->call('PATCH', $personal, $user, ['channels' => [
+            ['channel' => 'email', 'schedule' => $override],
+            ['channel' => 'push', 'schedule' => ['start' => '11:00', 'end' => '16:00', 'enabled' => true]],
+        ]]);
+        self::assertResponseStatusCodeSame(204);
+        $updated = array_column($this->call('GET', $personal, $user)['channels'], null, 'channel');
+        self::assertSame($override, $updated['email']['personal']);
+        self::assertSame('11:00', $updated['push']['personal']['start']);
+    }
+
+    public function testDeliveryWaitsForPersonalWindowOnTransferredWorkdayAndSkipsDisabledPush(): void
+    {
+        $calendarDatabase = $this->createStub(Connection::class);
+        $calendarDatabase->method('fetchOne')->willReturn(true);
+        $calendarDatabase->method('fetchAssociative')->willReturnCallback(
+            static fn (string $query, array $parameters): array => match ($parameters['day']) {
+                '02-20' => ['day_off' => false, 'day_override' => '1', 'has_overrides' => true],
+                '02-22' => ['day_off' => true, 'day_override' => '0', 'has_overrides' => true],
+                default => ['day_off' => true, 'day_override' => null, 'has_overrides' => true],
+            },
+        );
+        $calendar = new ProductionCalendarService($calendarDatabase);
+        $user = $this->user();
+        $id = $this->notifications->notify(
+            $user, 'contract.expiry', 'Title', 'Body',
+            channels: [NotificationChannel::Email, NotificationChannel::Push],
+            deduplicationKey: 'personal:123',
+        )->getId();
+        $schedules = static::getContainer()->get(NotificationChannelScheduleService::class);
+        $schedules->savePersonal($user, NotificationChannel::Push, new NotificationDeliveryWindow('10:00', '18:00', false));
+        $schedules->savePersonal($user, NotificationChannel::Email, new NotificationDeliveryWindow('20:00', '21:00', true, [1]));
+        $db = $this->em->getConnection();
+        $db->executeStatement("UPDATE notification_deliveries SET next_attempt_at = '2000-01-01' WHERE notification_id = ?", [$id]);
+        $sender = new class implements NotificationSenderInterface {
+            public function channel(): NotificationChannel { return NotificationChannel::Email; }
+            public function send(\App\Entity\NotificationDelivery $delivery): void {}
+        };
+
+        // Saturday 20 February follows Monday's schedule. The local window starts at 17:00 UTC.
+        self::assertSame(0, $this->deliveryWorker([$sender], '2027-02-22 17:00:00 UTC', $calendar)->run()['sent']);
+        self::assertSame(0, $this->deliveryWorker([$sender], '2027-02-20 16:59:59 UTC', $calendar)->run()['sent']);
+        self::assertSame(0, $this->deliveryWorker([$sender], '2027-02-20 18:00:00 UTC', $calendar)->run()['sent']);
+        self::assertSame(0, $this->deliveryWorker([$sender], '2027-02-27 17:00:00 UTC', $calendar)->run()['sent']);
+        self::assertSame(['email' => 0, 'push' => 0], $db->fetchAllKeyValue(
+            'SELECT channel, attempt_count FROM notification_deliveries WHERE notification_id = ? ORDER BY channel',
+            [$id],
+        ));
+        $schedules->savePersonal($user, NotificationChannel::Email, new NotificationDeliveryWindow('20:00', '21:00', true, [1], false));
+        self::assertSame(0, $this->deliveryWorker([$sender], '2027-02-20 17:00:00 UTC', $calendar)->run()['sent']);
+        $schedules->savePersonal($user, NotificationChannel::Email, new NotificationDeliveryWindow('20:00', '21:00', true, [1], true));
+        self::assertSame(1, $this->deliveryWorker([$sender], '2027-02-20 17:00:00 UTC', $calendar)->run()['sent']);
+        self::assertSame(['email' => 'sent', 'push' => 'pending'], $db->fetchAllKeyValue(
+            'SELECT channel, status FROM notification_deliveries WHERE notification_id = ? ORDER BY channel',
+            [$id],
+        ));
+    }
+
+    /** @param list<NotificationSenderInterface> $senders */
+    private function deliveryWorker(
+        array $senders,
+        string $at = '2027-02-20 09:00:00 UTC',
+        ?ProductionCalendarService $calendar = null,
+    ): NotificationDeliveryService {
+        if (null === $calendar) {
+            $this->em->getConnection()->executeStatement(
+                <<<'SQL'
+                    INSERT INTO production_calendar_years (year, days_off) VALUES (2027, '["02-22"]')
+                    ON CONFLICT (year) DO UPDATE SET days_off = excluded.days_off
+                    SQL,
+            );
+            $calendar = static::getContainer()->get(ProductionCalendarService::class);
+        }
+
+        return new NotificationDeliveryService(
+            $this->em,
+            new NullLogger(),
+            static::getContainer()->get(ServiceSettingsService::class),
+            $calendar,
+            new MockClock($at),
+            $senders,
+        );
+    }
+
     public function testWorkerReclaimsExpiredLeaseAndDoesNotClaimLiveLease(): void
     {
         $record = $this->notifications->notify($this->user(), 'test', 'Lease', 'Message', channels: [NotificationChannel::Email]);
@@ -635,7 +786,7 @@ final class NotificationTest extends WebTestCase
 
             public function send(\App\Entity\NotificationDelivery $delivery): void {}
         };
-        $worker = new NotificationDeliveryService($this->em, new NullLogger(), static::getContainer()->get(\App\Service\ServiceSettingsService::class), [$sender]);
+        $worker = $this->deliveryWorker([$sender]);
         $live = $worker->run();
         $db->executeStatement("UPDATE notification_deliveries SET locked_until = '2000-01-01' WHERE notification_id = ?", [$record->getId()]);
         $expired = $worker->run();

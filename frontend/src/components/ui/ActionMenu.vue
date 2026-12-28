@@ -12,7 +12,7 @@ const open = ref(false);
 const menu = ref<HTMLElement | null>(null);
 const menuStyle = ref<CSSProperties>();
 const menuTarget = ref<HTMLElement | string>('body');
-const triggerClass = computed(() => ['btn-' + props.variant, props.iconOnly ? 'btn-icon' : 'dropdown-toggle']);
+const triggerClass = computed(() => [props.variant && 'btn-' + props.variant, props.iconOnly ? 'btn-icon' : 'dropdown-toggle']);
 const menuItems = computed(() =>
   props.items.map((item) => ({
     ...item,
@@ -176,12 +176,15 @@ onBeforeUnmount(() => {
       aria-haspopup="menu"
       @click="toggle"
     >
-      <IconDotsVertical
-        v-if="iconOnly"
-        :size="28"
-        :stroke-width="2.5"
-        aria-hidden="true"
-      />
+      <template v-if="iconOnly">
+        <slot name="icon">
+          <IconDotsVertical
+            :size="28"
+            :stroke-width="2.5"
+            aria-hidden="true"
+          />
+        </slot>
+      </template>
       <template v-else>
         {{ label }}
       </template>

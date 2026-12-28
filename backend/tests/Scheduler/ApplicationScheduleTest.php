@@ -50,7 +50,7 @@ final class ApplicationScheduleTest extends TestCase
         self::assertSame([], $tick());
 
         $clock->sleep(1);
-        self::assertSame($all, $tick(failMonthlyAccruals: true));
+        self::assertSame(['app:notifications:refresh-calendar', ...$all], $tick(failMonthlyAccruals: true));
 
         $clock->sleep(60);
         self::assertSame($all, $tick());

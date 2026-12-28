@@ -8,13 +8,14 @@ use Doctrine\ORM\Mapping as ORM;
 
 #[ORM\Entity]
 #[ORM\Table(name: 'periods')]
+#[ORM\UniqueConstraint(name: 'periods_name_key', columns: ['name'])]
 class Period
 {
     public function __construct(
         #[ORM\Id]
         #[ORM\Column]
         public readonly int $id,
-        #[ORM\Column(length: 30, unique: true)]
+        #[ORM\Column(length: 30)]
         public readonly string $name,
     ) {
     }
