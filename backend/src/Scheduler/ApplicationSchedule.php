@@ -21,8 +21,8 @@ final class ApplicationSchedule implements ScheduleProviderInterface
     private const MONTHLY_ACCRUALS = 'app:accruals:monthly --no-interaction --no-ansi';
 
     private ?Schedule $schedule = null;
-    private ?string $checkingMonth = null;
-    private ?string $completedMonth = null;
+    private ?string $checkingDay = null;
+    private ?string $completedDay = null;
 
     public function __construct(
         private readonly EventDispatcherInterface $events,
@@ -42,19 +42,19 @@ final class ApplicationSchedule implements ScheduleProviderInterface
                 RecurringMessage::every('1 minute', new RunCommandMessage('app:notifications:deliver --no-interaction --no-ansi'), $firstRun),
             )
             ->processOnlyLastMissedRun(true)
-            ->before($this->skipCompletedMonth(...))
+            ->before($this->skipCompletedDay(...))
             ->after($this->recordResult(...));
     }
 
-    private function skipCompletedMonth(PreRunEvent $event): void
+    private function skipCompletedDay(PreRunEvent $event): void
     {
         $message = $event->getMessage();
         if (!$message instanceof RunCommandMessage || self::MONTHLY_ACCRUALS !== $message->input) {
             return;
         }
 
-        $this->checkingMonth = $this->clock->now()->setTimezone(new \DateTimeZone('Europe/Moscow'))->format('Y-m');
-        if ($this->completedMonth === $this->checkingMonth) {
+        $this->checkingDay = $this->clock->now()->setTimezone(new \DateTimeZone('Europe/Moscow'))->format('Y-m-d');
+        if ($this->completedDay === $this->checkingDay) {
             $event->shouldCancel(true);
         }
     }
@@ -66,9 +66,9 @@ final class ApplicationSchedule implements ScheduleProviderInterface
             return;
         }
 
-        // Failed commands throw, so the next Scheduler tick can retry the month.
+        // Failed commands throw, so the next Scheduler tick can retry the day.
         if (self::MONTHLY_ACCRUALS === $result->message->input) {
-            $this->completedMonth = $this->checkingMonth;
+            $this->completedDay = $this->checkingDay;
         }
 
         fwrite(\STDOUT, $result->output);

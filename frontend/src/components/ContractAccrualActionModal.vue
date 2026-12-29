@@ -53,11 +53,18 @@ const deletionSummary = computed(() => {
 });
 const titles = {
   payment: 'Внести оплату',
+  manual: 'Изменить сумму начисления',
   discount: 'Скидка',
   restore: 'Полное начисление',
   delete: 'Удалить оплату',
   deleteAll: 'Удалить оплату',
 };
+const manualDescription = computed(() =>
+  props.action.row.isSecurityDeposit ? 'Обеспечительный платёж' : 'Аренда за ' + props.period,
+);
+const manualError = computed(() =>
+  isAccrualDecimal(amount.value) ? '' : 'Введите сумму от нуля.',
+);
 const percentValid = computed(
   () => isAccrualDecimal(percent.value) && compareDecimal(percent.value, '100') <= 0,
 );
@@ -71,6 +78,8 @@ const canSubmit = computed(() => {
   switch (props.action.kind) {
     case 'payment':
       return paymentAmountValid.value && !!paymentDate.value;
+    case 'manual':
+      return !manualError.value && compareDecimal(amount.value, baseAmount) !== 0;
     case 'discount':
       return percentValid.value && amountValid.value;
     case 'delete':
@@ -99,13 +108,13 @@ const paymentAmountError = computed(() =>
   paymentAmountValid.value || !paymentAmount.value ? '' : 'Введите положительную сумму оплаты.',
 );
 const submitLabel = computed(() =>
-  props.saving ? 'Сохраняем…' : confirmation.value ? 'Да' : 'ОК',
+  props.saving ? 'Сохраняем…' : props.action.kind === 'manual' ? 'Сохранить' : confirmation.value ? 'Да' : 'ОК',
 );
 const closeLabel = computed(() => (confirmation.value ? 'Нет' : 'Закрыть'));
 const submitClass = computed(() => {
   if (props.action.kind === 'restore') return 'btn-success';
 
-  if (props.action.kind === 'payment') return 'btn-info';
+  if (props.action.kind === 'payment' || props.action.kind === 'manual') return 'btn-info';
 
   return 'btn-danger';
 });
@@ -136,6 +145,9 @@ function submit() {
         amount: normalizeAccrualDecimal(paymentAmount.value),
         paymentDate: paymentDate.value,
       });
+      break;
+    case 'manual':
+      emit('save', { kind: 'manual', amount: normalizeAccrualDecimal(amount.value) });
       break;
     case 'discount':
       if (!confirmingDiscount.value) {
@@ -202,6 +214,26 @@ function submit() {
             :disabled="saving"
             required
           />
+        </div>
+        <div
+          v-else-if="action.kind === 'manual'"
+          class="d-grid gap-3"
+        >
+          <p class="mb-0">
+            {{ manualDescription }} · {{ formatMoney(baseAmount) }} руб.
+          </p>
+          <TextInput
+            id="accrual-manual-amount"
+            v-model="amount"
+            label="Новая итоговая сумма, руб."
+            inputmode="decimal"
+            :disabled="saving"
+            :validation-error="manualError"
+            required
+          />
+          <p class="text-secondary mb-0">
+            Изменится только это начисление. Оплаты и сумма в договоре сохранятся.
+          </p>
         </div>
         <template v-else-if="action.kind === 'discount'">
           <p

@@ -1,6 +1,6 @@
 interface DashboardChartSeries {
   name: string;
-  color: 'azure' | 'blue' | 'indigo';
+  color: 'azure' | 'blue' | 'indigo' | 'teal' | 'orange' | 'purple' | 'cyan' | 'pink' | 'lime';
   data: number[];
 }
 
@@ -15,7 +15,8 @@ export type DashboardMiniChartData =
   | {
       type: 'bar';
       labels: string[];
-      axisLabels?: string[];
+      axisLabels?: { label: string; value: number }[];
+      stacked?: boolean;
       series: DashboardChartSeries[];
       currency?: boolean;
     };

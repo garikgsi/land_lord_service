@@ -71,7 +71,7 @@ final class AccrualRegistryController extends AbstractController
 
     #[Route('/api/accruals/debt-summary', methods: ['GET'])]
     #[OA\Get(summary: 'Карточки отчета по долгам')]
-    #[OA\Response(response: 200, description: 'Денежные долги по объектам, доли оплаты и поступления по дням со сравнением с предыдущим месяцем')]
+    #[OA\Response(response: 200, description: 'Денежные долги по объектам, доли оплаты и поступления по дням со сравнением с предыдущим месяцем. До начисления обеспечение подписанного договора входит в depositDue и remaining по сумме договора, без увеличения charged.')]
     public function debtSummary(
         #[CurrentUser]
         User $actor,
@@ -85,7 +85,7 @@ final class AccrualRegistryController extends AbstractController
     #[Route('/api/accruals/report/summary', methods: ['GET'])]
     #[OA\Get(summary: 'Карточки отчета по начислениям')]
     #[OA\Parameter(name: 'discountOnly', description: 'Только строки, где итоговое начисление аренды меньше суммы «По договору». Строки без начисления исключаются.', in: 'query', schema: new OA\Schema(type: 'boolean', default: false))]
-    #[OA\Response(response: 200, description: 'Суммы и количество начислений, сравнение аренды по месяцам и суммы по арендаторам')]
+    #[OA\Response(response: 200, description: 'Суммы и количество начислений, сравнение аренды по месяцам и суммы по арендаторам. depositMissing показывает число договоров с положительным обеспечением без действующего начисления.')]
     public function reportSummary(
         #[CurrentUser]
         User $actor,

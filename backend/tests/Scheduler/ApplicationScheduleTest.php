@@ -18,9 +18,9 @@ use Symfony\Component\Scheduler\Generator\MessageGenerator;
 
 final class ApplicationScheduleTest extends TestCase
 {
-    public function testTheSchedulerRetriesBeforeSkippingTheCompletedMoscowMonth(): void
+    public function testTheSchedulerRetriesAndRunsAgainOnTheNextMoscowDay(): void
     {
-        $clock = new MockClock('2026-12-31 20:57:58 UTC');
+        $clock = new MockClock('2026-12-29 20:57:58 UTC');
         $events = new EventDispatcher();
         $schedule = new ApplicationSchedule($events, $clock);
         $generator = new MessageGenerator($schedule, 'default', $clock);

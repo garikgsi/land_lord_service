@@ -5,14 +5,42 @@ import {
   IconTransfer,
   IconCircleCheck,
   IconDiscount,
+  IconEdit,
   IconReceipt,
   IconRestore,
   IconTrash,
 } from '@tabler/icons-vue';
+import { contractAccrualTypeLabels } from '../store/contracts.ts';
 import { compareDecimal } from './decimal.ts';
 import type { ContractAccrualAction } from '../types/components/ContractAccrualAction';
 import type { ActionMenuItem } from '../types/components/ui/ActionMenu';
-import type { ContractAccrual } from '../types/models/ContractAccrual';
+import type { ContractAccrual, ContractAccrualList, PeriodAccrualType } from '../types/models/ContractAccrual';
+import type { TableRowAction } from '../types/components/ui/DataTable';
+
+export const accrualCreationLabels = { ...contractAccrualTypeLabels, both: 'Аренда и коммуналка' };
+
+export function accrualCreationItems(
+  periods: ContractAccrualList['accrualPeriodsByType'],
+  openPeriod: (type: PeriodAccrualType) => void,
+  openDeposit: () => void,
+): TableRowAction[] {
+  const items: TableRowAction[] = [];
+
+  if (periods) {
+    for (const type of ['rent', 'utility', 'both'] as const) {
+      items.push({
+        value: type,
+        label: accrualCreationLabels[type],
+        disabled: !periods[type].length,
+        run: () => openPeriod(type),
+      });
+    }
+  }
+
+  items.push({ value: 'securityDeposit', label: accrualCreationLabels.securityDeposit, run: openDeposit });
+
+  return items;
+}
 
 export function contractAccrualMenuItems(
   row: ContractAccrual,
@@ -21,6 +49,17 @@ export function contractAccrualMenuItems(
   deletablePaymentCount: number,
 ): ActionMenuItem<ContractAccrualAction>[] {
   const items: ActionMenuItem<ContractAccrualAction>[] = [];
+
+  function appendRemoval() {
+    if (row.canDeleteAccrual) {
+      items.push({
+        value: 'removeAccrual',
+        label: 'Удалить начисление',
+        icon: IconTrash,
+        iconColor: 'danger',
+      });
+    }
+  }
 
   if (row.utility) {
     const { status, canRecordPayment, canCancel } = row.utility;
@@ -53,6 +92,8 @@ export function contractAccrualMenuItems(
         disabled: status !== 'unpaid',
       });
     }
+
+    appendRemoval();
 
     return items;
   }
@@ -88,6 +129,15 @@ export function contractAccrualMenuItems(
         disabled: row.payments.length === 0,
       },
     );
+  }
+
+  if (row.canEditAmount) {
+    items.push({
+      value: 'manual',
+      label: 'Изменить сумму начисления',
+      icon: IconEdit,
+      iconColor: 'primary',
+    });
   }
 
   if (canCorrect) {
@@ -137,6 +187,8 @@ export function contractAccrualMenuItems(
       description,
     });
   }
+
+  appendRemoval();
 
   return items;
 }

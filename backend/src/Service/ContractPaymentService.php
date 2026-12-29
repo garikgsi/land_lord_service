@@ -73,15 +73,21 @@ final readonly class ContractPaymentService
                     SELECT contract_id, SUM(amount) AS amount
                     FROM active_payments WHERE is_deposit_credit GROUP BY contract_id
                 )
-                SELECT a.contract_id, a.amount::text AS charged,
-                       GREATEST(a.amount - COALESCE(r.amount, 0), 0)::text AS debt,
+                SELECT a.contract_id, COALESCE(latest.amount, a.amount)::text AS charged,
+                       GREATEST(COALESCE(latest.amount, a.amount) - COALESCE(r.amount, 0), 0)::text AS debt,
                        GREATEST(COALESCE(r.amount, 0) - COALESCE(c.amount, 0), 0)::text AS available,
                        COALESCE(r.amount, 0)::text AS received,
                        COALESCE(c.amount, 0)::text AS credited
                 FROM contract_accruals a CROSS JOIN timestamp_at t
+                LEFT JOIN LATERAL (
+                    SELECT amount FROM contract_accruals_correction
+                    WHERE contract_accrual_id = a.id AND created_at <= t.value
+                    ORDER BY created_at DESC, id DESC LIMIT 1
+                ) latest ON true
                 LEFT JOIN receipts r ON r.contract_accrual_id = a.id
                 LEFT JOIN credits c ON c.contract_id = a.contract_id
                 WHERE a.is_security_deposit AND a.contract_id IN (?) AND a.created_at <= t.value
+                    AND (a.deleted_at IS NULL OR a.deleted_at > t.value)
                 SQL,
             [$time, $contractIds, $contractIds],
             [ParameterType::STRING, ArrayParameterType::INTEGER, ArrayParameterType::INTEGER],

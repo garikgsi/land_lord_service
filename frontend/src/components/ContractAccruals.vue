@@ -25,7 +25,7 @@ import ContractAccrualFilters from './ContractAccrualFilters.vue';
 import ContractAccrualListItem from './ContractAccrualListItem.vue';
 import useApi, { ApiError } from '../use/api';
 import useEvent from '../use/event';
-import { contractAccrualMenuItems } from '../use/contractAccrualActions';
+import { accrualCreationItems, accrualCreationLabels, contractAccrualMenuItems } from '../use/contractAccrualActions';
 import { compareDecimal } from '../use/decimal';
 import { formatTableMoney } from '../use/tableMoney';
 import { formatMoney, formatRubles } from '../use/moneyFormat';
@@ -36,7 +36,7 @@ import type {
 } from '../types/components/ContractAccrualAction';
 import type { TableAction, TableColumn, TableCreateAction } from '../types/components/ui/DataTable';
 import type { ActionMenuItem } from '../types/components/ui/ActionMenu';
-import type { ContractAccrual, ContractAccrualList, ContractAccrualReport, ContractAccrualReportRow, ContractAccrualType, MonetaryContractAccrual, UtilityAccrualStatus, UtilityContractAccrual } from '../types/models/ContractAccrual';
+import type { ContractAccrual, ContractAccrualList, ContractAccrualReport, ContractAccrualReportRow, ContractAccrualType, MonetaryContractAccrual, PeriodAccrualType, UtilityAccrualStatus, UtilityContractAccrual } from '../types/models/ContractAccrual';
 import type { ContractPaymentPeriod, SecurityDepositBalance } from '../types/models/Contract';
 import { DATA_SAVED_MESSAGE } from '../messages';
 
@@ -90,15 +90,37 @@ const paymentsAccrual = computed(() =>
 const saving = ref(false);
 const canRecordPayment = ref(false);
 const canAddAccrual = ref(false);
+const canChargeDeposit = ref(false);
+const securityBalance = ref<SecurityDepositBalance | null>(null);
+const chargingDeposit = ref(false);
+const removal = ref<ContractAccrual | null>(null);
+const removalMessage = computed(() => {
+  const row = removal.value;
+
+  if (!row) return '';
+
+  const label = contractAccrualTypeLabels[row.accrualType];
+  const dates = row.isSecurityDeposit ? '' : ' за ' + period(row.periodMonth, row.billingMonths);
+  const amount = row.utility ? '' : ' на сумму ' + formatRubles(row.amount);
+
+  return 'Удалить начисление «' + label + '»' + dates + amount + ' по договору № ' + row.contract.contractNum + '?';
+});
 const nextAccrualPeriod = ref<string | null>(null);
 const availableAccrualPeriods = ref<string[]>([]);
+const accrualPeriodsByType = ref<ContractAccrualList['accrualPeriodsByType']>();
+const selectedAccrualType = ref<PeriodAccrualType>();
 const selectedAccrualPeriod = ref<string | null>(null);
 const reportAddRow = ref<ContractAccrualReportRow | null>(null);
 const addAccrualError = ref('');
+const addAccrualTitle = computed(() => selectedAccrualType.value ? accrualCreationLabels[selectedAccrualType.value] : 'Добавить начисление');
 const addablePeriods = computed(() => {
   const reportRow = reportAddRow.value;
 
-  if (!reportRow) return availableAccrualPeriods.value;
+  if (!reportRow) {
+    return selectedAccrualType.value
+      ? accrualPeriodsByType.value?.[selectedAccrualType.value] ?? []
+      : availableAccrualPeriods.value;
+  }
 
   return reportRows.value.some((row) =>
     row.id === reportRow.id && row.periodMonth === reportRow.periodMonth && row.canAddAccrual,
@@ -421,7 +443,7 @@ function reportMenuItems(row: ContractAccrualReportRow): ActionMenuItem<ReportAc
   }
 
   if (row.rent) {
-    items.push(...menuItems(row.rent).filter(({ value }) => value === 'discount' || value === 'restore'));
+    items.push(...menuItems(row.rent).filter(({ value }) => value === 'manual' || value === 'discount' || value === 'restore'));
   }
 
   if (row.utility) {
@@ -451,6 +473,12 @@ function selectAction(row: ContractAccrual, kind: ContractAccrualAction) {
   if (loading.value || saving.value || !item || item.disabled) return;
 
   actionError.value = '';
+
+  if (kind === 'removeAccrual') {
+    removal.value = row;
+
+    return;
+  }
 
   if (kind === 'utilityFull' || kind === 'utilityPartial') {
     if (row.utility) void submitUtility(row, kind === 'utilityFull' ? 'paid' : 'partial');
@@ -547,6 +575,7 @@ async function submit(row: MonetaryContractAccrual, request: ContractAccrualRequ
         }),
       });
       showNotice({
+        manual: 'Сумма начисления изменена.',
         discount: 'Скидка применена.',
         restore: 'Полное начисление восстановлено.',
       }[request.kind]);
@@ -597,10 +626,18 @@ async function submitUtility(row: UtilityContractAccrual, status: Exclude<Utilit
   }
 }
 
-function openAddAccrual(reportRow: ContractAccrualReportRow | null = null) {
-  const period = reportRow?.periodMonth ?? nextAccrualPeriod.value;
+function preferredPeriod(periods: string[]) {
+  const next = nextAccrualPeriod.value;
+
+  return (next && periods.find((period) => period >= next)) || periods[0];
+}
+
+function openAddAccrual(reportRow: ContractAccrualReportRow | null = null, type?: PeriodAccrualType) {
+  const period = reportRow?.periodMonth ?? (type ? preferredPeriod(accrualPeriodsByType.value?.[type] ?? []) : nextAccrualPeriod.value);
 
   if (loading.value || saving.value || !period) return;
+
+  selectedAccrualType.value = type;
 
   actionError.value = '';
   addAccrualError.value = '';
@@ -609,6 +646,7 @@ function openAddAccrual(reportRow: ContractAccrualReportRow | null = null) {
 }
 
 function closeAddAccrual() {
+  selectedAccrualType.value = undefined;
   selectedAccrualPeriod.value = null;
   reportAddRow.value = null;
 }
@@ -616,6 +654,36 @@ function closeAddAccrual() {
 async function refreshAfterMutation(nextPage = page.value) {
   events.emit('contract-accruals-changed', eventSource);
   await load(nextPage);
+}
+
+async function confirmAccrualChange() {
+  const row = removal.value;
+
+  if (saving.value || (!row && !chargingDeposit.value)) return;
+
+  saving.value = true;
+  actionError.value = '';
+
+  try {
+    if (row) {
+      await api('/api/contracts/' + row.contract.id + '/accruals/' + row.id, { method: 'DELETE' });
+      showNotice('Начисление удалено.');
+    } else {
+      const result = await api<{ amount: `${number}` }>(path.value + '/security-deposit', { method: 'POST' });
+
+      showNotice('Начислен обеспечительный платёж ' + formatRubles(result.amount) + '.');
+    }
+
+    await refreshAfterMutation(row ? page.value : 1);
+  } catch (e) {
+    actionError.value = errorText(e);
+
+    if (e instanceof ApiError && [403, 404, 409].includes(e.status)) await load();
+  } finally {
+    removal.value = null;
+    chargingDeposit.value = false;
+    saving.value = false;
+  }
 }
 
 async function addAccrual() {
@@ -630,7 +698,7 @@ async function addAccrual() {
   try {
     await api(endpoint, {
       method: 'POST',
-      body: JSON.stringify({ periodMonth: selectedAccrualPeriod.value }),
+      body: JSON.stringify({ periodMonth: selectedAccrualPeriod.value, type: selectedAccrualType.value }),
     });
     closeAddAccrual();
     showNotice(DATA_SAVED_MESSAGE);
@@ -641,8 +709,14 @@ async function addAccrual() {
     if (e instanceof ApiError && [403, 404, 409].includes(e.status)) {
       await load(nextPage);
 
-      if (!reportRow && !canSubmitAccrual.value && nextAccrualPeriod.value) {
-        selectedAccrualPeriod.value = nextAccrualPeriod.value;
+      if (!reportRow && !canSubmitAccrual.value) {
+        const period = preferredPeriod(addablePeriods.value);
+
+        if (period) selectedAccrualPeriod.value = period;
+        else {
+          actionError.value = addAccrualError.value;
+          closeAddAccrual();
+        }
       }
     }
   } finally {
@@ -695,10 +769,16 @@ async function load(nextPage = page.value) {
     refreshPaymentPermissions();
     canRecordPayment.value = result.canRecordPayment;
     canAddAccrual.value = result.canAddAccrual;
+    canChargeDeposit.value = result.canChargeDeposit;
     nextAccrualPeriod.value = result.nextAccrualPeriod;
     availableAccrualPeriods.value = result.availableAccrualPeriods;
 
-    if (!registry.value) emit('balanceChange', result.securityBalance ?? null);
+    accrualPeriodsByType.value = result.accrualPeriodsByType;
+
+    if (!registry.value) {
+      securityBalance.value = result.securityBalance ?? null;
+      emit('balanceChange', securityBalance.value);
+    }
 
     canCorrect.value = result.canCorrect;
   } catch (e) {
@@ -727,14 +807,30 @@ onBeforeUnmount(() => {
   clearTimeout(expiryTimer);
 });
 
-const createAction = computed<TableCreateAction | undefined>(() => !props.accrualId && !registry.value && canAddAccrual.value ? {
-  label: 'Добавить начисление',
-  mobileText: 'Начисление',
-  text: 'Добавить начисление',
-  variant: 'secondary',
-  run: openAddAccrual,
-  disabled: loading.value || saving.value || !!error.value || !nextAccrualPeriod.value,
-} : undefined);
+const createAction = computed<TableCreateAction | undefined>(() => {
+  if (!contract.value || props.accrualId || (!canAddAccrual.value && !canChargeDeposit.value)) return;
+
+  const action = {
+    label: 'Добавить начисление',
+    mobileText: 'Начисление',
+    text: 'Добавить начисление',
+    variant: 'secondary' as const,
+    disabled: loading.value || saving.value || !!error.value,
+  };
+
+  if (!canChargeDeposit.value) {
+    return { ...action, run: openAddAccrual, disabled: action.disabled || !nextAccrualPeriod.value };
+  }
+
+  return {
+    ...action,
+    items: accrualCreationItems(
+      canAddAccrual.value ? accrualPeriodsByType.value : undefined,
+      (type) => openAddAccrual(null, type),
+      () => { chargingDeposit.value = true; },
+    ),
+  };
+});
 const tableActions = computed<TableAction[]>(() => registry.value ? [
   {
     id: 'excel',
@@ -999,6 +1095,22 @@ const tableActions = computed<TableAction[]>(() => registry.value ? [
       <Badge wrap>
         {{ monthlyPaymentLabel }}
       </Badge>
+      <div
+        v-if="securityBalance?.missing"
+        class="alert alert-danger w-100 mb-0"
+        role="alert"
+      >
+        <IconAlertTriangle
+          class="alert-icon"
+          aria-hidden="true"
+        />
+        <div>
+          <strong>
+            Обеспечительный платеж не начислен!
+          </strong>
+          Долг по договору {{ formatRubles(securityBalance.debt) }}
+        </div>
+      </div>
     </template>
     <template
       v-if="!accrualId"
@@ -1126,6 +1238,11 @@ const tableActions = computed<TableAction[]>(() => registry.value ? [
         >
           КАНИКУЛЫ
         </div>
+        <TableMoneyWithDetails
+          v-else-if="row.adjustment === 'manual'"
+          :amount="row.amount"
+          details="Ручная корректировка"
+        />
         <TableMoney
           v-else-if="row.adjustment !== 'discount'"
           :amount="row.amount"
@@ -1252,7 +1369,7 @@ const tableActions = computed<TableAction[]>(() => registry.value ? [
   </DataTable>
   <FormModal
     v-if="selectedAccrualPeriod !== null"
-    title="Добавить начисление"
+    :title="addAccrualTitle"
     compact
     :busy="saving"
     @close="closeAddAccrual"
@@ -1304,6 +1421,23 @@ const tableActions = computed<TableAction[]>(() => registry.value ? [
       </div>
     </form>
   </FormModal>
+  <ConfirmModal
+    v-if="removal"
+    title="Удалить начисление"
+    :message="removalMessage"
+    :busy="saving"
+    @confirm="confirmAccrualChange"
+    @cancel="removal = null"
+  />
+  <ConfirmModal
+    v-if="chargingDeposit"
+    title="Начислить обеспечительный платёж"
+    message="Начислить обеспечительный платёж в сумме, указанной в договоре?"
+    variant="info"
+    :busy="saving"
+    @confirm="confirmAccrualChange"
+    @cancel="chargingDeposit = false"
+  />
   <ConfirmModal
     v-if="utilityCancellation"
     title="Отменить начисление"

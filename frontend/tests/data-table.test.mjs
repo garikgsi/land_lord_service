@@ -45,6 +45,20 @@ test('DataTable paginates complete lists by default and preserves server pages',
     }
 
     const rows = Array.from({ length: 45 }, (_, i) => ({ id: i + 1, name: 'record-' + (i + 1) }));
+    const createMenu = await render({
+      rows: [],
+      createAction: {
+        label: 'Добавить начисление',
+        mobileText: 'Начисление',
+        text: 'Добавить начисление',
+        variant: 'secondary',
+        items: [{ value: 'securityDeposit', label: 'Обеспечительный платёж', run() {} }],
+      },
+    });
+
+    assert.match(createMenu, /<button[^>]*btn-secondary dropdown-toggle[^>]*aria-label="Добавить начисление"[^>]*aria-haspopup="menu"/);
+    assert.match(createMenu, /<span class="d-md-none">\s*Начисление\s*<\/span>/);
+
     const client = await render({ rows });
     const remote = await render({ rows: rows.slice(20, 40), total: 100, page: 2 });
     const mobile = await render({
@@ -184,6 +198,7 @@ test('contract tables render the payment deadline and right-align the rent amoun
       status: 'active',
       isSigned: true,
     };
+
     function renderTable(component, props) {
       const app = createSSRApp({ render: () => h(component, { items: [item], mobileList: true, ...props }) });
 

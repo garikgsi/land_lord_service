@@ -32,6 +32,7 @@ export interface DashboardAccrualSummary {
   difference: Decimal;
   rentPosted: number;
   rentMissing: number;
+  depositMissing: number;
   utilityPosted: number;
   utilityMissing: number;
   previousRent: Decimal;
@@ -68,7 +69,7 @@ export interface DashboardMeterVerificationSummary {
   nextDate: string | null;
   nextObjectName: string | null;
   nextUtilityName: string | null;
-  installedByUtility: { id: number; name: string; count: number }[];
+  installedByUtility: { id: number; name: string; count: number; monthlyCounts: number[] }[];
   months: { month: string; count: number }[];
 }
 

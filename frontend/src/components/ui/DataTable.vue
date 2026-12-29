@@ -227,7 +227,7 @@ function rowActions(row: T): TableRowAction[] {
   return actions;
 }
 
-function selectRowAction(actions: readonly TableRowAction[], value: string) {
+function selectTableAction(actions: readonly TableRowAction[], value: string) {
   const action = actions.find((item) => item.value === value);
 
   if (action && !props.loading && !action.disabled) void action.run();
@@ -448,6 +448,28 @@ function rowKeydown(event: KeyboardEvent, row: T) {
                 {{ createAction.text ?? 'Добавить' }}
               </span>
             </RouterLink>
+            <ActionMenu
+              v-else-if="createAction && 'items' in createAction"
+              :label="createAction.label"
+              :variant="createAction.variant ?? 'primary'"
+              :items="createAction.items"
+              :disabled="createAction.disabled"
+              floating
+              @select="selectTableAction(createAction.items, $event)"
+            >
+              <template #trigger>
+                <IconPlus
+                  :size="18"
+                  aria-hidden="true"
+                />
+                <span class="d-md-none">
+                  {{ createAction.mobileText }}
+                </span>
+                <span class="d-none d-md-inline">
+                  {{ createAction.text ?? 'Добавить' }}
+                </span>
+              </template>
+            </ActionMenu>
             <button
               v-else-if="createAction"
               type="button"
@@ -583,7 +605,7 @@ function rowKeydown(event: KeyboardEvent, row: T) {
               :disabled="loading"
               icon-only
               floating
-              @select="selectRowAction(entry.actions, $event)"
+              @select="selectTableAction(entry.actions, $event)"
             />
           </template>
         </DataListItem>
@@ -698,7 +720,7 @@ function rowKeydown(event: KeyboardEvent, row: T) {
                 :disabled="loading"
                 icon-only
                 floating
-                @select="selectRowAction(entry.actions, $event)"
+                @select="selectTableAction(entry.actions, $event)"
               />
             </div>
           </td>

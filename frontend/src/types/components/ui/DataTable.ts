@@ -37,7 +37,11 @@ export type TableCreateAction = {
   mobileText: string;
   text?: string;
   variant?: 'primary' | 'secondary';
-} & ({ to: RouteLocationRaw } | { run: () => void; disabled?: boolean });
+} & (
+  | { to: RouteLocationRaw }
+  | { run: () => void; disabled?: boolean }
+  | { items: readonly TableRowAction[]; disabled?: boolean }
+);
 
 export type TableAction = {
   id: string;

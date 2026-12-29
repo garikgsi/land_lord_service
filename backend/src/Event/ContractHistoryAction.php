@@ -10,6 +10,10 @@ enum ContractHistoryAction: string
     case SpaceVersion = 'space_version';
     case AccrualCreated = 'accrual_created';
     case AccrualRecalculated = 'accrual_recalculated';
+    case AccrualCorrected = 'accrual_corrected';
+    case DepositRecalculated = 'deposit_recalculated';
+    case AccrualDeleted = 'accrual_deleted';
+    case UtilityAccrualDeleted = 'utility_accrual_deleted';
     case DiscountApplied = 'discount_applied';
     case HolidayGranted = 'holiday_granted';
     case PaymentRecorded = 'payment_recorded';

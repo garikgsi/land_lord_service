@@ -25,6 +25,7 @@ const receiptPeriod = computed(() => month.format(new Date(props.summary.payment
 const hasDebt = computed(() => compareDecimal(props.summary.remaining, '0') > 0);
 const debtTone = computed(() => hasDebt.value ? 'red' : 'green');
 const unpaidUtilityCount = computed(() => props.summary.utilityUnpaid + props.summary.utilityPartial);
+const objectDebtAccent = computed(() => unpaidUtilityCount.value > 0 ? 'red' : undefined);
 const paymentAccent = computed(() => {
   if (hasDebt.value || unpaidUtilityCount.value > 0) return 'red';
 
@@ -36,7 +37,7 @@ const debtParts = computed(() => {
 
   return [
     { label: 'Аренда', color: 'red', amount: props.summary.rentDue },
-    { label: 'Обеспечение', color: 'blue', amount: props.summary.depositDue },
+    { label: 'Обеспечительные платежи', color: 'blue', amount: props.summary.depositDue },
   ].map(({ label, color, amount }) => ({
     label,
     color,
@@ -170,11 +171,15 @@ const objectPie = computed<DashboardMiniChartData>(() => ({
     </div>
 
     <div class="col-12 col-sm-6 col-xl-3">
-      <section class="card card-sm h-100">
+      <section
+        class="card card-sm h-100"
+        :data-dashboard-accent="objectDebtAccent"
+      >
         <div class="card-body">
           <DashboardCardHeading
             :icon="IconChartPie"
             title="Долги по объектам"
+            :icon-color="objectDebtAccent"
           />
           <div class="text-secondary small text-end">
             {{ debtPeriod }}

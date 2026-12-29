@@ -109,6 +109,12 @@ const paymentStatus = computed(() => {
       </template>
     </div>
     <div
+      v-if="accrual.adjustment === 'manual'"
+      class="small text-secondary"
+    >
+      Ручная корректировка
+    </div>
+    <div
       class="d-flex flex-wrap align-items-baseline gap-1 small"
       :class="paymentStatus.color"
     >

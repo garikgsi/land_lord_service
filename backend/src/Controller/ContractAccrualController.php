@@ -54,12 +54,15 @@ final class ContractAccrualController extends AbstractController
 
     #[Route('', methods: ['POST'])]
     #[OA\Post(
-        description: 'Бухгалтер, директор или суперадминистратор создаёт только недостающие начисления за выбранный расчётный период подписанного договора. Доступные начала периодов возвращает GET. Если в месяце есть действующее начисление коммуналки, начисляется полный месячный платёж аренды. В остальных случаях новая аренда рассчитывается по дням действия договора. Существующие начисления и отменённая коммуналка сохраняются.',
+        description: 'Бухгалтер, директор или администратор создаёт только недостающие начисления за выбранный расчётный период подписанного договора. GET возвращает периоды по видам в accrualPeriodsByType. При type=rent или utility добавляется только выбранный вид. Для both нужны обе недостающие строки за период. Без type добавляются все недостающие строки. Если в месяце есть действующее начисление коммуналки, начисляется полный месячный платёж аренды. В остальных случаях новая аренда рассчитывается по дням действия договора. Существующие начисления и отменённая коммуналка сохраняются.',
         summary: 'Добавить недостающие начисления',
     )]
     #[OA\RequestBody(required: true, content: new OA\JsonContent(
         required: ['periodMonth'],
-        properties: [new OA\Property(property: 'periodMonth', description: 'Первое число выбранного месяца начисления', type: 'string', format: 'date', example: '2027-02-01')],
+        properties: [
+            new OA\Property(property: 'periodMonth', description: 'Первое число выбранного месяца начисления', type: 'string', format: 'date', example: '2027-02-01'),
+            new OA\Property(property: 'type', description: 'Аренда, коммуналка или обе строки одновременно.', type: 'string', enum: ['rent', 'utility', 'both']),
+        ],
     ))]
     #[OA\Response(response: 201, description: 'Начисление создано', content: new OA\JsonContent(
         required: ['periodMonth'],
@@ -80,9 +83,59 @@ final class ContractAccrualController extends AbstractController
         ContractAccrualService $accruals
     ): JsonResponse
     {
-        $accruals->addAccrual($contract, $input->periodMonth, $actor);
+        $accruals->addAccrual($contract, $input->periodMonth, $actor, $input->type);
 
         return $this->json(['periodMonth' => $input->periodMonth], Response::HTTP_CREATED);
+    }
+
+    #[Route('/security-deposit', methods: ['POST'])]
+    #[OA\Post(
+        description: 'Юрист, бухгалтер, директор или администратор начисляет обеспечение в сумме подписанного договора за текущую дату по Москве. Действующее начисление исключает повторное создание.',
+        summary: 'Начислить обеспечительный платёж',
+    )]
+    #[OA\Response(response: 201, description: 'Обеспечение начислено', content: new OA\JsonContent(
+        required: ['amount'],
+        properties: [new OA\Property(property: 'amount', type: 'string')],
+    ))]
+    #[OA\Response(ref: '#/components/responses/Unauthorized', response: 401)]
+    #[OA\Response(ref: '#/components/responses/Forbidden', response: 403)]
+    #[OA\Response(response: 404, description: 'Договор не найден')]
+    #[OA\Response(response: 409, description: 'Договор не подписан, сумма нулевая или начисление уже существует')]
+    public function addDeposit(
+        #[MapEntity(id: 'id')]
+        Contract $contract,
+        #[CurrentUser]
+        User $actor,
+        ContractAccrualService $accruals
+    ): JsonResponse
+    {
+        $accruals->addDeposit($contract, $actor);
+
+        return $this->json(['amount' => $contract->getSecurityPayment()], Response::HTTP_CREATED);
+    }
+
+    #[Route('/{accrualId}', requirements: ['accrualId' => '\\d+'], methods: ['DELETE'])]
+    #[OA\Delete(
+        description: 'Администратор удаляет начисление любого типа без действующих оплат и зачётов. Строка исключается из расчётов, история сохраняется. За текущий период планировщик может снова начислить аренду и коммуналку.',
+        summary: 'Удалить неоплаченное начисление',
+    )]
+    #[OA\Response(response: 204, description: 'Начисление удалено')]
+    #[OA\Response(ref: '#/components/responses/Unauthorized', response: 401)]
+    #[OA\Response(ref: '#/components/responses/Forbidden', response: 403)]
+    #[OA\Response(response: 404, description: 'Договор или начисление не найдено')]
+    #[OA\Response(response: 409, description: 'Есть полная или частичная оплата либо зачёт')]
+    public function deleteAccrual(
+        #[MapEntity(id: 'id')]
+        Contract $contract,
+        int $accrualId,
+        #[CurrentUser]
+        User $actor,
+        ContractAccrualService $accruals
+    ): Response
+    {
+        $accruals->deleteAccrual($contract, $accrualId, $actor);
+
+        return new Response(status: Response::HTTP_NO_CONTENT);
     }
 
     #[Route('/{accrualId}/payments', requirements: ['accrualId' => '\\d+'], methods: ['POST'])]
@@ -196,7 +249,7 @@ final class ContractAccrualController extends AbstractController
 
     #[Route('/{accrualId}/corrections', requirements: ['accrualId' => '\\d+'], methods: ['POST'])]
     #[OA\Post(
-        description: 'Скидку может оформить директор или администратор. Полное начисление доступно директору и суперадминистратору. Юрист может применить скидку и восстановить исходную долю по договорному начислению каникул до даты их окончания включительно.',
+        description: 'Только администратор может задать итоговую сумму аренды или обеспечения через manual, включая оплаченные и прошедшие периоды. Оплаты сохраняются. Несовпадение expectedAmount даёт 409. Скидка и полное начисление доступны директору и администратору. Юрист может применить скидку и восстановить исходную долю по договорному начислению каникул до даты их окончания включительно.',
         summary: 'Скорректировать или восстановить начисление',
     )]
     #[OA\RequestBody(required: true, content: new OA\JsonContent(ref: '#/components/schemas/ContractAccrualCorrectionInput'))]
@@ -204,6 +257,8 @@ final class ContractAccrualController extends AbstractController
     #[OA\Response(ref: '#/components/responses/Forbidden', response: 403)]
     #[OA\Response(ref: '#/components/responses/Conflict', response: 409)]
     #[OA\Response(ref: '#/components/responses/ValidationError', response: 422)]
+    #[OA\Response(ref: '#/components/responses/Unauthorized', response: 401)]
+    #[OA\Response(response: 404, description: 'Договор или денежное начисление не найдено')]
     public function correct(
         #[MapEntity(id: 'id')]
         Contract $contract,

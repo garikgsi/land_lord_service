@@ -34,8 +34,8 @@ class ContractAccrualCorrection
         #[ORM\Column(name: 'amount', type: Types::DECIMAL, columnDefinition: 'NUMERIC')]
         private string $amount,
         #[ORM\ManyToOne]
-        #[ORM\JoinColumn(name: 'created_by_id', nullable: false, onDelete: 'RESTRICT')]
-        private User $createdBy,
+        #[ORM\JoinColumn(name: 'created_by_id', nullable: true, onDelete: 'RESTRICT')]
+        private ?User $createdBy,
         #[ORM\Column(name: 'comment', type: Types::TEXT, nullable: true)]
         private ?string $comment = null,
     ) {
@@ -97,12 +97,12 @@ class ContractAccrualCorrection
         $this->amount = $amount;
     }
 
-    public function getCreatedBy(): User
+    public function getCreatedBy(): ?User
     {
         return $this->createdBy;
     }
 
-    public function setCreatedBy(User $createdBy): void
+    public function setCreatedBy(?User $createdBy): void
     {
         $this->createdBy = $createdBy;
     }

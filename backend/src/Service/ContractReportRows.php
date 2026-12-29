@@ -171,6 +171,7 @@ final class ContractReportRows
     private function accrualComment(array $item): string
     {
         $accrued = match ($item['adjustment']) {
+            'manual' => 'Ручная корректировка',
             'holiday' => 'КАНИКУЛЫ',
             'discount' => $this->discount($item['discount']),
             default => '',

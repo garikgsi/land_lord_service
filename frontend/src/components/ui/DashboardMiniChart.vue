@@ -88,7 +88,7 @@ const options = computed<ApexChartOptions>(() => {
   }
 
   return {
-    chart: { ...appearance, type: 'bar' },
+    chart: { ...appearance, type: 'bar', stacked: chart.stacked ?? false },
     series: chart.series.map(({ name, data }) => ({ name, data })),
     colors: chart.series.map(({ color }) => 'var(--tblr-' + color + ')'),
     theme: { tokens: true },
@@ -96,7 +96,7 @@ const options = computed<ApexChartOptions>(() => {
     dataLabels: { enabled: false },
     xaxis: { categories: chart.labels },
     yaxis: { min: 0 },
-    plotOptions: { bar: { columnWidth: '72%', borderRadius: chart.currency ? 0 : 2 } },
+    plotOptions: { bar: { columnWidth: '72%', borderRadius: chart.currency || chart.stacked ? 0 : 2 } },
     tooltip: { y: { formatter: (value: number) => chart.currency ? formatDashboardMoney(value) : value.toLocaleString('ru-RU') } },
   };
 });
@@ -136,12 +136,10 @@ const barAxis = computed(() => {
 
   if (chart.type !== 'bar') return [];
 
-  const values = chart.series.length === 1 ? chart.series[0].data : [];
-
   return chart.labels.map((title, index) => ({
     title,
-    label: chart.axisLabels?.[index],
-    value: values[index] === undefined ? undefined : count.format(values[index]),
+    label: chart.axisLabels?.[index]?.label,
+    value: chart.axisLabels?.[index] && count.format(chart.axisLabels[index].value),
   }));
 });
 const signature = computed(() => JSON.stringify(props.chart));

@@ -766,7 +766,7 @@ nelmio_api_doc:
               type: array
               items:
                 type: object
-                required: [id, name, count]
+                required: [id, name, count, monthlyCounts]
                 properties:
                   id:
                     type: integer
@@ -775,6 +775,14 @@ nelmio_api_doc:
                   count:
                     type: integer
                     minimum: 1
+                  monthlyCounts:
+                    description: Количество предстоящих поверок этой коммуникации по месяцам в порядке массива months, включая нули.
+                    type: array
+                    minItems: 6
+                    maxItems: 6
+                    items:
+                      type: integer
+                      minimum: 0
             months:
               type: array
               minItems: 6
@@ -1179,12 +1187,17 @@ nelmio_api_doc:
         SecurityDepositBalance:
           type: object
           nullable: true
-          required: [charged, debt, available]
+          required: [charged, debt, available, missing]
           properties:
+            missing:
+              type: boolean
+              description: В подписанном договоре предусмотрена положительная сумма обеспечения, но действующего начисления нет.
             charged:
               type: string
+              description: При отсутствии начисления равна нулю.
             debt:
               type: string
+              description: До создания начисления берётся из суммы обеспечения в подписанном договоре.
             available:
               type: string
         RentalObjectFinances:
@@ -1470,7 +1483,7 @@ nelmio_api_doc:
               description: "Для нового помещения обязательна положительная площадь при usesArea=true. Для прежнего помещения null сохраняет площадь. Отрицательный остаток запрещён (422). При usesArea=false переданное значение игнорируется, площадь договора равна 0."
             spaceName:
               type: "string"
-              description: "Пустое значение: площадь + кв.м + Renter.name."
+              description: "При создании пустое название формируется по площади и имени арендатора. Для существующего договора непустое значение переименовывает общее помещение, в том числе после подписания. Пустое значение сохраняет название."
             previousContractId:
               type: "integer"
               nullable: true
@@ -1752,7 +1765,7 @@ nelmio_api_doc:
               description: 'Положительный порядковый номер версии или отрицательный идентификатор финансового события.'
             type:
               type: string
-              enum: [created, amendment, termination, indexation, accrual_created, accrual_recalculated, discount_applied, holiday_granted, payment_recorded, payment_cancelled, accrual_restored, deposit_charged, deposit_received, deposit_credited, deposit_receipt_cancelled, deposit_credit_cancelled, utility_accrual_created, utility_partial_payment, utility_full_payment, utility_accrual_cancelled]
+              enum: [created, amendment, termination, indexation, accrual_created, accrual_recalculated, accrual_corrected, deposit_recalculated, accrual_deleted, utility_accrual_deleted, discount_applied, holiday_granted, payment_recorded, payment_cancelled, accrual_restored, deposit_charged, deposit_received, deposit_credited, deposit_receipt_cancelled, deposit_credit_cancelled, utility_accrual_created, utility_partial_payment, utility_full_payment, utility_accrual_cancelled]
             validFrom:
               type: string
               format: date-time
@@ -1890,13 +1903,13 @@ nelmio_api_doc:
                   description: Итог начислений за вычетом итога сумм по договору.
         ContractAccrualList:
           type: object
-          required: [items, total, page, pageSize, canRecordPayment, canCorrect, canAddAccrual, nextAccrualPeriod, availableAccrualPeriods]
+          required: [items, total, page, pageSize, canRecordPayment, canCorrect, canChargeDeposit, canAddAccrual, nextAccrualPeriod, availableAccrualPeriods]
           properties:
             items:
               type: array
               items:
                 type: object
-                required: [id, periodMonth, periodStart, periodEnd, billingMonths, paymentDueDate, paymentDueReached, debtAmount, accrualType, amount, utility, adjustment, isHoliday, isSecurityDeposit, depositCreditAmount, canCorrect, discount, contract, objectName, renterName, contractTypeName, fullAccrual, remainingAmount, payment, payments, deletablePayments]
+                required: [id, periodMonth, periodStart, periodEnd, billingMonths, paymentDueDate, paymentDueReached, debtAmount, accrualType, amount, utility, adjustment, isHoliday, isSecurityDeposit, depositCreditAmount, canCorrect, canEditAmount, canDeleteAccrual, discount, contract, objectName, renterName, contractTypeName, fullAccrual, remainingAmount, payment, payments, deletablePayments]
                 properties:
                   id:
                     type: integer
@@ -1946,18 +1959,24 @@ nelmio_api_doc:
                         type: boolean
                   adjustment:
                     type: string
-                    enum: [discount, holiday]
+                    enum: [discount, holiday, manual]
                     nullable: true
-                    description: Действующая скидка или ранее оформленные каникулы
+                    description: Ручная корректировка, действующая скидка или ранее оформленные каникулы
                   isHoliday:
                     type: boolean
                     description: Начисление сформировано по договорному графику каникул.
                   isSecurityDeposit:
                     type: boolean
-                    description: Начисление обеспечения при подписании договора.
+                    description: Начисление обеспечения при подписании или повторном начислении.
                   depositCreditAmount:
                     type: string
                     description: Сумма, которую текущий пользователь может зачесть из обеспечения.
+                  canEditAmount:
+                    type: boolean
+                    description: Администратор может задать итоговую сумму аренды или обеспечения, в том числе после оплаты.
+                  canDeleteAccrual:
+                    type: boolean
+                    description: Администратор может удалить строку без действующих оплат, частичной оплаты и зачётов.
                   canCorrect:
                     type: boolean
                     description: Доступна скидка для этого начисления с учётом роли и срока каникул.
@@ -2062,6 +2081,9 @@ nelmio_api_doc:
                           description: Срок права бухгалтера на удаление. Для директора и администратора — null.
             canRecordPayment:
               type: boolean
+            canChargeDeposit:
+              type: boolean
+              description: В карточке подписанного договора разрешено начислить положительное обеспечение, если действующей строки ещё нет.
             canAddAccrual:
               type: boolean
               description: Доступно ли пользователю действие в карточке договора.
@@ -2070,6 +2092,20 @@ nelmio_api_doc:
               format: date
               nullable: true
               description: Первое число доступного месяца после последнего начисления аренды или первого пропущенного месяца, если более поздних нет. При отсутствии прав или допустимых месяцев возвращается null.
+            accrualPeriodsByType:
+              type: object
+              description: Доступные периоды при canAddAccrual. Для both отсутствуют оба начисления и разрешено создать их вместе.
+              required: [rent, utility, both]
+              properties:
+                rent:
+                  type: array
+                  items: { type: string, format: date }
+                utility:
+                  type: array
+                  items: { type: string, format: date }
+                both:
+                  type: array
+                  items: { type: string, format: date }
             availableAccrualPeriods:
               type: array
               description: Месяцы договора, за которые можно вручную начислить недостающую аренду или коммуналку.
@@ -2138,10 +2174,10 @@ nelmio_api_doc:
           properties:
             type:
               type: string
-              enum: [discount, restore]
+              enum: [discount, restore, manual]
             amount:
               type: string
-              description: Итоговая сумма в рублях. Для восстановления — сумма из fullAccrual.amount.
+              description: Неотрицательная итоговая сумма в рублях. manual допускает увеличение и уменьшение. Для восстановления — сумма из fullAccrual.amount.
               example: '8000.00'
             expectedAmount:
               type: string

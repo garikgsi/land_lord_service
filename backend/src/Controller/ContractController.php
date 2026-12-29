@@ -108,7 +108,7 @@ final class ContractController extends AbstractController
 
     #[Route('/{id}', requirements: ['id' => '\\d+'], methods: ['PUT'])]
     #[IsGranted('RENTAL_REGISTRY_EDIT')]
-    #[OA\Put(description: 'Полная замена реквизитов. До подписания допустимо изменение объекта, типа и площади с переносом резерва и проверкой остатка. Для типа без площади переданное значение игнорируется. После подписания для смены режима учёта площади нужен отдельный договор. Для общего Space создаётся отдельный Space, сохраняя другие договоры. После подписания объект фиксирован. Дату окончания аренды можно исправить с проверкой периодов договоров этого помещения. Изменение площади обновляет тот же Space. Увеличить её можно на свободный остаток объекта, уменьшить — до любого положительного значения. Черновые изменения не архивируются. Подписание isSigned=true необратимо; попытка снять подпись возвращает 409. Изменение ставки действует на начисления следующего расчётного периода. Изменение порядка или дня оплаты сразу обновляет срок текущих и будущих непогашенных начислений. Периодичность сохранённого договора менять нельзя.', summary: 'Исправить договор')]
+    #[OA\Put(description: 'Полная замена реквизитов. До подписания допустимо изменение объекта, типа и площади с переносом резерва и проверкой остатка. Для типа без площади переданное значение игнорируется. После подписания для смены режима учёта площади нужен отдельный договор. Для общего Space создаётся отдельный Space, сохраняя другие договоры. После подписания объект фиксирован. Дату окончания аренды можно исправить с проверкой периодов договоров этого помещения. Изменение площади обновляет тот же Space. Увеличить её можно на свободный остаток объекта, уменьшить — до любого положительного значения. Черновые изменения не архивируются. Подписание isSigned=true необратимо; попытка снять подпись возвращает 409. Название помещения можно менять и после подписания. Изменение обеспечения пересчитывает его начисление. Изменение ставки пересчитывает текущий и будущие периоды. Ручные суммы, скидки, каникулы и оплаты сохраняются. Изменение порядка или дня оплаты сразу обновляет срок текущих и будущих непогашенных начислений. Периодичность сохранённого договора менять нельзя.', summary: 'Исправить договор')]
     #[OA\RequestBody(required: true, content: new OA\JsonContent(ref: '#/components/schemas/ContractInput'))]
     #[OA\Response(response: 200, description: 'Сохранён', content: new OA\JsonContent(ref: '#/components/schemas/Contract'))]
     #[OA\Response(ref: '#/components/responses/Conflict', response: 409)]
@@ -123,7 +123,7 @@ final class ContractController extends AbstractController
         ContractService $contracts
     ): JsonResponse
     {
-        return $this->json($contracts->present($contracts->save($input, $contract, $actor), includeSecurityBalance: true));
+        return $this->json($contracts->present($contracts->save($input, $actor, $contract), includeSecurityBalance: true));
     }
 
     #[Route('/{id}/annulment', requirements: ['id' => '\\d+'], methods: ['PUT'])]
@@ -142,12 +142,12 @@ final class ContractController extends AbstractController
         ContractService $contracts
     ): JsonResponse
     {
-        return $this->json($contracts->present($contracts->annul($contract, new \DateTimeImmutable($input->annulmentDate), $actor)));
+        return $this->json($contracts->present($contracts->annul($contract, new \DateTimeImmutable($input->annulmentDate), $actor), includeSecurityBalance: true));
     }
 
     #[Route('/{id}/amendment', requirements: ['id' => '\\d+'], methods: ['PUT'])]
     #[IsGranted('RENTAL_REGISTRY_EDIT')]
-    #[OA\Put(description: 'Можно изменить арендатора, окончание аренды, платёж за период, порядок и день оплаты и отметку индексации при перезаключении. Изменения действуют сразу; история сохраняется только для подписанного договора. Изменённая сумма применяется к начислениям со следующего расчётного периода. Порядок и день оплаты применяются к текущим и будущим непогашенным начислениям сразу.', summary: 'Изменить условия договора')]
+    #[OA\Put(description: 'Можно изменить арендатора, окончание аренды, платёж за период, порядок и день оплаты и отметку индексации при перезаключении. Изменения действуют сразу; история сохраняется только для подписанного договора. Изменённая сумма пересчитывает текущий и будущие периоды. Скидки, ручные суммы, график каникул и оплаты сохраняются. Порядок и день оплаты применяются к текущим и будущим непогашенным начислениям сразу.', summary: 'Изменить условия договора')]
     #[OA\RequestBody(required: true, content: new OA\JsonContent(ref: '#/components/schemas/ContractAmendmentInput'))]
     #[OA\Response(response: 200, description: 'Договор', content: new OA\JsonContent(ref: '#/components/schemas/Contract'))]
     #[OA\Response(ref: '#/components/responses/ValidationError', response: 422)]
@@ -162,7 +162,7 @@ final class ContractController extends AbstractController
         ContractService $contracts
     ): JsonResponse
     {
-        return $this->json($contracts->present($contracts->amend($contract, $input, $actor)));
+        return $this->json($contracts->present($contracts->amend($contract, $input, $actor), includeSecurityBalance: true));
     }
 
     #[Route('/{id}/indexation', requirements: ['id' => '\\d+'], methods: ['POST'])]
@@ -182,7 +182,7 @@ final class ContractController extends AbstractController
         ContractService $contracts
     ): JsonResponse
     {
-        return $this->json($contracts->present($contracts->index($contract, $input, $actor)));
+        return $this->json($contracts->present($contracts->index($contract, $input, $actor), includeSecurityBalance: true));
     }
 
     #[Route('/{id}', requirements: ['id' => '\\d+'], methods: ['DELETE'])]

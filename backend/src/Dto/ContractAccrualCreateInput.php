@@ -13,6 +13,8 @@ final readonly class ContractAccrualCreateInput
         #[Assert\Date]
         #[Assert\Regex('/-01$/D', message: 'Укажите первое число месяца начисления.')]
         public string $periodMonth,
+        #[Assert\Choice(choices: ['rent', 'utility', 'both'], message: 'Выберите вид начисления.')]
+        public ?string $type = null,
     ) {
     }
 }

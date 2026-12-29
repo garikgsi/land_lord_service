@@ -111,7 +111,6 @@ const utilityPayment = computed({
   set: (value: ContractDraft['utilityPayment']) => { form.utilityPayment = value; },
 });
 const { monthlyPayment, securityMatchesMonthly, loadPayments } = useContractPayments(form);
-const newSpace = computed(() => creating.value && !previous.value);
 const lockedSpace = computed(() => creating.value && !!previous.value);
 const disabled = computed(
   () => !auth.canManageRentalRegistry || saving.value || !!signingPreview.value,
@@ -218,9 +217,13 @@ const needsAvailability = computed(() => {
       compareDecimal(form.square, saved.space.square) !== 0)
   );
 });
-const validationErrors = computed(() =>
-  validation.contract(form, usesArea.value && !lockedSpace.value, areaLimit.value, creating.value, creating.value),
-);
+const validationErrors = computed(() => {
+  const issues = validation.contract(form, usesArea.value && !lockedSpace.value, areaLimit.value, creating.value, creating.value);
+
+  if (!creating.value && !form.spaceName.trim()) issues.spaceName = 'Укажите название помещения.';
+
+  return issues;
+});
 const scheduledIndexationDate = computed({
   get: () => (form.indexationOnRenewal ? '' : form.increaseDate),
   set: (value: string) => {
@@ -249,7 +252,7 @@ const payload = computed(() => ({
   holidayUntil: form.hasHoliday ? form.holidayUntil : null,
   securityPayment: form.securityPayment.trim().replace(',', '.'),
   square: usesArea.value && !lockedSpace.value ? form.square.trim().replace(',', '.') : null,
-  spaceName: newSpace.value ? form.spaceName.trim() : '',
+  spaceName: lockedSpace.value || form.spaceName.trim() === record.value?.space.name ? '' : form.spaceName.trim(),
   previousContractId: creating.value ? (previous.value?.id ?? null) : null,
   increaseDate: scheduledIndexationDate.value || null,
   increasePercent: form.increasePercent.trim().replace(',', '.') || null,
@@ -528,6 +531,7 @@ async function persist(confirmation?: string) {
   }
 
   record.value = result;
+  form.spaceName = result.space.name;
   form.square = result.contractType.usesArea ? result.space.square : '';
   initialObject.value = result.space.object;
   original.value = JSON.stringify(payload.value);
@@ -1089,7 +1093,8 @@ onBeforeUnmount(() => {
                       v-model="form.spaceName"
                       label="Название помещения"
                       :placeholder="generatedSpaceName"
-                      :readonly="disabled || !newSpace"
+                      :readonly="disabled || lockedSpace"
+                      :validation-error="validationErrors.spaceName"
                       :error="errors.spaceName"
                     />
                   </div>

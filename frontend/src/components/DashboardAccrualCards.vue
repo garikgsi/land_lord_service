@@ -24,9 +24,12 @@ const discountAccent = computed(() => hasDiscount.value ? 'red' : undefined);
 const discountLabel = computed(() => hasDiscount.value
   ? formatDashboardMoney(props.summary.difference, true)
   : 'Скидок нет');
-const missing = computed(() => props.summary.rentMissing + props.summary.utilityMissing);
+const missing = computed(() => props.summary.depositMissing + props.summary.rentMissing + props.summary.utilityMissing);
 const missingTone = computed(() => missing.value > 0 ? 'red' : 'green');
 const missingParts = computed(() => [
+  ...(props.summary.depositMissing > 0
+    ? [{ label: 'Обеспечительный платеж', color: 'blue', quantity: props.summary.depositMissing }]
+    : []),
   { label: 'Аренда', color: missingTone.value, quantity: props.summary.rentMissing },
   { label: 'Коммуналка', color: missing.value > 0 ? 'orange' : 'green', quantity: props.summary.utilityMissing },
 ].map(({ label, color, quantity }) => ({

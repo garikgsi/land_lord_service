@@ -12,6 +12,7 @@ import {
   IconCalendarMonth,
   IconChevronDown,
   IconBuildingEstate,
+  IconHelpCircle,
   IconHome,
   IconMenu2,
   IconMoon,
@@ -28,6 +29,7 @@ import type { Theme } from '../types/models/UserPreferences';
 import { useCalendarTasksStore } from '../store/calendarTasks';
 import UserAvatar from '../components/UserAvatar.vue';
 import { sections } from '../router';
+import { workspaceHelpUrl } from '../router/workspaceHelp';
 import useApi from '../use/api';
 
 const auth = useAuthStore();
@@ -85,6 +87,7 @@ const visibleSections = computed(() =>
 );
 const route = useRoute();
 const router = useRouter();
+const helpUrl = computed(() => workspaceHelpUrl(route));
 const showPrototypeNotice = computed(
   () =>
     !route.meta.dashboard &&
@@ -534,6 +537,20 @@ onBeforeUnmount(() => {
           </nav>
         </div>
         <div class="d-flex align-items-center gap-3">
+          <a
+            :href="helpUrl"
+            class="btn btn-icon flex-shrink-0 workspace-help"
+            target="_blank"
+            rel="noopener"
+            aria-label="Справка по текущему разделу (в новой вкладке)"
+            title="Открыть справку по текущему разделу в новой вкладке"
+          >
+            <IconHelpCircle
+              :size="21"
+              stroke="1.7"
+              aria-hidden="true"
+            />
+          </a>
           <div class="navigation-search">
             <IconSearch
               :size="18"

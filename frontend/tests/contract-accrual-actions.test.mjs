@@ -4,7 +4,24 @@ import { createServer } from 'vite';
 import { createSSRApp, h } from 'vue';
 import { renderToString } from 'vue/server-renderer';
 import { contractActionItems } from '../src/store/contracts.ts';
-import { contractAccrualMenuItems } from '../src/use/contractAccrualActions.ts';
+import { accrualCreationItems, contractAccrualMenuItems } from '../src/use/contractAccrualActions.ts';
+
+test('accrual creation offers allowed types and locks unavailable periods', () => {
+  const chosen = [];
+  const select = (value) => { chosen.push(value); };
+
+  const deposit = () => select('securityDeposit');
+
+  const items = accrualCreationItems({ rent: ['2027-02-01'], utility: ['2027-02-01'], both: [] }, select, deposit);
+
+  assert.deepEqual(items.map((item) => item.label), ['Аренда', 'Коммуналка', 'Аренда и коммуналка', 'Обеспечительный платёж']);
+  assert.deepEqual(items.filter((item) => item.disabled).map((item) => item.value), ['both']);
+
+  for (const item of items.filter((item) => !item.disabled)) item.run();
+
+  assert.deepEqual(chosen, ['rent', 'utility', 'securityDeposit']);
+  assert.deepEqual(accrualCreationItems(undefined, select, deposit).map((item) => item.value), ['securityDeposit']);
+});
 
 const accrual = {
   id: 1,
@@ -27,6 +44,24 @@ function menuState(row, canRecordPayment = true, canCorrect = true, deletablePay
     ),
   );
 }
+
+test('manual amount correction remains available for paid rent and deposits only with permission', () => {
+  for (const isSecurityDeposit of [true, false]) {
+    const row = { ...accrual, payment, isSecurityDeposit, remainingAmount: '0' };
+
+    assert.equal(menuState(row).manual, undefined);
+    assert.equal(menuState({ ...row, canEditAmount: true }, false, false).manual, true);
+  }
+});
+
+test('deleting a charge is a separate action from cancelling payments or utilities', () => {
+  for (const utility of [null, { status: 'unpaid', canRecordPayment: false, canCancel: true }]) {
+    const row = { ...accrual, utility, canDeleteAccrual: true };
+
+    assert.equal(menuState(row).removeAccrual, true);
+    assert.equal(menuState({ ...row, canDeleteAccrual: false }).removeAccrual, undefined);
+  }
+});
 
 test('utility rows expose only status actions allowed by role and current status', () => {
   const utilityRow = (status, canRecordPayment, canCancel) => ({
@@ -179,6 +214,27 @@ test('unpaid accrual still offers the permitted actions', () => {
   assert.equal(menuState(partiallyPaid, false, false).payments, undefined);
 });
 
+test('missing deposits precede rent and disappear after charging', async () => {
+  const server = await createServer({ server: { middlewareMode: true }, logLevel: 'error' });
+
+  try {
+    const { default: Cards } = await server.ssrLoadModule('/src/components/DashboardAccrualCards.vue');
+    const render = (depositMissing) => renderToString(createSSRApp(Cards, {
+      summary: {
+        periodMonth: '2027-02-01', contractAmount: '10000', rent: '10000', difference: '0',
+        rentPosted: 1, rentMissing: 2, depositMissing, utilityPosted: 1, utilityMissing: 1,
+        previousRent: '0', rentChangePercent: null, tenantAccruals: [],
+      },
+    }));
+    const missing = await render(1);
+
+    assert.match(missing, /Не начислено.*?>\s*4\s*<\/div>.*?Обеспечительный платеж.*?Аренда.*?Коммуналка/s);
+    assert.doesNotMatch(await render(0), /Обеспечительный платеж/);
+  } finally {
+    await server.close();
+  }
+});
+
 test('accrual modals show the expected colors, amounts and bulk payment confirmation', async () => {
   const server = await createServer({ server: { middlewareMode: true }, logLevel: 'error' });
 
@@ -188,6 +244,7 @@ test('accrual modals show the expected colors, amounts and bulk payment confirma
     );
 
     for (const [kind, expectedClass] of [
+      ['manual', 'btn-info'],
       ['discount', 'btn-danger'],
       ['restore', 'btn-success'],
       ['payment', 'btn-info'],
@@ -221,6 +278,11 @@ test('accrual modals show the expected colors, amounts and bulk payment confirma
       const classes = submit?.match(/class="([^"]+)"/)?.[1].split(' ') ?? [];
 
       assert.ok(classes.includes(expectedClass), kind);
+
+      if (kind === 'manual') {
+        assert.match(context.teleports.body, /id="accrual-manual-amount"[^>]*value="8000\.50"/);
+        assert.match(context.teleports.body, /Новая итоговая сумма/);
+      }
 
       if (kind === 'payment') {
         assert.match(context.teleports.body, /id="accrual-payment-amount"[^>]*value="4500\.05"/);

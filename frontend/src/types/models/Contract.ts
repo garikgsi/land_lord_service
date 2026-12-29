@@ -16,6 +16,7 @@ export interface ContractAttentionDates {
 }
 
 export interface SecurityDepositBalance {
+  missing: boolean;
   charged: `${number}`;
   debt: `${number}`;
   available: `${number}`;

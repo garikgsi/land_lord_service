@@ -10,10 +10,10 @@ use Doctrine\ORM\Mapping as ORM;
 #[ORM\Entity]
 #[ORM\Table(name: 'contract_accruals')]
 #[ORM\Index(name: 'idx_contract_accruals_period', columns: ['period_month'])]
-#[ORM\UniqueConstraint(name: 'uq_contract_accruals_month', columns: ['contract_id', 'period_month', 'is_security_deposit'], options: ['where' => '((utility_status IS NULL) AND (billing_months = 1))'])]
-#[ORM\UniqueConstraint(name: 'uq_contract_accruals_long_period', columns: ['contract_id', 'period_month', 'is_holiday'], options: ['where' => '((utility_status IS NULL) AND (billing_months > 1))'])]
-#[ORM\UniqueConstraint(name: 'uq_contract_utility_accruals_month', columns: ['contract_id', 'period_month'], options: ['where' => '(utility_status IS NOT NULL)'])]
-#[ORM\UniqueConstraint(name: 'uq_contract_accruals_security_deposit', columns: ['contract_id'], options: ['where' => 'is_security_deposit'])]
+#[ORM\UniqueConstraint(name: 'uq_contract_accruals_month', columns: ['contract_id', 'period_month', 'is_security_deposit'], options: ['where' => '((utility_status IS NULL) AND (billing_months = 1) AND (deleted_at IS NULL))'])]
+#[ORM\UniqueConstraint(name: 'uq_contract_accruals_long_period', columns: ['contract_id', 'period_month', 'is_holiday'], options: ['where' => '((utility_status IS NULL) AND (billing_months > 1) AND (deleted_at IS NULL))'])]
+#[ORM\UniqueConstraint(name: 'uq_contract_utility_accruals_month', columns: ['contract_id', 'period_month'], options: ['where' => '((utility_status IS NOT NULL) AND (deleted_at IS NULL))'])]
+#[ORM\UniqueConstraint(name: 'uq_contract_accruals_security_deposit', columns: ['contract_id'], options: ['where' => '(is_security_deposit AND (deleted_at IS NULL))'])]
 class ContractAccrual
 {
     #[ORM\Id]
@@ -23,6 +23,9 @@ class ContractAccrual
 
     #[ORM\Column(name: 'created_at', type: Types::DATETIME_IMMUTABLE, options: ['default' => 'CURRENT_TIMESTAMP'])]
     private \DateTimeImmutable $createdAt;
+
+    #[ORM\Column(name: 'deleted_at', type: Types::DATETIME_IMMUTABLE, nullable: true)]
+    private ?\DateTimeImmutable $deletedAt = null;
 
     #[ORM\Column(name: 'is_holiday', options: ['default' => false])]
     private bool $isHoliday = false;

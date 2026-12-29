@@ -185,9 +185,12 @@ onBeforeUnmount(() => {
           />
         </slot>
       </template>
-      <template v-else>
+      <slot
+        v-else
+        name="trigger"
+      >
         {{ label }}
-      </template>
+      </slot>
     </button>
     <Teleport
       v-if="open"

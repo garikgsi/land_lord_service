@@ -8,6 +8,7 @@ use App\Dto\MeterInput;
 use App\Dto\MeterInstallationInput;
 use App\Dto\MeterListQuery;
 use App\Dto\MeterVerificationDeadlineQuery;
+use App\Dto\MeterVerificationDeadlineSummary;
 use App\Entity\Meter;
 use App\Entity\ObjectMeter;
 use App\Entity\SpaceMeter;
@@ -129,20 +130,51 @@ final readonly class MeterService
         return ['items' => $items, 'total' => $total, 'page' => $input->page, 'pageSize' => $input->pageSize];
     }
 
-    public function verificationDeadlineSummary(?int $objectId): array
+    public function verificationDeadlineSummary(?int $objectId): MeterVerificationDeadlineSummary
     {
         $today = new \DateTimeImmutable('today');
         $query = $this->verificationDeadlineQuery($objectId)
             ->setParameter('today', $today, Types::DATE_IMMUTABLE);
-        $utilities = (clone $query)
+        $byUtility = (clone $query)
             ->select(
-                'u.id AS id', 'u.name AS name', 'COUNT(m.id) AS installedCount',
+                'u.id AS id',
+                'u.name AS name',
+                'COUNT(m.id) AS installedCount',
                 'SUM(CASE WHEN m.nextVerificationDate < :today THEN 1 ELSE 0 END) AS overdueCount',
             )
             ->groupBy('u.id, u.name')
             ->orderBy('u.name', 'ASC')
-            ->addOrderBy('u.id', 'ASC')
-            ->getQuery()->getArrayResult();
+            ->addOrderBy('u.id', 'ASC');
+
+        $months = [];
+        $month = $today->modify('first day of this month');
+        $from = 'today';
+        for ($i = 0; $i < 6; ++$i) {
+            $months[] = ['month' => $month->format('Y-m-d'), 'count' => 0];
+            $month = $month->modify('+1 month');
+            $until = 'monthEnd'.$i;
+            $byUtility
+                ->addSelect("SUM(CASE WHEN m.nextVerificationDate >= :$from AND m.nextVerificationDate < :$until THEN 1 ELSE 0 END) AS monthlyCount$i")
+                ->setParameter($until, $month, Types::DATE_IMMUTABLE);
+            $from = $until;
+        }
+
+        $utilities = $byUtility->getQuery()->getArrayResult();
+        $installedByUtility = [];
+        foreach ($utilities as $row) {
+            $counts = [];
+            foreach (array_keys($months) as $i) {
+                $counts[$i] = (int) $row['monthlyCount'.$i];
+                $months[$i]['count'] += $counts[$i];
+            }
+            $installedByUtility[] = [
+                'id' => (int) $row['id'],
+                'name' => $row['name'],
+                'count' => (int) $row['installedCount'],
+                'monthlyCounts' => $counts,
+            ];
+        }
+
         $next = (clone $query)
             ->select('m.nextVerificationDate AS date', 'COALESCE(o.name, so.name) AS objectName', 'u.name AS utilityName')
             ->andWhere('m.nextVerificationDate >= :today')
@@ -151,44 +183,14 @@ final readonly class MeterService
             ->setMaxResults(1)
             ->getQuery()->getOneOrNullResult();
 
-        return [
-            'installed' => (int) array_sum(array_column($utilities, 'installedCount')),
-            'overdue' => (int) array_sum(array_column($utilities, 'overdueCount')),
-            'nextDate' => ($next['date'] ?? null)?->format('Y-m-d'),
-            'nextObjectName' => $next['objectName'] ?? null,
-            'nextUtilityName' => $next['utilityName'] ?? null,
-            'installedByUtility' => array_map(static fn (array $row): array => [
-                'id' => (int) $row['id'], 'name' => $row['name'], 'count' => (int) $row['installedCount'],
-            ], $utilities),
-            'months' => $this->verificationMonths($query, $today),
-        ];
-    }
-
-    /** @return list<array{month: string, count: int}> */
-    private function verificationMonths(QueryBuilder $query, \DateTimeImmutable $today): array
-    {
-        $start = $today->modify('first day of this month');
-        $end = $start->modify('+6 months');
-        $rows = $query
-            ->select('m.nextVerificationDate AS deadline', 'COUNT(m.id) AS meterCount')
-            ->andWhere('m.nextVerificationDate >= :today AND m.nextVerificationDate < :end')
-            ->setParameter('end', $end, Types::DATE_IMMUTABLE)
-            ->groupBy('m.nextVerificationDate')
-            ->getQuery()->getArrayResult();
-
-        $months = [];
-        for ($month = $start; $month < $end; $month = $month->modify('+1 month')) {
-            $months[$month->format('Y-m-d')] = 0;
-        }
-
-        foreach ($rows as $row) {
-            $months[$row['deadline']->format('Y-m-01')] += (int) $row['meterCount'];
-        }
-
-        return array_map(
-            static fn (string $month, int $count): array => ['month' => $month, 'count' => $count],
-            array_keys($months),
-            array_values($months),
+        return new MeterVerificationDeadlineSummary(
+            (int) array_sum(array_column($utilities, 'installedCount')),
+            (int) array_sum(array_column($utilities, 'overdueCount')),
+            ($next['date'] ?? null)?->format('Y-m-d'),
+            $next['objectName'] ?? null,
+            $next['utilityName'] ?? null,
+            $installedByUtility,
+            $months,
         );
     }
 

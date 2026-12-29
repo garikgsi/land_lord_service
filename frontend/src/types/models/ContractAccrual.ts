@@ -19,11 +19,13 @@ interface ContractAccrualDetails {
   billingMonths: number;
   paymentDueDate: string | null;
   paymentDueReached: boolean;
-  adjustment: 'discount' | 'holiday' | null;
+  adjustment: 'discount' | 'holiday' | 'manual' | null;
   isHoliday: boolean;
   isSecurityDeposit: boolean;
   depositCreditAmount: `${number}`;
   canCorrect: boolean;
+  canEditAmount: boolean;
+  canDeleteAccrual: boolean;
   discount: { amount: `${number}`; percent: `${number}` } | null;
   contract: { id: number; contractNum: string; monthlyPayment: `${number}` };
   objectName: string;
@@ -60,6 +62,8 @@ export interface MonetaryContractAccrual extends ContractAccrualDetails {
 export type ContractAccrual = MonetaryContractAccrual | UtilityContractAccrual;
 export type ContractAccrualType = ContractAccrual['accrualType'];
 
+export type PeriodAccrualType = 'rent' | 'utility' | 'both';
+
 export interface ContractAccrualList extends RegistryList<ContractAccrual> {
   totals?: {
     charged: `${number}`;
@@ -68,8 +72,10 @@ export interface ContractAccrualList extends RegistryList<ContractAccrual> {
   };
   accruedPeriods?: string[];
   canAddAccrual: boolean;
+  canChargeDeposit: boolean;
   nextAccrualPeriod: string | null;
   availableAccrualPeriods: string[];
+  accrualPeriodsByType?: Record<PeriodAccrualType, string[]>;
   canRecordPayment: boolean;
   securityBalance: SecurityDepositBalance | null;
   canCorrect: boolean;

@@ -98,6 +98,8 @@ final class ContractSigningAccrualTest extends WebTestCase
         $draft = $this->call('POST', '/api/contracts', $body);
         self::assertResponseStatusCodeSame(201);
         self::assertNull($draft['securityBalance']);
+        $summaryPath = '/api/accruals/debt-summary?objectId='.$body['objectId'];
+        self::assertEquals(0, $this->call('GET', $summaryPath, token: $this->token('ROLE_DIRECTOR'))['depositDue']);
         $path = '/api/contracts/'.$draft['id'];
         self::assertSame([], $this->call('GET', $path.'/accruals')['items']);
         $sign = [...$body, 'isSigned' => true];
@@ -742,6 +744,53 @@ final class ContractSigningAccrualTest extends WebTestCase
         }
     }
 
+    public function testManualAccrualSelectionCreatesOnlyRequestedTypesAndRejectsStalePairs(): void
+    {
+        $body = [...$this->body(), 'isSigned' => true, 'securityPayment' => '55000', 'utilityPayment' => 'variable', 'expiryDate' => '2027-05-31'];
+        $preview = $this->call('POST', '/api/contracts/signing-preview', $body);
+        $signed = $this->call('POST', '/api/contracts', [...$body, 'signingConfirmation' => $preview['confirmation']]);
+        $path = '/api/contracts/'.$signed['id'].'/accruals';
+        $admin = $this->token('ROLE_ADMIN');
+        $accountant = $this->token('ROLE_ACCOUNTANT');
+        $read = fn (): array => $this->call('GET', $path, token: $accountant);
+        $types = fn (string $period): array => array_column($this->call('GET', $path.'?periodMonth='.$period)['items'], 'accrualType');
+        $deposit = array_column($read()['items'], 'id', 'accrualType')['securityDeposit'];
+        $this->call('DELETE', $path.'/'.$deposit, token: $admin);
+        self::assertResponseStatusCodeSame(204);
+        $march = '2027-03-01';
+        $april = '2027-04-01';
+        $may = '2027-05-01';
+        $this->call('POST', $path, ['periodMonth' => $march, 'type' => 'rent'], $accountant);
+        self::assertResponseStatusCodeSame(201);
+        self::assertSame(['rent'], $types($march));
+        $this->call('POST', $path, ['periodMonth' => $april, 'type' => 'utility'], $accountant);
+        self::assertResponseStatusCodeSame(201);
+        self::assertSame(['utility'], $types($april));
+        $list = $read();
+        self::assertTrue($list['canChargeDeposit']);
+        self::assertSame([$april, $may], $list['accrualPeriodsByType']['rent']);
+        self::assertSame([$march, $may], $list['accrualPeriodsByType']['utility']);
+        self::assertSame([$may], $list['accrualPeriodsByType']['both']);
+        foreach (['rent', 'both'] as $type) {
+            $this->call('POST', $path, ['periodMonth' => $march, 'type' => $type], $admin);
+            self::assertResponseStatusCodeSame(409);
+            self::assertSame(['rent'], $types($march));
+        }
+        $this->call('POST', $path, ['periodMonth' => $may, 'type' => 'invalid'], $admin);
+        self::assertResponseStatusCodeSame(422);
+        $this->call('POST', $path, ['periodMonth' => $may, 'type' => 'rent']);
+        self::assertResponseStatusCodeSame(403);
+        $this->call('POST', $path, ['periodMonth' => $may, 'type' => 'both'], $admin);
+        self::assertResponseStatusCodeSame(201);
+        self::assertEqualsCanonicalizing(['rent', 'utility'], $types($may));
+        $this->call('POST', $path.'/security-deposit');
+        self::assertResponseStatusCodeSame(201);
+        self::assertFalse($read()['canChargeDeposit']);
+        $this->call('POST', $path, ['periodMonth' => $march], $admin);
+        self::assertResponseStatusCodeSame(201);
+        self::assertEqualsCanonicalizing(['rent', 'utility'], $types($march));
+    }
+
     public function testCanAddAnAvailableRentalMonthManually(): void
     {
         $body = [...$this->body(),
@@ -1024,7 +1073,390 @@ final class ContractSigningAccrualTest extends WebTestCase
         self::assertResponseStatusCodeSame(409);
     }
 
-    public function testChangingContractTermsRecalculatesOnlyFutureOrdinaryRent(): void
+    public function testAdminRemovesOnlyUnpaidAccrualsAndDepositCanBeReissuedOnce(): void
+    {
+        $body = [...$this->body(), 'isSigned' => true, 'securityPayment' => '55000', 'utilityPayment' => 'variable'];
+        $preview = $this->call('POST', '/api/contracts/signing-preview', $body);
+        $signed = $this->call('POST', '/api/contracts', [...$body, 'signingConfirmation' => $preview['confirmation']]);
+        $path = '/api/contracts/'.$signed['id'].'/accruals';
+        $admin = $this->token('ROLE_ADMIN');
+        $read = fn (): array => $this->call('GET', $path.'?periodMonth=2027-02-01', token: $admin);
+        $items = array_column($read()['items'], null, 'accrualType');
+        $deposit = $path.'/'.$items['securityDeposit']['id'];
+        $rent = $path.'/'.$items['rent']['id'];
+        $utility = $path.'/'.$items['utility']['id'];
+        $this->call('DELETE', $deposit, token: $this->token('ROLE_DIRECTOR'));
+        self::assertResponseStatusCodeSame(403);
+        $this->call('POST', $deposit.'/payments', ['amount' => '100', 'paymentDate' => '2027-02-10'], $admin);
+        self::assertResponseStatusCodeSame(201);
+        $this->call('POST', $rent.'/deposit-credit', token: $admin);
+        self::assertResponseStatusCodeSame(201);
+        $this->call('PUT', $utility.'/utility/partial', token: $admin);
+        self::assertResponseStatusCodeSame(204);
+        foreach ([$deposit, $rent, $utility] as $url) {
+            $this->call('DELETE', $url, token: $admin);
+            self::assertResponseStatusCodeSame(409);
+        }
+        $paid = array_column($read()['items'], null, 'accrualType');
+        self::assertSame([false, false, false], array_column($paid, 'canDeleteAccrual'));
+        foreach (['rent', 'securityDeposit'] as $type) {
+            $row = $paid[$type];
+            $this->call('DELETE', $path.'/'.$row['id'].'/payments/'.$row['payments'][0]['id'], token: $admin);
+            self::assertResponseStatusCodeSame(204);
+        }
+        $this->call('DELETE', $deposit, token: $admin);
+        self::assertResponseStatusCodeSame(204);
+        $missing = $read()['securityBalance'];
+        self::assertTrue($missing['missing']);
+        self::assertSame('55000', $missing['debt']);
+        self::assertSame('0', $missing['charged']);
+        self::assertSame('0', $missing['available']);
+        $viewer = $this->token('ROLE_TECHNICIAN');
+        self::assertSame($missing, $this->call('GET', '/api/contracts/'.$signed['id'], token: $viewer)['securityBalance']);
+        $filtered = $this->call('GET', $path.'?accrualType=rent&periodMonth=2027-03-01', token: $viewer);
+        self::assertFalse($filtered['canChargeDeposit']);
+        self::assertSame($missing, $filtered['securityBalance']);
+        $director = $this->token('ROLE_DIRECTOR');
+        $summary = fn (string $filter = ''): array => $this->call('GET', '/api/accruals/debt-summary?objectId='.$body['objectId'].$filter, token: $director);
+        $widget = fn (): array => $this->call('GET', '/api/accruals/report/summary?objectId='.$body['objectId'], token: $director);
+        self::assertSame(1, $widget()['depositMissing']);
+        $all = $summary();
+        self::assertEquals(55000, $all['depositDue']);
+        self::assertEquals($all['rentDue'] + 55000, $all['remaining']);
+        self::assertSame([$body['objectId']], array_column($all['objectDebts'], 'id'));
+        self::assertEquals($all['remaining'], $all['objectDebts'][0]['amount']);
+        $onlyDeposit = $summary('&accrualType=securityDeposit&allPeriods=1');
+        self::assertEquals(55000, $onlyDeposit['remaining']);
+        self::assertEquals(0, $onlyDeposit['charged']);
+        self::assertEquals(0, $summary('&accrualType=rent')['depositDue']);
+        self::assertEquals(0, $summary('&renterId=2147483647')['depositDue']);
+        self::assertEquals(0, $summary('&periodMonth=2000-01-01')['depositDue']);
+        $this->call('POST', $deposit.'/payments', ['full' => true], $admin);
+        self::assertResponseStatusCodeSame(404);
+        $reissue = $path.'/security-deposit';
+        $this->call('POST', $reissue, token: $this->token('ROLE_TECHNICIAN'));
+        self::assertResponseStatusCodeSame(403);
+        foreach (['ROLE_ACCOUNTANT', 'ROLE_LAWYER', 'ROLE_DIRECTOR', 'ROLE_ADMIN', 'ROLE_SUPER_ADMIN'] as $role) {
+            $token = $this->token($role);
+            self::assertTrue($this->call('GET', $path, token: $token)['canChargeDeposit']);
+            $this->call('POST', $reissue, token: $token);
+            self::assertResponseStatusCodeSame(201);
+            $this->call('POST', $reissue, token: $token);
+            self::assertResponseStatusCodeSame(409);
+            $list = $read();
+            self::assertFalse($list['canChargeDeposit']);
+            self::assertFalse($list['securityBalance']['missing']);
+            self::assertEquals(55000, $summary()['depositDue']);
+            self::assertSame(0, $widget()['depositMissing']);
+            self::assertEquals(55000, $list['securityBalance']['debt']);
+            $new = array_column($list['items'], null, 'accrualType')['securityDeposit'];
+            self::assertNotSame($items['securityDeposit']['id'], $new['id']);
+            $this->call('DELETE', $path.'/'.$new['id'], token: $admin);
+            self::assertResponseStatusCodeSame(204);
+        }
+    }
+
+    public function testHistoryRetainsAllThreeDeletionsWithAuthorAndEffectiveAmountsAfterReissue(): void
+    {
+        $body = [...$this->body(), 'isSigned' => true, 'contractDate' => '2027-02-01', 'utilityPayment' => 'variable', 'securityPayment' => '32783'];
+        $preview = $this->call('POST', '/api/contracts/signing-preview', $body);
+        $signed = $this->call('POST', '/api/contracts', [...$body, 'signingConfirmation' => $preview['confirmation']]);
+        $path = '/api/contracts/'.$signed['id'];
+        $admin = $this->token('ROLE_ADMIN');
+        $actorId = $this->call('GET', '/api/auth/me', token: $admin)['id'];
+        $rows = array_column($this->call('GET', $path.'/accruals', token: $admin)['items'], null, 'accrualType');
+        $this->call('POST', $path.'/accruals/'.$rows['rent']['id'].'/corrections', [
+            'type' => 'manual', 'expectedAmount' => '10000', 'amount' => '1000',
+        ], $admin);
+        self::assertResponseStatusCodeSame(204);
+        foreach (['rent', 'utility', 'securityDeposit'] as $type) {
+            $url = $path.'/accruals/'.$rows[$type]['id'];
+            $this->call('DELETE', $url, token: $admin);
+            self::assertResponseStatusCodeSame(204);
+            $this->call('DELETE', $url, token: $admin);
+            self::assertResponseStatusCodeSame(404);
+        }
+
+        $command = new CommandTester((new Application(self::$kernel))->find('app:accruals:monthly'));
+        self::assertSame(0, $command->execute([]));
+        self::assertSame(3, $this->call('GET', $path.'/accruals')['total']);
+        $history = $this->call('GET', $path.'/history')['items'];
+        $deleted = array_filter($history, static fn (array $event): bool => in_array($event['type'], ['accrual_deleted', 'utility_accrual_deleted'], true));
+        self::assertCount(3, $deleted);
+        $amounts = [];
+        foreach ($deleted as $event) {
+            self::assertSame($actorId, $event['actor']['id']);
+            self::assertNotEmpty($event['validFrom']);
+            $details = $event['details'];
+            $amounts[$event['type'].'/'.($details['periodMonth'] ?? 'deposit')] = $details['amount'];
+        }
+        self::assertEquals(1000, $amounts['accrual_deleted/2027-02-01']);
+        self::assertEquals(32783, $amounts['accrual_deleted/deposit']);
+        self::assertArrayHasKey('utility_accrual_deleted/2027-02-01', $amounts);
+        self::assertNull($amounts['utility_accrual_deleted/2027-02-01']);
+    }
+
+    public function testDeletedRowsLeaveReportsAndOnlyCurrentMonthIsAutomaticallyReissued(): void
+    {
+        $body = [...$this->body(), 'isSigned' => true, 'utilityPayment' => 'variable'];
+        $preview = $this->call('POST', '/api/contracts/signing-preview', $body);
+        $signed = $this->call('POST', '/api/contracts', [...$body, 'signingConfirmation' => $preview['confirmation']]);
+        $path = '/api/contracts/'.$signed['id'].'/accruals';
+        $admin = $this->token('ROLE_ADMIN');
+        $list = fn (): array => $this->call('GET', $path, token: $admin);
+        $old = $list()['items'];
+        foreach ($old as $row) {
+            self::assertTrue($row['canDeleteAccrual']);
+            $this->call('DELETE', $path.'/'.$row['id'], token: $admin);
+            self::assertResponseStatusCodeSame(204);
+        }
+        self::assertSame([], $list()['items']);
+        self::assertSame(0, $this->call('GET', '/api/accruals?allPeriods=1&objectId='.$body['objectId'])['total']);
+        $command = new CommandTester((new Application(self::$kernel))->find('app:accruals:monthly'));
+        self::assertSame(0, $command->execute([]));
+        $new = $list()['items'];
+        self::assertSame(['2027-02-01', '2027-02-01'], array_column($new, 'periodMonth'));
+        $rent = array_column($new, null, 'accrualType')['rent'];
+        self::assertEquals(10000, $rent['amount']);
+        self::assertSame('2027-02-01', $rent['periodStart']);
+        self::assertSame('2027-02-28', $rent['periodEnd']);
+        self::assertSame(0, $command->execute([]));
+        self::assertSame(array_column($new, 'id'), array_column($list()['items'], 'id'));
+        self::assertSame([], array_intersect(array_column($old, 'id'), array_column($new, 'id')));
+        $this->call('DELETE', $path.'/'.$rent['id'], token: $admin);
+        self::assertResponseStatusCodeSame(204);
+        $this->call('PUT', '/api/contracts/'.$signed['id'].'/amendment', [
+            'renterId' => $body['renterId'], 'monthlyPayment' => '110000', 'expiryDate' => $body['expiryDate'],
+        ]);
+        self::assertResponseIsSuccessful();
+        self::assertSame(0, $command->execute([]));
+        self::assertEquals(110000, array_column($list()['items'], 'amount', 'accrualType')['rent']);
+        $this->call('POST', $path, ['periodMonth' => '2026-12-01'], $admin);
+        self::assertResponseStatusCodeSame(201);
+        self::assertSame(4, $list()['total']);
+    }
+
+    public function testDailyRunRestoresTheAmendedFullMonthBeforeIndexation(): void
+    {
+        $body = [...$this->body(), 'isSigned' => true, 'utilityPayment' => 'variable', 'monthlyPayment' => '55000'];
+        $preview = $this->call('POST', '/api/contracts/signing-preview', $body);
+        $signed = $this->call('POST', '/api/contracts', [...$body, 'signingConfirmation' => $preview['confirmation']]);
+        $path = '/api/contracts/'.$signed['id'];
+        $admin = $this->token('ROLE_ADMIN');
+        $read = fn (): array => array_column($this->call('GET', $path.'/accruals?periodMonth=2027-02-01', token: $admin)['items'], null, 'accrualType');
+        $this->call('PUT', $path.'/amendment', ['renterId' => $body['renterId'], 'monthlyPayment' => '110000', 'expiryDate' => $body['expiryDate']]);
+        self::assertResponseIsSuccessful();
+        $this->call('POST', $path.'/indexation', [
+            'increaseDate' => '2027-02-10', 'increasePercent' => '10',
+            'currentMonthlyPayment' => '110000', 'newMonthlyPayment' => '121000',
+        ]);
+        self::assertResponseIsSuccessful();
+        $before = $read();
+        self::assertEquals(110000, $before['rent']['amount']);
+        $this->call('DELETE', $path.'/accruals/'.$before['rent']['id'], token: $admin);
+        self::assertResponseStatusCodeSame(204);
+        $this->clock->sleep(86400);
+        $command = new CommandTester((new Application(self::$kernel))->find('app:accruals:monthly'));
+        self::assertSame(0, $command->execute([]));
+        $after = $read();
+        self::assertNotSame($before['rent']['id'], $after['rent']['id']);
+        self::assertSame($before['utility']['id'], $after['utility']['id']);
+        self::assertEquals(110000, $after['rent']['amount']);
+    }
+
+    public function testRateCorrectionProratesCurrentRentButIndexationStartsNextMonth(): void
+    {
+        $body = [...$this->body(), 'contractDate' => '2027-02-15', 'monthlyPayment' => '55000', 'isSigned' => true];
+        $preview = $this->call('POST', '/api/contracts/signing-preview', $body);
+        $signed = $this->call('POST', '/api/contracts', [...$body, 'signingConfirmation' => $preview['confirmation']]);
+        $path = '/api/contracts/'.$signed['id'];
+        $this->call('POST', $path.'/accruals', ['periodMonth' => '2027-03-01'], $this->token('ROLE_ADMIN'));
+        self::assertResponseStatusCodeSame(201);
+        $this->call('PUT', $path, [...$body, 'monthlyPayment' => '110000']);
+        self::assertResponseIsSuccessful();
+        $amounts = fn (): array => array_column($this->call('GET', $path.'/accruals')['items'], 'amount', 'periodMonth');
+        self::assertSame(['2027-03-01' => '110000.00', '2027-02-01' => '55000.00'], $amounts());
+        $this->call('POST', $path.'/indexation', [
+            'increaseDate' => '2027-02-20', 'increasePercent' => '10',
+            'currentMonthlyPayment' => '110000', 'newMonthlyPayment' => '121000',
+        ]);
+        self::assertResponseIsSuccessful();
+        self::assertSame(['2027-03-01' => '121000.00', '2027-02-01' => '55000.00'], $amounts());
+    }
+
+    public function testSignedContractRenamesTheSameSpaceWithoutChangingAccruals(): void
+    {
+        $body = [...$this->body(), 'isSigned' => true];
+        $preview = $this->call('POST', '/api/contracts/signing-preview', $body);
+        $signed = $this->call('POST', '/api/contracts', [...$body, 'signingConfirmation' => $preview['confirmation']]);
+        $path = '/api/contracts/'.$signed['id'];
+        $before = $this->call('GET', $path.'/accruals');
+        $this->call('PUT', $path, [...$body, 'spaceName' => '  Зал 38  ']);
+        self::assertResponseIsSuccessful();
+        $space = $this->call('GET', $path)['space'];
+        self::assertSame('Зал 38', $space['name']);
+        self::assertSame($signed['space']['id'], $space['id']);
+        self::assertSame($signed['space']['square'], $space['square']);
+        self::assertSame($before, $this->call('GET', $path.'/accruals'));
+        self::assertSame('Зал 38', $this->call('PUT', $path, $body)['space']['name']);
+    }
+
+    public function testDepositFollowsContractAndKeepsReceiptsAndManualOverride(): void
+    {
+        $body = [...$this->body(), 'isSigned' => true, 'securityPayment' => '55000'];
+        $preview = $this->call('POST', '/api/contracts/signing-preview', $body);
+        $signed = $this->call('POST', '/api/contracts', [...$body, 'signingConfirmation' => $preview['confirmation']]);
+        $path = '/api/contracts/'.$signed['id'];
+        $admin = $this->token('ROLE_ADMIN');
+        $read = fn (): array => $this->call('GET', $path.'/accruals?accrualType=securityDeposit', token: $admin);
+        $deposit = $read()['items'][0];
+        $url = $path.'/accruals/'.$deposit['id'];
+        $this->call('POST', $url.'/payments', ['full' => true], $admin);
+        self::assertResponseStatusCodeSame(201);
+        $before = $this->clock->now();
+        $this->clock->sleep(2);
+        $updated = $this->call('PUT', $path, [...$body, 'securityPayment' => '110000']);
+        self::assertResponseIsSuccessful();
+        self::assertEquals(55000, $updated['securityBalance']['debt']);
+        self::assertEquals(55000, static::getContainer()->get(ContractPaymentService::class)->securityBalanceAt($signed['id'], $before)['charged']);
+        $list = $read();
+        self::assertSame(1, $list['total']);
+        self::assertSame($deposit['id'], $list['items'][0]['id']);
+        self::assertEquals(110000, $list['items'][0]['amount']);
+        self::assertTrue($list['items'][0]['canEditAmount']);
+        self::assertFalse($list['items'][0]['canCorrect']);
+        $this->call('POST', $url.'/corrections', ['type' => 'manual', 'expectedAmount' => '110000', 'amount' => '120000'], $admin);
+        self::assertResponseStatusCodeSame(204);
+        $updated = $this->call('PUT', $path, $body);
+        self::assertEquals(65000, $updated['securityBalance']['debt']);
+        self::assertEquals(120000, $read()['items'][0]['amount']);
+        self::assertEquals(55000, $read()['securityBalance']['received']);
+    }
+
+    public function testDailyDepositCheckRestoresOnlyActiveContractsAndPreservesManualAmounts(): void
+    {
+        $admin = $this->token('ROLE_ADMIN');
+        $create = function (array $changes = []) use ($admin): string {
+            $body = [...$this->body(), 'isSigned' => true, 'securityPayment' => '55000', ...$changes];
+            $preview = $this->call('POST', '/api/contracts/signing-preview', $body);
+            $signed = $this->call('POST', '/api/contracts', [...$body, 'signingConfirmation' => $preview['confirmation'] ?? null]);
+            self::assertResponseStatusCodeSame(201);
+            $path = '/api/contracts/'.$signed['id'].'/accruals';
+            $rows = $this->call('GET', $path.'?accrualType=securityDeposit')['items'];
+            $this->call('DELETE', $path.'/'.$rows[0]['id'], token: $admin);
+            self::assertResponseStatusCodeSame(204);
+
+            return $path;
+        };
+        $current = $create(['expiryDate' => '2027-02-10']);
+        $future = $create(['contractDate' => '2027-02-11']);
+        $past = $create(['expiryDate' => '2027-02-09']);
+        $terminated = $create();
+        $this->call('PUT', str_replace('/accruals', '/annulment', $terminated), ['annulmentDate' => '2027-02-09']);
+        self::assertResponseIsSuccessful();
+        $draft = $this->call('POST', '/api/contracts', [...$this->body(), 'securityPayment' => '55000']);
+        $read = fn (string $path): array => $this->call('GET', $path.'?accrualType=securityDeposit', token: $admin)['items'];
+        $command = new CommandTester((new Application(self::$kernel))->find('app:accruals:monthly'));
+        self::assertSame(0, $command->execute([]));
+        foreach ([$future, $past, $terminated, '/api/contracts/'.$draft['id'].'/accruals'] as $path) {
+            self::assertSame([], $read($path));
+        }
+        $rows = $read($current);
+        self::assertCount(1, $rows);
+        self::assertEquals(55000, $rows[0]['amount']);
+        $this->clock->sleep(86400);
+        self::assertSame(0, $command->execute([]));
+        $rows = $read($future);
+        self::assertCount(1, $rows);
+        $id = $rows[0]['id'];
+        $url = $future.'/'.$id;
+        $this->call('POST', $url.'/payments', ['full' => true], $admin);
+        self::assertResponseStatusCodeSame(201);
+        // Reproduce a legacy charge that was not updated when the contract amount changed.
+        $db = $this->em->getConnection();
+        $db->update('contract_accruals', ['amount' => '27500', 'monthly_payment' => '27500'], ['id' => $id]);
+        self::assertSame(0, $command->execute([]));
+        self::assertSame(0, $command->execute([]));
+        $rows = $read($future);
+        self::assertCount(1, $rows);
+        self::assertSame($id, $rows[0]['id']);
+        self::assertEquals(55000, $rows[0]['amount']);
+        self::assertCount(1, $rows[0]['payments']);
+        self::assertSame(1, $db->fetchOne('SELECT COUNT(*) FROM contract_accruals_correction WHERE contract_accrual_id = ? AND created_by_id IS NULL', [$id]));
+        $this->call('POST', $url.'/corrections', ['type' => 'manual', 'expectedAmount' => '55000', 'amount' => '10000'], $admin);
+        self::assertResponseStatusCodeSame(204);
+        self::assertSame(0, $command->execute([]));
+        self::assertEquals(10000, $read($future)[0]['amount']);
+    }
+
+    public function testDecreasingContractDepositNeverReducesTheCharge(): void
+    {
+        $body = [...$this->body(), 'isSigned' => true];
+        $preview = $this->call('POST', '/api/contracts/signing-preview', $body);
+        $signed = $this->call('POST', '/api/contracts', [...$body, 'signingConfirmation' => $preview['confirmation']]);
+        $path = '/api/contracts/'.$signed['id'];
+        self::assertNull($signed['securityBalance']);
+        $command = new CommandTester((new Application(self::$kernel))->find('app:accruals:monthly'));
+        foreach (['5000', '0', '4000'] as $amount) {
+            $result = $this->call('PUT', $path, [...$body, 'securityPayment' => $amount]);
+            self::assertResponseIsSuccessful();
+            self::assertEquals(5000, $result['securityBalance']['charged']);
+            self::assertSame(0, $command->execute([]));
+            self::assertEquals(5000, $this->call('GET', $path)['securityBalance']['charged']);
+            self::assertFalse($result['securityBalance']['missing']);
+            self::assertSame(1, $this->call('GET', $path.'/accruals?accrualType=securityDeposit')['total']);
+        }
+    }
+
+    public function testAdminCanCorrectPaidDecemberAndAmendCurrentRentWithoutLosingOverrides(): void
+    {
+        $body = [...$this->body(), 'isSigned' => true, 'monthlyPayment' => '55000'];
+        $preview = $this->call('POST', '/api/contracts/signing-preview', $body);
+        $signed = $this->call('POST', '/api/contracts', [...$body, 'signingConfirmation' => $preview['confirmation']]);
+        $path = '/api/contracts/'.$signed['id'];
+        $admin = $this->token('ROLE_ADMIN');
+        $read = fn (): array => array_column($this->call('GET', $path.'/accruals', token: $admin)['items'], null, 'periodMonth');
+        $rows = $read();
+        $december = $path.'/accruals/'.$rows['2026-12-01']['id'];
+        $february = $path.'/accruals/'.$rows['2027-02-01']['id'];
+        foreach ([$december, $february] as $url) {
+            $this->call('POST', $url.'/payments', ['full' => true], $admin);
+            self::assertResponseStatusCodeSame(201);
+        }
+        $amend = ['renterId' => $body['renterId'], 'monthlyPayment' => '110000', 'expiryDate' => $body['expiryDate']];
+        $this->call('PUT', $path.'/amendment', $amend);
+        self::assertResponseIsSuccessful();
+        $rows = $read();
+        self::assertSame(['110000.00', '55000.00', '55000.00'], array_column($rows, 'amount'));
+        self::assertEquals(55000, $rows['2027-02-01']['remainingAmount']);
+        self::assertTrue($rows['2026-12-01']['canEditAmount']);
+        $input = ['type' => 'manual', 'expectedAmount' => '55000', 'amount' => '110000'];
+        foreach (['ROLE_LAWYER', 'ROLE_DIRECTOR', 'ROLE_ACCOUNTANT'] as $role) {
+            $this->call('POST', $december.'/corrections', $input, $this->token($role));
+            self::assertResponseStatusCodeSame(403);
+        }
+        $this->call('POST', $december.'/corrections', [...$input, 'amount' => '-1'], $admin);
+        self::assertResponseStatusCodeSame(422);
+        $this->call('POST', $december.'/corrections', $input, $admin);
+        self::assertResponseStatusCodeSame(204);
+        $this->call('POST', $december.'/corrections', $input, $admin);
+        self::assertResponseStatusCodeSame(409);
+        $this->call('POST', $february.'/corrections', [...$input, 'amount' => '0', 'expectedAmount' => '110000'], $admin);
+        self::assertResponseStatusCodeSame(204);
+        $this->call('PUT', $path.'/amendment', [...$amend, 'monthlyPayment' => '120000']);
+        self::assertResponseIsSuccessful();
+        $rows = $read();
+        self::assertEquals(0, $rows['2027-02-01']['amount']);
+        self::assertEquals(55000, $rows['2026-12-01']['remainingAmount']);
+        self::assertEquals(55000, $rows['2026-12-01']['payment']['amount']);
+        self::assertNull($rows['2026-12-01']['discount']);
+        self::assertSame('manual', $rows['2026-12-01']['adjustment']);
+        self::assertNull($rows['2026-12-01']['fullAccrual']);
+        $actions = array_column($this->call('GET', $path.'/history')['items'], 'type');
+        self::assertSame(2, array_count_values($actions)['accrual_corrected']);
+    }
+
+    public function testChangingContractTermsRecalculatesCurrentAndFutureOrdinaryRent(): void
     {
         $body = [...$this->body(),
             'isSigned' => true,
@@ -1060,7 +1492,7 @@ final class ContractSigningAccrualTest extends WebTestCase
         self::assertResponseStatusCodeSame(200);
 
         $after = $rents($this->call('GET', $path));
-        self::assertSame(['0.00', '8709.68', '18000.00', '9000', '10000.00', '10000.00'], array_column($after, 'amount'));
+        self::assertSame(['0.00', '8709.68', '18000.00', '9000', '18000.00', '10000.00'], array_column($after, 'amount'));
         self::assertEquals(10, $after['2027-03-01']['discount']['percent']);
         self::assertEquals(1000, $after['2027-05-01']['payment']['amount']);
         self::assertEquals(7709.68, $after['2027-05-01']['remainingAmount']);
@@ -1072,7 +1504,7 @@ final class ContractSigningAccrualTest extends WebTestCase
         self::assertSame('0.00', $afterAnnulment['2027-05-01']['amount']);
         self::assertEquals(1000, $afterAnnulment['2027-05-01']['payment']['amount']);
         $recalculations = array_filter($this->call('GET', $contract.'/history')['items'], static fn (array $row): bool => 'accrual_recalculated' === $row['type']);
-        self::assertCount(5, $recalculations);
+        self::assertCount(6, $recalculations);
     }
 
     public function testNotAccruedUtilityPaymentSkipsUtilitiesOnSigningAndManualAccrual(): void
@@ -1311,6 +1743,7 @@ final class ContractSigningAccrualTest extends WebTestCase
         self::assertSame([
             'items' => [],
             'accruedPeriods' => [],
+            'canChargeDeposit' => false,
             'canAddAccrual' => false,
             'nextAccrualPeriod' => null,
             'availableAccrualPeriods' => [],
@@ -1526,7 +1959,7 @@ final class ContractSigningAccrualTest extends WebTestCase
         ));
     }
 
-    public function testRestoresTheRateAtMoscowMonthStartForDirectorAndSuperAdmin(): void
+    public function testRestoresTheRateAtMoscowMonthStartForDirectorAndAdmins(): void
     {
         [$listPath] = $this->accrualPaths();
         $director = $this->token('ROLE_DIRECTOR');
@@ -1556,7 +1989,7 @@ final class ContractSigningAccrualTest extends WebTestCase
         self::assertSame('12500.00', $view['fullAccrual']['amount']);
         $adminView = array_column($this->call('GET', $listPath, token: $admin)['items'], null, 'periodMonth')[$month];
         self::assertSame('discount', $adminView['adjustment']);
-        self::assertNull($adminView['fullAccrual']);
+        self::assertSame($view['fullAccrual'], $adminView['fullAccrual']);
         $superAdminView = array_column($this->call('GET', $listPath, token: $superAdmin)['items'], null, 'periodMonth')[$month];
         self::assertSame($view['fullAccrual'], $superAdminView['fullAccrual']);
 
@@ -1566,7 +1999,7 @@ final class ContractSigningAccrualTest extends WebTestCase
             'expectedAmount' => '8000',
             'expectedCorrectionId' => $view['fullAccrual']['correctionId'],
         ];
-        $this->call('POST', $rowPath, $restore, $admin);
+        $this->call('POST', $rowPath, $restore, $this->token('ROLE_ACCOUNTANT'));
         self::assertResponseStatusCodeSame(403);
         $this->call('POST', $rowPath, [...$restore, 'expectedCorrectionId' => $restore['expectedCorrectionId'] + 1], $director);
         self::assertResponseStatusCodeSame(409);

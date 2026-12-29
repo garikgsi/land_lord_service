@@ -136,7 +136,7 @@ export interface ApexGroupedBarOptions {
 }
 
 export interface ApexSparklineOptions {
-  chart: Omit<ApexRadialOptions['chart'], 'type'> & { type: 'line' | 'bar' };
+  chart: Omit<ApexRadialOptions['chart'], 'type'> & { type: 'line' | 'bar'; stacked?: boolean };
   series: { name: string; data: number[] }[];
   colors: string[];
   theme: ApexRadialOptions['theme'];

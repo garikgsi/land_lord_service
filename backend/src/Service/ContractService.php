@@ -11,6 +11,7 @@ use App\Dto\ContractInput;
 use App\Dto\ContractListQuery;
 use App\Dto\ObjectContractListQuery;
 use App\Dto\RegistryListQuery;
+use App\Dto\SpaceInput;
 use App\Entity\Contract;
 use App\Entity\ContractPaymentOrder;
 use App\Entity\ContractPaymentPeriod;
@@ -291,7 +292,7 @@ final readonly class ContractService
         return new \DateTimeImmutable($input->holidayUntil);
     }
 
-    public function save(ContractInput $input, ?Contract $record = null, ?User $actor = null): Contract
+    public function save(ContractInput $input, User $actor, ?Contract $record = null): Contract
     {
         $object = $this->em->getRepository(RentalObject::class)->find($input->objectId) ?? throw new InputException('objectId', 'Объект не найден.');
         $renter = $this->renters->find($input->renterId) ?? throw new InputException('renterId', 'Арендатор не найден.');
@@ -355,7 +356,9 @@ final readonly class ContractService
             $oldStart = $record?->getContractDate();
             $holidayUntil = $this->holidayUntil($input, $record);
             $sameSignedPeriod = $wasSigned && $start == $record->getContractDate() && $end == $record->getExpiryDate();
-            $rentChanged = $wasSigned && (!$sameSignedPeriod || !$this->numbers->same($record->getMonthlyPayment(), $input->monthlyPayment));
+            $rateChanged = $wasSigned && !$this->numbers->same($record->getMonthlyPayment(), $input->monthlyPayment);
+            $depositChanged = $wasSigned && !$this->numbers->same($record->getSecurityPayment(), $input->securityPayment);
+            $rename = null !== $record && '' !== trim($input->spaceName) && trim($input->spaceName) !== $space->getName();
             if ($wasSigned && null !== $input->signingConfirmation) {
                 throw new ConflictHttpException('Договор уже подписан. Обновите карточку перед изменением реквизитов.');
             }
@@ -394,6 +397,9 @@ final readonly class ContractService
                 $space = $this->spaces->create($object, $renter, $square, $input->spaceName);
             } elseif (null !== $space->getId()) {
                 $this->validatePeriods($space, $start, $end, $record?->getAnnulmentDate(), $record?->getId());
+            }
+            if ($rename) {
+                $this->spaces->rename($space, new SpaceInput($input->spaceName));
             }
             $saved = $record ?? new Contract($space, $renter, $object->getLandLord(), $type, $input->securityPayment, $end, $start, trim($input->contractNum), $input->monthlyPayment);
             $saved->setSpace($space);
@@ -450,8 +456,11 @@ final readonly class ContractService
             } elseif (null === $record && null !== $holidayUntil) {
                 $periods = $this->accruals->holidayPeriods($start, $holidayUntil, $input->monthlyPayment, $saved->getPaymentPeriod());
                 $this->accruals->postPlannedAccruals($saved, $periods, $actor);
-            } elseif ($rentChanged) {
-                $this->accruals->recalculateRent($saved, $actor, $oldEnd);
+            } elseif ($wasSigned && ($rateChanged || !$sameSignedPeriod)) {
+                $this->accruals->recalculateRent($saved, $actor, $oldEnd, $rateChanged);
+            }
+            if ($depositChanged) {
+                $this->accruals->recalculateDeposit($saved, $actor);
             }
             if ($wasSigned && $previousPaymentTerms != $paymentTerms) {
                 $this->accruals->refreshOpenPaymentDeadlines($saved);
@@ -553,7 +562,8 @@ final readonly class ContractService
                 throw new InputException('expiryDate', 'Окончание не может быть раньше начала аренды.');
             }
             $this->validatePeriods($record->getSpace(), $record->getContractDate(), $end, $record->getAnnulmentDate(), $record->getId());
-            $rentChanged = $end != $record->getExpiryDate() || !$this->numbers->same($record->getMonthlyPayment(), $input->monthlyPayment);
+            $rateChanged = !$this->numbers->same($record->getMonthlyPayment(), $input->monthlyPayment);
+            $rentChanged = $end != $record->getExpiryDate() || $rateChanged;
             $record->setRenter($renter);
             $record->setExpiryDate($end);
             $record->setMonthlyPayment($input->monthlyPayment);
@@ -573,7 +583,7 @@ final readonly class ContractService
             $this->em->flush();
             $this->recordVersion($record, $version, $actor);
             if ($rentChanged) {
-                $this->accruals->recalculateRent($record, $actor, $oldEnd);
+                $this->accruals->recalculateRent($record, $actor, $oldEnd, $rateChanged);
             }
             if ($record->isSigned() && $previousPaymentTerms != $paymentTerms) {
                 $this->accruals->refreshOpenPaymentDeadlines($record);

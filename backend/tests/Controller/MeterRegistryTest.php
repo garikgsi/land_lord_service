@@ -402,6 +402,8 @@ final class MeterRegistryTest extends WebTestCase
         $earliest = new Meter($water, $produced, 0, $today);
         $overdue = new Meter($electricity, $produced, 0, $today->modify('-1 day'));
         $nextMonth = new Meter($electricity, $produced, 0, $month->modify('+1 month'));
+        $secondDay = new Meter($electricity, $produced, 0, $month->modify('+1 month +1 day'));
+        $waterNextMonth = new Meter($water, $produced, 0, $month->modify('+1 month'));
         $lastDay = new Meter($water, $produced, 0, $month->modify('+6 months -1 day'));
         $outside = new Meter($electricity, $produced, 0, $month->modify('+6 months'));
         $uninstalled = new Meter($water, $produced, 0, $today);
@@ -410,6 +412,7 @@ final class MeterRegistryTest extends WebTestCase
 
         foreach ([
             $water, $earliest, $overdue, $nextMonth, $lastDay, $outside, $uninstalled, $deleted,
+            $secondDay, $waterNextMonth, new ObjectMeter($object, $secondDay), new SpaceMeter($room, $waterNextMonth),
             new SpaceMeter($room, $earliest), new ObjectMeter($object, $overdue), new ObjectMeter($object, $nextMonth),
             new ObjectMeter($object, $lastDay), new ObjectMeter($object, $outside), new ObjectMeter($object, $deleted),
         ] as $record) {
@@ -420,18 +423,18 @@ final class MeterRegistryTest extends WebTestCase
         $summary = $this->call('GET', '/api/meters/verification-deadlines/summary?objectId='.$this->objectId);
         self::assertResponseIsSuccessful();
         self::assertSame([
-            'installed' => 5,
+            'installed' => 7,
             'overdue' => 1,
             'nextDate' => $today->format('Y-m-d'),
             'nextObjectName' => 'Meter object',
             'nextUtilityName' => 'Water',
             'installedByUtility' => [
-                ['id' => $electricity->getId(), 'name' => 'Electricity', 'count' => 3],
-                ['id' => $water->getId(), 'name' => 'Water', 'count' => 2],
+                ['id' => $electricity->getId(), 'name' => 'Electricity', 'count' => 4, 'monthlyCounts' => [0, 2, 0, 0, 0, 0]],
+                ['id' => $water->getId(), 'name' => 'Water', 'count' => 3, 'monthlyCounts' => [1, 1, 0, 0, 0, 1]],
             ],
             'months' => [
                 ['month' => $month->format('Y-m-d'), 'count' => 1],
-                ['month' => $month->modify('+1 month')->format('Y-m-d'), 'count' => 1],
+                ['month' => $month->modify('+1 month')->format('Y-m-d'), 'count' => 3],
                 ['month' => $month->modify('+2 months')->format('Y-m-d'), 'count' => 0],
                 ['month' => $month->modify('+3 months')->format('Y-m-d'), 'count' => 0],
                 ['month' => $month->modify('+4 months')->format('Y-m-d'), 'count' => 0],
