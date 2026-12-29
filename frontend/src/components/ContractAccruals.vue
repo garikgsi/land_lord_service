@@ -114,6 +114,7 @@ const canCorrect = ref(false);
 const now = ref(Date.now());
 const contract = computed(() => !props.accrualReport && props.contractId !== undefined);
 const registry = computed(() => !props.accrualReport && !contract.value);
+const showPaymentDueDate = computed(() => registry.value && !props.debtReport);
 const path = computed(() => {
   if (props.accrualReport) return '/api/accruals/report';
 
@@ -268,6 +269,12 @@ const columns = computed<TableColumn<ContractAccrual>[]>(() => [
       ]
     : []),
   ...(contract.value ? [periodColumn, typeColumn] : [typeColumn, periodColumn]),
+  ...(showPaymentDueDate.value ? [{
+    key: 'paymentDueDate' as const,
+    label: 'Оплатить до',
+    value: (row: ContractAccrual) => formatDate(row.paymentDueDate),
+    sortable: false,
+  }] : []),
   { key: 'amount', label: 'Начислено, руб', class: 'text-end' },
   { key: 'payment', label: 'Оплачено, руб', class: 'text-end' },
   { key: 'remainingAmount', label: 'Долг, руб', class: 'text-end' },
@@ -1059,7 +1066,7 @@ const tableActions = computed<TableAction[]>(() => registry.value ? [
           :to="listAccrualRoute(row)"
           :within-contract="contract"
           :show-contract-type="debtReport"
-          :show-due-date="debtReport"
+          :show-due-date="debtReport || showPaymentDueDate"
         >
           <template #actions>
             <ActionMenu

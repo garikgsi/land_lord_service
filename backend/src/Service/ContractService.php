@@ -105,6 +105,7 @@ final readonly class ContractService
             'paymentPeriod' => $record->getPaymentPeriod()->value,
             'paymentDueDay' => $record->getPaymentDueDay(),
             'paymentDueLastDay' => null === $record->getPaymentDueDay(),
+            'paymentDueDate' => $this->accruals->contractPaymentDueDate($record)?->format('Y-m-d'),
             'id' => $record->getId(), 'contractNum' => $record->getContractNum(),
             'contractDate' => $record->getContractDate()->format('Y-m-d'), 'expiryDate' => $record->getExpiryDate()->format('Y-m-d'),
             'annulmentDate' => $record->getAnnulmentDate()?->format('Y-m-d'), 'effectiveEnd' => $end->format('Y-m-d'),

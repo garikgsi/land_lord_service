@@ -37,6 +37,7 @@ const columns: TableColumn<ContractTableRow>[] = [
   { key: 'renter', label: 'Арендатор' },
   { key: 'period', label: 'Период аренды' },
   { key: 'payment', label: 'Аренда руб/мес.', class: 'text-end' },
+  { key: 'paymentDueDate', label: 'Оплатить до', sortable: false },
   { key: 'status', label: 'Статус' },
 ];
 
@@ -145,6 +146,12 @@ function rowLabel(row: ContractTableRow) {
           {{ row.period }}
         </span>
       </div>
+      <div
+        v-if="row.paymentDueDate"
+        class="small text-secondary"
+      >
+        Оплатить до {{ formatDate(row.paymentDueDate) }}
+      </div>
     </template>
     <template #cell="{ row, column }">
       <template v-if="column.key === 'contractNum'">
@@ -173,6 +180,9 @@ function rowLabel(row: ContractTableRow) {
         v-else-if="column.key === 'payment'"
         :amount="row.payment"
       />
+      <template v-else-if="column.key === 'paymentDueDate'">
+        {{ formatDate(row.paymentDueDate) }}
+      </template>
       <Badge
         v-else-if="column.key === 'status'"
         :color="row.statusColor"

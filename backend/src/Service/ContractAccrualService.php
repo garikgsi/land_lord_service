@@ -75,6 +75,27 @@ final readonly class ContractAccrualService
         return $this->clock->now()->setTimezone(new \DateTimeZone(self::TIME_ZONE))->setTime(0, 0);
     }
 
+    public function contractPaymentDueDate(Contract $contract): ?\DateTimeImmutable
+    {
+        $start = $contract->getContractDate();
+        $end = $contract->getEffectiveEnd();
+        if (!$contract->isSigned() || $contract->isDeleted() || $end < $start) {
+            return null;
+        }
+
+        $today = $this->today();
+        $zone = $today->getTimezone();
+        $start = new \DateTimeImmutable($start->format('Y-m-d'), $zone);
+        $end = new \DateTimeImmutable($end->format('Y-m-d'), $zone);
+        $terms = $contract->getPaymentTerms();
+        $period = $terms->period->start(min(max($today, $start), $end));
+        $signedDay = ContractPaymentOrder::Advance === $terms->order && $period == $terms->period->start($start)
+            ? $this->firstSignedDay($contract)
+            : null;
+
+        return $terms->dueDate($period, $start, $end, $signedDay);
+    }
+
     public function list(
         ?Contract $contract,
         int $page,
@@ -1656,18 +1677,24 @@ final readonly class ContractAccrualService
             return;
         }
 
-        $signedAt = $connection->fetchOne(
-            'SELECT MIN(valid_from) FROM (SELECT valid_from FROM contracts_history WHERE id = ? AND is_signed UNION ALL SELECT valid_from FROM contracts WHERE id = ? AND is_signed) versions',
-            [$contract->getId(), $contract->getId()],
-        );
-        $signedDay = null === $signedAt || false === $signedAt ? null : (new \DateTimeImmutable($signedAt, new \DateTimeZone('UTC')))
-            ->setTimezone(new \DateTimeZone(self::TIME_ZONE))->setTime(0, 0);
+        $signedDay = $this->firstSignedDay($contract);
         foreach ($rows as $row) {
             $deadline = $this->rentalDueDate($contract, $row['period_month'], $terms, $signedDay)->format('Y-m-d');
             if ($deadline !== $row['payment_due_date']) {
                 $connection->update('contract_accruals', ['payment_due_date' => $deadline], ['id' => $row['id']]);
             }
         }
+    }
+
+    private function firstSignedDay(Contract $contract): ?\DateTimeImmutable
+    {
+        $signedAt = $this->em->getConnection()->fetchOne(
+            'SELECT MIN(valid_from) FROM (SELECT valid_from FROM contracts_history WHERE id = ? AND is_signed UNION ALL SELECT valid_from FROM contracts WHERE id = ? AND is_signed) versions',
+            [$contract->getId(), $contract->getId()],
+        );
+
+        return null === $signedAt || false === $signedAt ? null : (new \DateTimeImmutable($signedAt, new \DateTimeZone('UTC')))
+            ->setTimezone(new \DateTimeZone(self::TIME_ZONE))->setTime(0, 0);
     }
 
     /** First signature finalizes the due dates of holiday charges prepared in the draft. */

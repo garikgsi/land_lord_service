@@ -143,6 +143,7 @@ const createAction = computed<TableCreateAction | undefined>(() => auth.canManag
     :loading="loading"
     :error="!!error"
     :show-object="false"
+    show-payment-due-date
     show-actions
     caption="Арендаторы объекта"
     hide-heading

@@ -164,29 +164,36 @@ test('DataTable paginates complete lists by default and preserves server pages',
   }
 });
 
-test('the contracts registry renders the rent column right aligned without a currency suffix', async () => {
+test('contract tables render the payment deadline and right-align the rent amount', async () => {
   const server = await createServer({ server: { middlewareMode: true }, logLevel: 'error' });
 
   try {
     const { default: ContractTable } = await server.ssrLoadModule('/src/components/ContractTable.vue');
+    const { default: RentalContractsTable } = await server.ssrLoadModule('/src/components/RentalContractsTable.vue');
     const item = {
       id: 1,
       contractNum: 'Тестовый договор',
       contractType: { name: 'Аренда' },
       contractDate: '2026-12-01',
       effectiveEnd: '2027-11-30',
+      paymentDueDate: '2027-01-05',
       monthlyPayment: '1000',
       renter: { name: 'Арендатор' },
-      space: { name: 'Помещение', object: { name: 'Объект' } },
+      space: { name: 'Помещение', square: '12', object: { name: 'Объект' } },
+      increasePercent: null,
       status: 'active',
       isSigned: true,
     };
-    const app = createSSRApp({ render: () => h(ContractTable, { preferenceName: 'contracts', items: [item] }) });
+    function renderTable(component, props) {
+      const app = createSSRApp({ render: () => h(component, { items: [item], mobileList: true, ...props }) });
 
-    app.use(createPinia());
-    app.use(createRouter({ history: createMemoryHistory(), routes: [] }));
+      app.use(createPinia());
+      app.use(createRouter({ history: createMemoryHistory(), routes: [] }));
 
-    const html = await renderToString(app);
+      return renderToString(app);
+    }
+
+    const html = await renderTable(ContractTable, { preferenceName: 'contracts' });
     const heading = html.match(/<th\b[^>]*class="text-end[^"]*"[^>]*>[\s\S]*?<\/th>/)?.[0];
     const amount = html.match(/<td\b[^>]*data-label="Аренда руб\/мес\."[^>]*>[\s\S]*?<\/td>/)?.[0];
 
@@ -194,6 +201,17 @@ test('the contracts registry renders the rent column right aligned without a cur
     assert.match(amount ?? '', /class="text-end"/);
     assert.match(amount ?? '', /1\u00a0000,00/);
     assert.doesNotMatch(amount ?? '', /₽|1\u00a0000,00\s*руб/);
+    const deadline = html.match(/<td\b[^>]*data-label="Оплатить до"[^>]*>[\s\S]*?<\/td>/)?.[0];
+
+    assert.match(deadline ?? '', /05\.01\.2027/);
+    assert.match(html, /Оплатить до 05\.01\.2027/);
+
+    const objectTable = await renderTable(RentalContractsTable, {
+      caption: 'Помещения', showObject: false, showPaymentDueDate: true,
+    });
+    const objectRent = objectTable.match(/<td\b[^>]*data-label="Аренда в месяц, руб"[^>]*>[\s\S]*?<\/td>/)?.[0];
+
+    assert.match(objectRent ?? '', /1\u00a0000,00[\s\S]*?<div class="small text-secondary">\s*Оплатить до 05\.01\.2027<\/div>/);
   } finally {
     await server.close();
   }

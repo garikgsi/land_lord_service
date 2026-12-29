@@ -197,7 +197,7 @@ nelmio_api_doc:
                   amount: { type: string }
             objectAccruals:
               type: array
-              description: 'Суммы по объектам за текущий период каждого обязательства: месяц, квартал или год. Пять крупнейших объектов и суммарная строка остальных.'
+              description: 'Суммы по объектам за текущий период каждого обязательства: месяц, квартал или год. Семь крупнейших объектов и, если объектов больше семи, сумма по остальным объектам одной строкой «Остальные».'
               items:
                 type: object
                 required: [id, name, amount]
@@ -205,6 +205,41 @@ nelmio_api_doc:
                   id: { type: integer, nullable: true }
                   name: { type: string }
                   amount: { type: string }
+        ObjectTaxFile:
+          type: object
+          required: [id, name, sizeBytes, createdAt]
+          properties:
+            id: { type: integer }
+            name: { type: string }
+            sizeBytes: { type: integer, nullable: true, maximum: 20971520 }
+            createdAt: { type: string, format: date-time }
+        ObjectTaxFileUpload:
+          type: object
+          required: [file]
+          properties:
+            file: { type: string, format: binary, description: "Файл до 20 МБ." }
+            name:
+              type: string
+              minLength: 1
+              maxLength: 255
+              description: "Название для списка и скачивания. Расширение берётся из исходного имени, а при пропуске поля используется исходное имя целиком."
+        ObjectTaxFileNameInput:
+          type: object
+          required: [name]
+          properties:
+            name:
+              type: string
+              minLength: 1
+              maxLength: 255
+              description: "Новое название. Сохранённое расширение подставляется автоматически. Итоговое имя должно содержать до 255 символов."
+        ObjectTaxFileList:
+          type: object
+          required: [items, canUpload]
+          properties:
+            items:
+              type: array
+              items: { $ref: '#/components/schemas/ObjectTaxFile' }
+            canUpload: { type: boolean, description: "Доступны загрузка и переименование." }
         ObjectEgrnFile:
           type: object
           required: [id, date, name, canDelete]
@@ -1453,7 +1488,7 @@ nelmio_api_doc:
               nullable: true
         Contract:
           type: "object"
-          required: ["id", "isSigned", "utilityPayment", "hasHoliday", "holidayUntil", "indexationOnRenewal", "contractNum", "contractDate", "expiryDate", "annulmentDate", "effectiveEnd", "monthlyPayment", "securityPayment", "increaseDate", "increasePercent", "space", "renter", "landLord", "contractType", "status", "canRecontract", "validFrom", "increaseIntervalMonths", "nextIndexationReminderDate", "lastIndexationDate", "attentionDates"]
+          required: ["id", "paymentDueDate", "isSigned", "utilityPayment", "hasHoliday", "holidayUntil", "indexationOnRenewal", "contractNum", "contractDate", "expiryDate", "annulmentDate", "effectiveEnd", "monthlyPayment", "securityPayment", "increaseDate", "increasePercent", "space", "renter", "landLord", "contractType", "status", "canRecontract", "validFrom", "increaseIntervalMonths", "nextIndexationReminderDate", "lastIndexationDate", "attentionDates"]
           properties:
             paymentOrder:
               type: string
@@ -1474,6 +1509,11 @@ nelmio_api_doc:
               type: boolean
               default: false
               description: При true срок приходится на последний день месяца и paymentDueDay не используется.
+            paymentDueDate:
+              type: string
+              format: date
+              nullable: true
+              description: Расчётный срок оплаты за текущий период по Москве, за первый период будущего договора или за последний период завершённого договора. Для неподписанных, отменённых до начала или удалённых договоров возвращается null.
             isDeleted: { type: boolean, default: false, description: "Помечена на удаление. В списках доступна администратору при showDeleted=1." }
             securityBalance:
               $ref: '#/components/schemas/SecurityDepositBalance'

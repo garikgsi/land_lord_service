@@ -12,12 +12,16 @@ enum NotificationKind: int
     case SupplierContractExpiry = 4;
     case UnsignedContract = 5;
     case ObjectTaxPayment = -1;
+    case MeterVerification = -2;
 
     /** @return list<string> */
-    public static function codes(): array
+    public static function legacyCalendarCodes(): array
     {
         return [
-            ...array_map(static fn (self $kind): string => $kind->code(), self::cases()),
+            ...array_map(
+                static fn (self $kind): string => $kind->code(),
+                array_filter(self::cases(), static fn (self $kind): bool => self::MeterVerification !== $kind),
+            ),
             ContractNotificationEvent::Signing->value,
         ];
     }
@@ -28,6 +32,7 @@ enum NotificationKind: int
             self::ContractExpiry => ContractNotificationEvent::Expiry->value,
             self::ContractIndexation => ContractNotificationEvent::Indexation->value,
             self::MeterReading => 'meter.reading',
+            self::MeterVerification => 'meter.verification',
             self::SupplierContractExpiry => 'supplier_contract.expiry',
             self::UnsignedContract => 'contract.unsigned',
             self::ObjectTaxPayment => 'object_tax.payment',

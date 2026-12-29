@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { IconChevronDown, IconChevronUp, IconPencil, IconPlus, IconX } from '@tabler/icons-vue';
+import { IconChevronDown, IconChevronUp, IconPaperclip, IconPencil, IconPlus, IconX } from '@tabler/icons-vue';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import ObjectTaxAccruals from './ObjectTaxAccruals.vue';
+import ObjectTaxFilesModal from './ObjectTaxFilesModal.vue';
 import Badge from './ui/Badge.vue';
 import DataTableActions from './ui/DataTableActions.vue';
 import DataTableColumns from './ui/DataTableColumns.vue';
@@ -76,6 +77,7 @@ const loading = ref(false);
 const error = ref('');
 const open = ref(false);
 const editing = ref<ObjectTax>();
+const fileAssignment = ref<ObjectTax>();
 const taxId = ref<number | null>(null);
 const validFrom = ref('');
 const validUntil = ref('');
@@ -469,6 +471,17 @@ onBeforeUnmount(() => controller?.abort());
             </div>
             <div class="d-flex align-items-center gap-2">
               <button
+                class="btn btn-outline-secondary"
+                type="button"
+                title="Файлы"
+                :aria-label="'Файлы · ' + objectTax.name"
+                @click="fileAssignment = objectTax"
+              >
+                <IconPaperclip :size="18"
+                               aria-hidden="true" />
+                Файлы
+              </button>
+              <button
                 v-if="list.canEditLink"
                 class="btn btn-icon btn-outline-secondary"
                 type="button"
@@ -534,6 +547,11 @@ onBeforeUnmount(() => controller?.abort());
         Нет обязательств по выбранным фильтрам.
       </p>
     </template>
+    <ObjectTaxFilesModal
+      v-if="fileAssignment"
+      :assignment="fileAssignment"
+      @close="fileAssignment = undefined"
+    />
     <DeleteConfirmModal
       v-if="toUnlink"
       title="Удалить обязательство"
@@ -662,6 +680,7 @@ onBeforeUnmount(() => controller?.abort());
 }
 
 @media (max-width: 575.98px) {
+  .object-tax-header,
   .object-tax-heading {
     grid-template-columns: minmax(0, 1fr);
   }

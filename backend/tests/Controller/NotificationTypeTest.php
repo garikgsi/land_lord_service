@@ -11,6 +11,7 @@ use App\Entity\ObjectMeter;
 use App\Entity\RentalObject;
 use App\Entity\Unity;
 use App\Entity\User;
+use App\Notification\NotificationKind;
 use App\Service\MeterNotificationService;
 use App\Service\NotificationTypeService;
 use Doctrine\ORM\EntityManagerInterface;
@@ -65,6 +66,7 @@ final class NotificationTypeTest extends WebTestCase
     public function testSeededTypesUseAgreedDaysAndRoles(): void
     {
         $rows = static::getContainer()->get(NotificationTypeService::class)->list()['items'];
+        $rows = array_values(array_filter($rows, static fn (array $row): bool => NotificationKind::MeterVerification->value !== $row['id']));
         self::assertSame([-1, 1, 2, 3, 4, 5], array_column($rows, 'id'));
         self::assertSame(array_fill(0, 6, null), array_column($rows, 'contractTypeId'));
         self::assertSame([7, 30, 30, 7, 30, 7], array_column($rows, 'days'));
@@ -76,6 +78,27 @@ final class NotificationTypeTest extends WebTestCase
         self::assertSame([null, 'contract.expiry', 'contract.indexation', null, null, null], array_column($rows, 'event'));
         self::assertSame('Оплата имущественного начисления', $rows[0]['name']);
         self::assertSame('Начавшийся неподписанный договор', $rows[5]['name']);
+    }
+
+    public function testVerificationTypeUsesStandardSettingsEndpoint(): void
+    {
+        $types = static::getContainer()->get(NotificationTypeService::class);
+        $kind = NotificationKind::MeterVerification;
+        if (null === $types->configuration($kind)) {
+            self::markTestSkipped('Apply Version20261229120000 to the test database first.');
+        }
+
+        $admin = $this->user(['ROLE_ADMIN']);
+        $path = '/api/notification-types/'.$kind->value;
+        self::assertSame(200, $this->call('GET', $path, $admin));
+        $type = json_decode($this->client->getResponse()->getContent(), true, flags: JSON_THROW_ON_ERROR);
+        self::assertSame(['Поверка счётчика', 30, ['ROLE_TECHNICIAN'], true, 'lead'], [
+            $type['name'], $type['days'], $type['roles'], $type['isActive'], $type['timing'],
+        ]);
+        $edit = ['name' => $type['name'], 'days' => 12, 'roles' => ['ROLE_DIRECTOR'], 'isActive' => true];
+        self::assertSame(200, $this->call('PUT', $path, $admin, $edit));
+        $updated = $types->configuration($kind);
+        self::assertSame([12, ['ROLE_DIRECTOR']], [$updated->getDays(), $updated->getRoles()]);
     }
 
     public function testDirectorCanViewSettingsAndOnlyAdministratorsCanWrite(): void

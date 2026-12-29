@@ -1,13 +1,12 @@
 <script setup lang="ts">
 import ReportNotice from '../components/ui/ReportNotice.vue';
-import { IconDownload } from '@tabler/icons-vue';
 import { useServerTablePreferences } from '../use/tablePreferences';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import FormModal from './ui/FormModal.vue';
 import ModalFormActions from './ui/ModalFormActions.vue';
 import DataTable from './ui/DataTable.vue';
 import TextInput from './ui/TextInput.vue';
-import type { TableColumn, TableCreateAction, TableRowAction } from '../types/components/ui/DataTable';
+import type { TableColumn, TableCreateAction } from '../types/components/ui/DataTable';
 import type { ObjectEgrnFile } from '../types/models/ObjectEgrnFile';
 import useApi from '../use/api';
 import { dateError } from '../use/meterValidation';
@@ -96,9 +95,15 @@ async function add() {
   }
 }
 
+function fileUrl(id: number) {
+  return endpoint.value + '/' + id;
+}
+
 async function download(row: ObjectEgrnFile) {
+  error.value = '';
+
   try {
-    const response = await request(endpoint.value + '/' + row.id);
+    const response = await request(fileUrl(row.id));
     const url = URL.createObjectURL(await response.blob());
     const link = document.createElement('a');
 
@@ -109,10 +114,6 @@ async function download(row: ObjectEgrnFile) {
   } catch (e) {
     error.value = errorText(e);
   }
-}
-
-function fileMenu(row: ObjectEgrnFile): TableRowAction[] {
-  return [{ value: 'download', label: 'Скачать', icon: IconDownload, run: () => download(row) }];
 }
 
 onMounted(load);
@@ -138,13 +139,11 @@ const createAction: TableCreateAction = {
     <DataTable
       :preference-name="preferenceName"
       mobile-list
-      :mobile-title="(row) => row.name"
       :create-action="createAction"
       server-sorting
       @restored="load()"
       :rows="rows"
       :columns="columns"
-      :row-menu="fileMenu"
       caption="Документы ЕГРН"
       hide-heading
       :loading="loading"
@@ -153,6 +152,15 @@ const createAction: TableCreateAction = {
       :delete-allowed="(row) => row.canDelete"
       @deleted="load"
     >
+      <template #mobileTitle="{ row }">
+        <a
+          :href="fileUrl(row.id)"
+          :download="row.name"
+          @click.prevent.stop="download(row)"
+        >
+          {{ row.name }}
+        </a>
+      </template>
       <template #mobileDetails="{ row }">
         <span class="text-blue">
           {{ formatDate(row.date) }}
@@ -162,9 +170,14 @@ const createAction: TableCreateAction = {
         <template v-if="column.key === 'date'">
           {{ formatDate(row.date) }}
         </template>
-        <template v-else>
+        <a
+          v-else
+          :href="fileUrl(row.id)"
+          :download="row.name"
+          @click.prevent.stop="download(row)"
+        >
           {{ row.name }}
-        </template>
+        </a>
       </template>
     </DataTable>
     <FormModal

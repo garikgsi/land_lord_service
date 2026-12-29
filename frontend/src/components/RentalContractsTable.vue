@@ -147,6 +147,12 @@ function renterTitleClass(row: LegalContractRow) {
       <div class="d-flex flex-wrap align-items-baseline gap-1 fs-5">
         <span class="text-nowrap">
           <TableMoney :amount="row.paymentLabel" />&nbsp;руб.
+          <span
+            v-if="showPaymentDueDate && row.paymentDueDate"
+            class="d-block small text-secondary"
+          >
+            Оплатить до {{ formatDate(row.paymentDueDate) }}
+          </span>
         </span>
         <span
           v-if="row.indexationLabel !== '—' && row.increasePercent !== null"
@@ -197,10 +203,15 @@ function renterTitleClass(row: LegalContractRow) {
       >
         {{ row.statusLabel }}
       </Badge>
-      <TableMoney
-        v-else-if="column.key === 'paymentLabel'"
-        :amount="row.paymentLabel"
-      />
+      <template v-else-if="column.key === 'paymentLabel'">
+        <TableMoney :amount="row.paymentLabel" />
+        <div
+          v-if="showPaymentDueDate && row.paymentDueDate"
+          class="small text-secondary"
+        >
+          Оплатить до {{ formatDate(row.paymentDueDate) }}
+        </div>
+      </template>
       <template v-else>
         {{ column.value?.(row) ?? row[column.key as keyof LegalContractRow] }}
       </template>

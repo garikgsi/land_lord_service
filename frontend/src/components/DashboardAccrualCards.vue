@@ -2,6 +2,7 @@
 import { IconBolt, IconClipboardList, IconFileInvoice, IconUsers } from '@tabler/icons-vue';
 import { computed } from 'vue';
 import { formatDashboardMoney } from '../use/dashboardMoney';
+import { dashboardMoneyPieSeries } from '../use/dashboardPie';
 import { compareDecimal } from '../use/decimal';
 import DashboardMiniChart from './ui/DashboardMiniChart.vue';
 import DashboardCardHeading from './DashboardCardHeading.vue';
@@ -36,11 +37,9 @@ const missingParts = computed(() => [
 })));
 const tenantPie = computed<DashboardMiniChartData>(() => ({
   type: 'pie',
-  series: props.summary.tenantAccruals.map(({ name, amount }, index) => ({
-    label: name,
-    value: Number(amount),
-    color: tenantColors[index % tenantColors.length]?.value ?? defaultEntityColor,
-  })),
+  series: dashboardMoneyPieSeries(props.summary.tenantAccruals, (_, index) =>
+    tenantColors[index % tenantColors.length]?.value ?? defaultEntityColor,
+  ),
 }));
 </script>
 

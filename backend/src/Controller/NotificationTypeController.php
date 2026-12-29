@@ -23,7 +23,7 @@ use Symfony\Component\Security\Http\Attribute\IsGranted;
 final class NotificationTypeController extends AbstractController
 {
     #[Route('', methods: ['GET'])]
-    #[OA\Get(summary: 'Настройки типов системных уведомлений')]
+    #[OA\Get(description: 'Системный тип «Поверка счётчика» (ID −2) имеет 30 дней до срока и роль ROLE_TECHNICIAN по умолчанию.', summary: 'Настройки типов системных уведомлений')]
     #[OA\Response(response: 200, description: 'Настройки', content: new OA\JsonContent(ref: '#/components/schemas/NotificationTypeList'))]
     public function list(
         NotificationTypeService $types,
@@ -34,7 +34,7 @@ final class NotificationTypeController extends AbstractController
         return $this->json($types->list($sort));
     }
 
-    #[Route('/{id}', requirements: ['id' => '\d+|-1'], methods: ['GET'])]
+    #[Route('/{id}', requirements: ['id' => '\d+|-[12]'], methods: ['GET'])]
     #[OA\Get(summary: 'Настройки типа уведомления')]
     #[OA\Response(response: 200, description: 'Настройки', content: new OA\JsonContent(ref: '#/components/schemas/NotificationType'))]
     public function show(
@@ -62,7 +62,7 @@ final class NotificationTypeController extends AbstractController
         return $this->json($types->present($types->save($input)), 201);
     }
 
-    #[Route('/{id}', requirements: ['id' => '\d+|-1'], methods: ['PUT'])]
+    #[Route('/{id}', requirements: ['id' => '\d+|-[12]'], methods: ['PUT'])]
     #[IsGranted('ROLE_ADMIN')]
     #[OA\Put(description: 'Настройки считываются из БД при следующей генерации. Для timing=lead days — число дней до события (0 — день события); для timing=repeat — интервал повторения, минимум 1 день. Пустые roles исключают всех получателей. Уже созданные уведомления не удаляются.', summary: 'Изменить настройки типа уведомления')]
     #[OA\RequestBody(required: true, content: new OA\JsonContent(ref: new Model(type: NotificationTypeInput::class)))]

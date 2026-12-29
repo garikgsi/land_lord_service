@@ -134,7 +134,7 @@ final readonly class NotificationService
             $parameters[] = NotificationKind::MeterReading->code();
         }
         if ($this->roleCalendar->isAvailable()) {
-            $kinds = NotificationKind::codes();
+            $kinds = NotificationKind::legacyCalendarCodes();
             $sql .= " AND (deduplication_key LIKE 'personal:%' OR kind NOT IN (".implode(', ', array_fill(0, count($kinds), '?')).'))';
             $parameters = [...$parameters, ...$kinds];
         }
@@ -168,6 +168,7 @@ final readonly class NotificationService
             NotificationKind::ContractIndexation->code() => 'contract-indexation',
             NotificationKind::UnsignedContract->code(), ContractNotificationEvent::Signing->value => 'contract-signing',
             NotificationKind::MeterReading->code() => 'meter-reading',
+            NotificationKind::MeterVerification->code() => 'meter-verification',
             NotificationKind::ObjectTaxPayment->code() => 'object-tax-payment',
             default => 'other',
         };
@@ -240,7 +241,7 @@ final readonly class NotificationService
         $query = $this->em->getRepository(Notification::class)->createQueryBuilder('n')
             ->andWhere('n.user = :user')->setParameter('user', $user);
         if ($this->roleCalendar->isAvailable()) {
-            $query->andWhere("(n.deduplicationKey LIKE 'personal:%' OR n.kind NOT IN (:roleKinds))")->setParameter('roleKinds', NotificationKind::codes());
+            $query->andWhere("(n.deduplicationKey LIKE 'personal:%' OR n.kind NOT IN (:roleKinds))")->setParameter('roleKinds', NotificationKind::legacyCalendarCodes());
         }
         if (!$this->settings->meterReadingsEnabled()) {
             $query->andWhere('n.kind <> :readingKind')->setParameter('readingKind', NotificationKind::MeterReading->code());

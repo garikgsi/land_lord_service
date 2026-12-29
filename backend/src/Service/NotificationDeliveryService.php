@@ -63,7 +63,7 @@ final readonly class NotificationDeliveryService
         $workweek = json_encode(NotificationDeliveryWindow::WORKWEEK, JSON_THROW_ON_ERROR);
         $db = $this->em->getConnection();
         $excludedKinds = $db->fetchOne("SELECT to_regclass('role_calendar_events') IS NOT NULL")
-            ? NotificationKind::codes()
+            ? NotificationKind::legacyCalendarCodes()
             : ($this->settings->meterReadingsEnabled() ? [] : [NotificationKind::MeterReading->code()]);
         $statuses = $retryDeferred ? "'pending', 'failed', 'deferred'" : "'pending', 'failed'";
         $query = <<<SQL
@@ -96,7 +96,10 @@ final readonly class NotificationDeliveryService
                   AND CAST(effective.schedule->>'end' AS time) > CAST(:local_time AS time)
                   AND ((d.status IN ($statuses) AND d.next_attempt_at <= (clock_timestamp() AT TIME ZONE 'UTC'))
                       OR (d.status = 'processing' AND d.locked_until <= (clock_timestamp() AT TIME ZONE 'UTC')))
-                  AND (n.kind NOT IN (:excluded) OR (
+                  AND (
+                      (n.deduplication_key NOT LIKE 'personal:%' OR n.deduplication_key IS NULL)
+                          AND n.kind NOT IN (:excluded)
+                      OR (
                       n.deduplication_key LIKE 'personal:%' AND (
                           (d.channel <> 'email' AND d.status <> 'deferred')
                           OR (d.channel = 'email' AND (

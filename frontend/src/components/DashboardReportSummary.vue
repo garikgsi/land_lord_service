@@ -131,9 +131,8 @@ function contractCards(summary: DashboardContractSummary): Metric[] {
 function meterVerificationCards(summary: DashboardMeterVerificationSummary): Metric[] {
   return [
     {
-      title: 'Установленные счётчики',
+      title: 'Установленные счётчики · ' + count.format(summary.installed),
       icon: IconGauge,
-      value: count.format(summary.installed),
       chart: summary.installedByUtility.length ? {
         type: 'pie',
         currency: false,

@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import ReportNotice from '../components/ui/ReportNotice.vue';
-import { IconDownload } from '@tabler/icons-vue';
 import { useServerTablePreferences } from '../use/tablePreferences';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import DataTable from './ui/DataTable.vue';
@@ -8,7 +7,7 @@ import { useAuthStore } from '../store/auth';
 import useApi from '../use/api';
 import type { ContractFile, ContractFileList } from '../types/models/ContractFile';
 import type { ContractFilesProps, ContractFileRow } from '../types/components/ContractFiles';
-import type { TableColumn, TableCreateAction, TableRowAction } from '../types/components/ui/DataTable';
+import type { TableColumn, TableCreateAction } from '../types/components/ui/DataTable';
 
 const props = defineProps<ContractFilesProps>();
 const auth = useAuthStore();
@@ -91,11 +90,15 @@ async function upload(event: Event) {
   }
 }
 
+function fileUrl(id: number) {
+  return '/api/contract-files/' + id;
+}
+
 async function download(file: ContractFile) {
   error.value = '';
 
   try {
-    const response = await request('/api/contract-files/' + file.id);
+    const response = await request(fileUrl(file.id));
     const url = URL.createObjectURL(await response.blob());
     const link = document.createElement('a');
 
@@ -106,10 +109,6 @@ async function download(file: ContractFile) {
   } catch (e) {
     error.value = errorText(e);
   }
-}
-
-function fileMenu(row: ContractFileRow): TableRowAction[] {
-  return [{ value: 'download', label: 'Скачать', icon: IconDownload, run: () => download(row) }];
 }
 
 onMounted(load);
@@ -153,16 +152,20 @@ const createAction = computed<TableCreateAction | undefined>(() => canManage.val
     @deleted="load"
     :rows="rows"
     :columns="columns"
-    :row-menu="fileMenu"
     caption="Файлы договора"
     :loading="loading"
     :error="!!error"
     empty-text="Файлы пока не прикреплены."
   >
     <template #cell="{ row, column }">
-      <template v-if="column.key === 'name'">
+      <a
+        v-if="column.key === 'name'"
+        :href="fileUrl(row.id)"
+        :download="row.name"
+        @click.prevent.stop="download(row)"
+      >
         {{ row.name }}
-      </template>
+      </a>
       <template v-else>
         {{ row.sizeLabel }}
       </template>

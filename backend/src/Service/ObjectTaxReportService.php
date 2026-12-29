@@ -98,8 +98,8 @@ final readonly class ObjectTaxReportService
             bcsub($outstanding, $overdue, 2),
             $includesUnaccrued ? $missing : null,
             array_slice(array_values($months), -12),
-            $this->largestObjectAmounts($objectDebts),
-            $this->largestObjectAmounts($objectAccruals),
+            $this->largestObjectAmounts($objectDebts, 5, 'Остальные объекты'),
+            $this->largestObjectAmounts($objectAccruals, 7, 'Остальные'),
         );
     }
 
@@ -108,18 +108,18 @@ final readonly class ObjectTaxReportService
      *
      * @return list<array{id: ?int, name: string, amount: string}>
      */
-    private function largestObjectAmounts(array $amounts): array
+    private function largestObjectAmounts(array $amounts, int $limit, string $otherLabel): array
     {
         usort($amounts, static fn (array $left, array $right): int => bccomp($right['amount'], $left['amount'], 2)
             ?: $left['id'] <=> $right['id']);
 
-        $largest = array_slice($amounts, 0, 5);
-        if (count($amounts) > 5) {
+        $largest = array_slice($amounts, 0, $limit);
+        if (count($amounts) > $limit) {
             $otherAmount = '0.00';
-            foreach (array_slice($amounts, 5) as $object) {
+            foreach (array_slice($amounts, $limit) as $object) {
                 $otherAmount = bcadd($otherAmount, $object['amount'], 2);
             }
-            $largest[] = ['id' => null, 'name' => 'Остальные объекты', 'amount' => $otherAmount];
+            $largest[] = ['id' => null, 'name' => $otherLabel, 'amount' => $otherAmount];
         }
 
         return $largest;

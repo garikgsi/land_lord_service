@@ -3,6 +3,7 @@ import { formatDate } from '../use/dateFormat';
 import { IconChartBar, IconChartPie, IconGauge, IconReceipt } from '@tabler/icons-vue';
 import { computed } from 'vue';
 import { formatDashboardMoney } from '../use/dashboardMoney';
+import { dashboardMoneyPieSeries } from '../use/dashboardPie';
 import { compareDecimal } from '../use/decimal';
 import DashboardCardHeading from './DashboardCardHeading.vue';
 import DashboardMonthChange from './DashboardMonthChange.vue';
@@ -53,10 +54,9 @@ const payments = computed<DashboardMiniChartData>(() => ({
   labels: props.summary.days.map(({ date }) => formatDate(date)),
   series: [{ name: 'Оплачено', color: 'blue', data: props.summary.days.map(({ amount }) => Number(amount)) }],
 }));
-const objects = computed(() => props.summary.objectDebts.map((object) => ({ ...object, color: entityColor(object.color) })));
 const objectPie = computed<DashboardMiniChartData>(() => ({
   type: 'pie',
-  series: objects.value.map(({ name, amount, color }) => ({ label: name, value: Number(amount), color })),
+  series: dashboardMoneyPieSeries(props.summary.objectDebts, ({ color }) => entityColor(color)),
 }));
 </script>
 
@@ -169,7 +169,7 @@ const objectPie = computed<DashboardMiniChartData>(() => ({
             {{ debtPeriod }}
           </div>
           <DashboardMiniChart
-            v-if="objects.length"
+            v-if="summary.objectDebts.length"
             class="mt-1"
             :chart="objectPie"
           />

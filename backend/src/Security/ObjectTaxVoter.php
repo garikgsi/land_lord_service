@@ -19,10 +19,11 @@ final class ObjectTaxVoter extends Voter
     public const POST = 'OBJECT_EXPENSE_POST';
     public const DELETE_PAYMENT = 'OBJECT_EXPENSE_PAYMENT_DELETE';
     public const VIEW_REPORT = 'OBJECT_EXPENSE_VIEW_REPORT';
+    public const MANAGE_FILES = 'OBJECT_EXPENSE_FILES_MANAGE';
 
     protected function supports(string $attribute, mixed $subject): bool
     {
-        return in_array($attribute, [self::CREATE_TYPE, self::EDIT_TYPE, self::LINK, self::EDIT_LINK, self::UNLINK, self::POST, self::DELETE_PAYMENT, self::VIEW_REPORT], true);
+        return in_array($attribute, [self::CREATE_TYPE, self::EDIT_TYPE, self::LINK, self::EDIT_LINK, self::UNLINK, self::POST, self::DELETE_PAYMENT, self::VIEW_REPORT, self::MANAGE_FILES], true);
     }
 
     protected function voteOnAttribute(string $attribute, mixed $subject, TokenInterface $token, ?Vote $vote = null): bool
@@ -46,6 +47,7 @@ final class ObjectTaxVoter extends Voter
             self::CREATE_TYPE, self::LINK => $director || $accountant,
             self::EDIT_LINK, self::UNLINK => $director,
             self::POST => $accountant,
+            self::MANAGE_FILES => $accountant || in_array(Role::Lawyer->value, $roles, true),
             default => false,
         };
     }

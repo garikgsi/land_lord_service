@@ -9,6 +9,7 @@ use App\Entity\Meter;
 use App\Entity\MeterVerification;
 use App\Entity\User;
 use App\Exception\InputException;
+use App\Notification\NotificationKind;
 use Doctrine\DBAL\LockMode;
 use Doctrine\ORM\EntityManagerInterface;
 
@@ -65,7 +66,7 @@ final readonly class MeterVerificationService
             $this->em->persist($record);
             $this->em->flush();
             if ((null === $previous || $date > $previous) && $next != $oldDue) {
-                $this->calendar->completeForChange(CalendarScope::Technician, 'meter.verification', 'meter', $meter->getId(), $actor, $oldDue);
+                $this->calendar->completeForChange(CalendarScope::Technician, NotificationKind::MeterVerification->code(), 'meter', $meter->getId(), $actor, $oldDue);
             }
 
             return $record;

@@ -40,8 +40,11 @@ final readonly class GenerateNotificationsCommand
 
         $count = $this->contracts->generate(calendar: $this->calendar)
             + $this->meters->generate(calendar: $this->calendar)
-            + $this->suppliers->generate(calendar: $this->calendar)
-            + $this->meterCalendar->publishVerifications($this->calendar);
+            + $this->suppliers->generate(calendar: $this->calendar);
+        $verification = $this->types->configuration(NotificationKind::MeterVerification);
+        if (null !== $verification) {
+            $count += $this->meterCalendar->publishVerifications($this->calendar, $verification);
+        }
         $propertyPayment = $this->types->configuration(NotificationKind::ObjectTaxPayment);
         if (null !== $propertyPayment) {
             $count += $this->objectTaxes->generate($propertyPayment);

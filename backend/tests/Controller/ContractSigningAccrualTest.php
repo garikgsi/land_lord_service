@@ -510,6 +510,7 @@ final class ContractSigningAccrualTest extends WebTestCase
         $signed = $this->call('POST', '/api/contracts', $body);
         self::assertResponseStatusCodeSame(201);
         self::assertSame('quarter', $signed['paymentPeriod']);
+        self::assertSame('2027-04-05', $signed['paymentDueDate']);
         $contract = '/api/contracts/'.$signed['id'];
         self::assertSame([], $this->call('GET', $contract.'/accruals')['items']);
 
@@ -526,10 +527,19 @@ final class ContractSigningAccrualTest extends WebTestCase
 
         $scope = 'periodMonth=2027-02-01&objectId='.$body['objectId'];
         $registry = '/api/accruals?'.$scope;
+        $this->clock->modify('2027-02-15 12:00:00 +03:00');
+        $contracts = $this->call('GET', '/api/contracts?objectId='.$body['objectId']);
+        self::assertResponseIsSuccessful();
+        self::assertSame('2027-04-05', $contracts['items'][0]['paymentDueDate']);
+        $objectContracts = $this->call('GET', '/api/objects/'.$body['objectId'].'/contracts');
+        self::assertResponseIsSuccessful();
+        self::assertSame('2027-04-05', $objectContracts['items'][0]['paymentDueDate']);
+
         $actor = $this->token('ROLE_DIRECTOR');
         $this->clock->modify('2027-04-04 23:59:59 +03:00');
         $before = $this->call('GET', $registry.'&unpaidOnly=1', token: $actor);
         self::assertCount(1, $before['items']);
+        self::assertSame('2027-04-05', $before['items'][0]['paymentDueDate']);
         self::assertEquals(90000, $before['items'][0]['remainingAmount']);
         self::assertEquals(0, $before['items'][0]['debtAmount']);
         self::assertSame([], $this->call('GET', $registry.'&debtOnly=1', token: $actor)['items']);

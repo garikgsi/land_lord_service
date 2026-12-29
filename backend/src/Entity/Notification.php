@@ -87,7 +87,11 @@ class Notification
 
     public function getTaskPath(): ?string
     {
-        $scope = NotificationKind::ObjectTaxPayment->code() === $this->kind ? CalendarScope::Accountant : CalendarScope::Lawyer;
+        $scope = match ($this->kind) {
+            NotificationKind::MeterVerification->code() => CalendarScope::Technician,
+            NotificationKind::ObjectTaxPayment->code() => CalendarScope::Accountant,
+            default => CalendarScope::Lawyer,
+        };
         if (null === $this->dueDate || !preg_match('/^personal:([1-9][0-9]*)(?::[0-9]{4}-[0-9]{2}-[0-9]{2})?$/D', $this->deduplicationKey ?? '', $matches)
             || !$scope->allows($this->user)) {
             return null;

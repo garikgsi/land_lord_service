@@ -36,6 +36,7 @@ export interface Contract {
   paymentPeriod: ContractPaymentPeriod;
   paymentDueDay: number | null;
   paymentDueLastDay: boolean;
+  paymentDueDate: string | null;
   utilityPayment: ContractUtilityPayment;
   hasHoliday: boolean;
   holidayUntil: string | null;

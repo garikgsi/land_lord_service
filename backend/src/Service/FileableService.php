@@ -23,6 +23,8 @@ final readonly class FileableService
 {
     public const MAX_FILE_BYTES = 20 * 1024 * 1024;
 
+    private const INVALID_FILENAME_CHARACTERS = '~[\x00-\x1f\x7f/\\\\]~';
+
     public function __construct(
         private EntityManagerInterface $em,
         private Filesystem $files,
@@ -84,6 +86,7 @@ final readonly class FileableService
         ?\DateTimeImmutable $documentDate = null,
         ?User $uploadedBy = null,
         string $mimeType = 'application/octet-stream',
+        ?string $downloadName = null,
     ): Fileable {
         $identity = $this->identity($owner);
         if (null === $upload || !$upload->isValid()) {
@@ -94,8 +97,9 @@ final readonly class FileableService
             throw new InputException('file', 'Размер файла не должен превышать 20 МБ.');
         }
 
+        $sourceName = preg_replace(self::INVALID_FILENAME_CHARACTERS, '', $upload->getClientOriginalName()) ?: 'document';
+        $originalName = null === $downloadName ? $sourceName : $this->nameWithExtension($downloadName, $sourceName);
         $storageName = bin2hex(random_bytes(24));
-        $originalName = preg_replace('~[\x00-\x1f\x7f/\\\\]~', '', $upload->getClientOriginalName()) ?: 'document';
         $file = new Fileable($identity['entityType'], $identity['entityId'], $originalName, $storageName, $mimeType, $size, $purpose, $documentDate, $uploadedBy);
         $path = $this->storagePath($file);
         $this->files->mkdir(dirname($path), 0700);
@@ -109,6 +113,40 @@ final readonly class FileableService
         }
 
         return $file;
+    }
+
+    public function rename(object $owner, int $id, string $name): Fileable
+    {
+        $file = $this->forOwner($owner, FilePurpose::Attachment)
+            ->andWhere('f.id = :id')
+            ->setParameter('id', $id)
+            ->getQuery()->setLockMode(LockMode::PESSIMISTIC_WRITE)->getOneOrNullResult()
+            ?? throw new NotFoundHttpException('Файл не найден.');
+        $file->rename($this->nameWithExtension($name, $file->originalName));
+        $this->em->flush();
+
+        return $file;
+    }
+
+    private function nameWithExtension(string $name, string $sourceName): string
+    {
+        $dot = strrpos($sourceName, '.');
+        $filename = $name;
+        if (false !== $dot && 0 < $dot && $dot < strlen($sourceName) - 1) {
+            $extension = substr($sourceName, $dot);
+            $length = strlen($extension);
+            $stem = 0 === strcasecmp(substr($name, -$length), $extension) ? substr($name, 0, -$length) : $name;
+            $filename = $stem.$extension;
+        }
+
+        if (in_array(trim($name), ['', '.', '..'], true)
+            || 0 !== preg_match(self::INVALID_FILENAME_CHARACTERS.'u', $filename)
+            || mb_strlen($filename, 'UTF-8') > 255
+        ) {
+            throw new InputException('name', 'Укажите название файла до 255 символов с учётом расширения, без разделителей пути и управляющих символов.');
+        }
+
+        return $filename;
     }
 
     public function getForDownload(object $owner, int $id): Fileable

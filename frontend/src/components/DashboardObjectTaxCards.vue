@@ -12,7 +12,7 @@ import DashboardMiniChart from './ui/DashboardMiniChart.vue';
 const props = defineProps<{ summary: DashboardObjectTaxSummary }>();
 const percent = new Intl.NumberFormat('ru-RU', { style: 'percent', maximumFractionDigits: 1 });
 const count = new Intl.NumberFormat('ru-RU');
-const objectColors = ['blue', 'indigo', 'teal', 'purple', 'azure', 'secondary'];
+const objectColors = ['blue', 'indigo', 'teal', 'purple', 'azure', 'orange', 'cyan'];
 const debtAccent = computed(() => Number(props.summary.overdue) > 0 ? 'red' : undefined);
 const bar = computed<DashboardMiniChartData>(() => ({
   type: 'bar',
@@ -50,10 +50,10 @@ const balanceParts = computed(() => {
 });
 const pie = computed<DashboardMiniChartData>(() => ({
   type: 'pie',
-  series: props.summary.objectAccruals.map(({ name, amount }, index) => ({
+  series: props.summary.objectAccruals.map(({ id, name, amount }, index) => ({
     label: name,
     value: Number(amount),
-    color: 'var(--tblr-' + objectColors[index % objectColors.length] + ')',
+    color: id === null ? 'var(--tblr-secondary)' : 'var(--tblr-' + objectColors[index % objectColors.length] + ')',
   })),
 }));
 </script>

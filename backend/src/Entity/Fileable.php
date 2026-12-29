@@ -31,7 +31,7 @@ class Fileable
         #[ORM\Column(name: 'entity_id', length: 255)]
         public readonly string $entityId,
         #[ORM\Column(name: 'original_name', type: Types::TEXT)]
-        public readonly string $originalName,
+        public private(set) string $originalName,
         #[ORM\Column(name: 'storage_name', length: 255)]
         public readonly string $storageName,
         #[ORM\Column(name: 'mime_type', length: 255)]
@@ -51,6 +51,11 @@ class Fileable
         private readonly ?int $legacyId = null,
     ) {
         $this->createdAt = new \DateTimeImmutable();
+    }
+
+    public function rename(string $name): void
+    {
+        $this->originalName = $name;
     }
 
     public function getPublicId(): ?int

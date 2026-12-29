@@ -39,6 +39,7 @@ export interface RentalContractsTableProps extends ContractTableProps {
   emptyText?: string;
   hideHeading?: boolean;
   showObject?: boolean;
+  showPaymentDueDate?: boolean;
   showActions?: boolean;
   preview?: boolean;
 }
