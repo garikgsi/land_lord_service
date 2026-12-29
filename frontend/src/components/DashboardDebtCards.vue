@@ -14,6 +14,7 @@ import type { DashboardMiniChartData } from '../types/components/ui/DashboardMin
 import type { DashboardDebtSummary } from '../types/models/DashboardReportSummary';
 
 const props = defineProps<{ summary: DashboardDebtSummary }>();
+const count = new Intl.NumberFormat('ru-RU');
 const percent = new Intl.NumberFormat('ru-RU', { style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const month = new Intl.DateTimeFormat('ru-RU', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 
@@ -23,6 +24,12 @@ const debtPeriod = computed(() => props.summary.periodMonth
 const receiptPeriod = computed(() => month.format(new Date(props.summary.paymentMonth)));
 const hasDebt = computed(() => compareDecimal(props.summary.remaining, '0') > 0);
 const debtTone = computed(() => hasDebt.value ? 'red' : 'green');
+const unpaidUtilityCount = computed(() => props.summary.utilityUnpaid + props.summary.utilityPartial);
+const paymentAccent = computed(() => {
+  if (hasDebt.value || unpaidUtilityCount.value > 0) return 'red';
+
+  return compareDecimal(props.summary.paid, props.summary.charged) >= 0 ? 'green' : undefined;
+});
 const debtLabel = computed(() => hasDebt.value ? formatDashboardMoney(props.summary.remaining) : 'Нет задолженности');
 const debtParts = computed(() => {
   const total = Number(props.summary.remaining);
@@ -38,13 +45,13 @@ const debtParts = computed(() => {
   }));
 });
 const paymentRates = computed(() => {
-  const { charged, paid, utilityPaid, utilityPartial, utilityUnpaid } = props.summary;
+  const { charged, paid, utilityPaid } = props.summary;
   const totalCharged = Number(charged);
-  const utilityTotal = utilityPaid + utilityPartial + utilityUnpaid;
+  const utilityTotal = utilityPaid + unpaidUtilityCount.value;
 
   return [
     { label: 'Аренда', color: 'var(--tblr-blue)', fraction: totalCharged > 0 ? Number(paid) / totalCharged : null },
-    { label: 'Коммуналка', color: 'var(--tblr-teal)', fraction: utilityTotal > 0 ? utilityPaid / utilityTotal : null },
+    { label: 'Коммуналка', color: 'var(--tblr-purple)', fraction: utilityTotal > 0 ? utilityPaid / utilityTotal : null },
   ].map((rate) => ({ ...rate, value: rate.fraction === null ? '—' : percent.format(rate.fraction) }));
 });
 const gauge = computed<DashboardMiniChartData>(() => ({ type: 'gauge', series: paymentRates.value }));
@@ -70,7 +77,7 @@ const objectPie = computed<DashboardMiniChartData>(() => ({
         <div class="card-body">
           <DashboardCardHeading
             :icon="IconReceipt"
-            title="Общая задолженность"
+            title="Долги по аренде"
             :icon-color="debtTone"
           />
           <div class="text-secondary small text-end">
@@ -85,11 +92,15 @@ const objectPie = computed<DashboardMiniChartData>(() => ({
     </div>
 
     <div class="col-12 col-sm-6 col-xl-3">
-      <section class="card card-sm h-100">
+      <section
+        class="card card-sm h-100"
+        :data-dashboard-accent="paymentAccent"
+      >
         <div class="card-body pb-2">
           <DashboardCardHeading
             :icon="IconGauge"
             title="Процент оплат"
+            :icon-color="paymentAccent"
           />
           <div class="text-secondary small text-end">
             {{ debtPeriod }}
@@ -178,6 +189,14 @@ const objectPie = computed<DashboardMiniChartData>(() => ({
             class="text-secondary small mt-3"
           >
             Денежных долгов нет
+          </div>
+          <div class="d-flex justify-content-between gap-2 small text-secondary mt-2">
+            <span>
+              Неоплаченная коммуналка
+            </span>
+            <strong class="text-body">
+              {{ count.format(unpaidUtilityCount) }}
+            </strong>
           </div>
         </div>
       </section>
