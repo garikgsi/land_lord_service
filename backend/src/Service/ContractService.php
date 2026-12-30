@@ -111,7 +111,10 @@ final readonly class ContractService
             'contractDate' => $record->getContractDate()->format('Y-m-d'), 'expiryDate' => $record->getExpiryDate()->format('Y-m-d'),
             'annulmentDate' => $record->getAnnulmentDate()?->format('Y-m-d'), 'effectiveEnd' => $end->format('Y-m-d'),
             'monthlyPayment' => $record->getMonthlyPayment(), 'securityPayment' => $record->getSecurityPayment(),
-            ...($includeSecurityBalance ? ['securityBalance' => $this->accruals->securityBalanceAt($record)] : []),
+            ...($includeSecurityBalance ? [
+                'securityBalance' => $this->accruals->securityBalanceAt($record),
+                'walletBalance' => $this->accruals->walletBalance($record),
+            ] : []),
             'lastIndexationDate' => $record->getLastIndexationDate()?->format('Y-m-d'),
             'increaseDate' => $record->getIncreaseDate()?->format('Y-m-d'), 'increasePercent' => $record->getIncreasePercent(),
             'increaseIntervalMonths' => $record->getIncreaseIntervalMonths(),

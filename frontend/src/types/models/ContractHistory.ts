@@ -42,6 +42,8 @@ export interface ContractHistory {
     | 'accrual_restored'
     | 'deposit_charged'
     | 'deposit_received'
+    | 'wallet_credited'
+    | 'wallet_credit_cancelled'
     | 'deposit_credited'
     | 'deposit_receipt_cancelled'
     | 'deposit_credit_cancelled'

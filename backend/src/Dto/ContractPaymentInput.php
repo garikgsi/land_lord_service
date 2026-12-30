@@ -14,6 +14,8 @@ final readonly class ContractPaymentInput
         public ?string $paymentDate = null,
         #[Assert\Regex('/^[0-9]+(?:\.[0-9]+)?$/D', message: 'Введите корректную сумму оплаты.')]
         public ?string $amount = null,
+        #[Assert\Regex('/^[0-9]+(?:\.[0-9]+)?$/D', message: 'Повторите полную сумму оплаты.')]
+        public ?string $confirmedAmount = null,
     ) {
     }
 }

@@ -10,6 +10,7 @@ use App\Event\ContractHistoryAction;
 use App\Event\ContractHistoryEvent;
 use App\Exception\InputException;
 use App\Security\Role;
+use BcMath\Number;
 use Doctrine\DBAL\ArrayParameterType;
 use Doctrine\DBAL\ParameterType;
 use Doctrine\ORM\EntityManagerInterface;
@@ -41,6 +42,119 @@ final readonly class ContractPaymentService
     public function isDepositAvailable(): bool
     {
         return (bool) $this->em->getConnection()->fetchOne("SELECT to_regclass('uq_contract_accruals_security_deposit') IS NOT NULL");
+    }
+
+    public function isWalletAvailable(): bool
+    {
+        return (bool) $this->em->getConnection()->fetchOne("SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('contract_payments') AND attname = 'is_wallet_credit' AND NOT attisdropped)");
+    }
+
+    public function walletBalance(int $contractId): string
+    {
+        if (!$this->isDepositAvailable()) {
+            return '0';
+        }
+
+        // Keep gross receipts intact, including payments made before the migration.
+        // Each period contributes only its excess, less transfers already made from the wallet.
+        $wallet = $this->isWalletAvailable() ? 'p.is_wallet_credit' : 'FALSE';
+
+        return $this->em->getConnection()->fetchOne(
+            <<<SQL
+                WITH periods AS (
+                    SELECT a.id, COALESCE(c.amount, a.amount) AS charged,
+                           SUM(l.amount) AS paid,
+                           COALESCE(SUM(l.amount) FILTER (WHERE NOT p.is_deposit_credit), 0) AS non_deposit,
+                           COALESCE(SUM(l.amount) FILTER (WHERE $wallet), 0) AS transferred
+                    FROM contract_payments p
+                    JOIN contract_payment_allocations l ON l.contract_payment_id = p.id
+                    JOIN contract_accruals a ON a.id = l.contract_accrual_id AND a.contract_id = p.contract_id
+                    LEFT JOIN LATERAL (
+                        SELECT amount FROM contract_accruals_correction
+                        WHERE contract_accrual_id = a.id ORDER BY created_at DESC, id DESC LIMIT 1
+                    ) c ON true
+                    WHERE p.contract_id = ? AND NOT p.is_deleted AND a.deleted_at IS NULL
+                      AND NOT a.is_security_deposit AND a.utility_status IS NULL
+                    GROUP BY a.id, c.amount
+                )
+                SELECT COALESCE(SUM(LEAST(non_deposit, GREATEST(paid - charged, 0)) - transferred), 0)::text
+                FROM periods
+                SQL,
+            [$contractId],
+        );
+    }
+
+    public function requireSolventWallet(int $contractId): string
+    {
+        $balance = $this->walletBalance($contractId);
+        if ($this->compare($balance, '0') < 0) {
+            throw new ConflictHttpException('Переплата уже использована. Сначала отмените оплату из кошелька.');
+        }
+
+        return $balance;
+    }
+
+    /** Runs inside the transaction holding the contract write lock, after a receipt or recalculation. */
+    public function distributeOverpayment(int $contractId, string $previousBalance = '0'): void
+    {
+        $balance = new Number($this->requireSolventWallet($contractId));
+        if ($balance->compare(0) <= 0 || $balance->compare($previousBalance) <= 0 || !$this->isWalletAvailable()) {
+            return;
+        }
+
+        $debts = $this->em->getConnection()->fetchAllAssociative(
+            <<<'SQL'
+                SELECT a.id, a.period_month, (COALESCE(c.amount, a.amount) - paid.total)::text AS remaining
+                FROM contract_accruals a
+                LEFT JOIN LATERAL (
+                    SELECT amount FROM contract_accruals_correction
+                    WHERE contract_accrual_id = a.id ORDER BY created_at DESC, id DESC LIMIT 1
+                ) c ON true
+                CROSS JOIN LATERAL (
+                    SELECT COALESCE(SUM(l.amount), 0) AS total
+                    FROM contract_payment_allocations l
+                    JOIN contract_payments p ON p.id = l.contract_payment_id
+                    WHERE l.contract_accrual_id = a.id AND p.contract_id = a.contract_id AND NOT p.is_deleted
+                ) paid
+                WHERE a.contract_id = ? AND a.deleted_at IS NULL
+                  AND NOT a.is_security_deposit AND a.utility_status IS NULL
+                  AND COALESCE(c.amount, a.amount) > paid.total
+                ORDER BY a.period_month, a.id
+                SQL,
+            [$contractId],
+        );
+        $now = $this->clock->now();
+        foreach ($debts as $debt) {
+            $amount = $balance->compare($debt['remaining']) < 0 ? (string) $balance : $debt['remaining'];
+            $this->creditWallet($contractId, $debt, $amount, $now);
+            $balance = $balance->sub($amount);
+            if (0 === $balance->compare(0)) {
+                break;
+            }
+        }
+    }
+
+    /** Called once per newly inserted rent accrual, under the contract write lock. */
+    public function applyWallet(int $contractId, int $accrualId, string $period, string $charge): void
+    {
+        if ($this->compare($charge, '0') <= 0) {
+            return;
+        }
+        $balance = $this->walletBalance($contractId);
+        if ($this->compare($balance, '0') <= 0) {
+            return;
+        }
+        if (!$this->isWalletAvailable()) {
+            throw new ConflictHttpException('Для автоматической оплаты из кошелька обновите базу данных.');
+        }
+        $amount = $this->compare($balance, $charge) < 0 ? $balance : $charge;
+        $this->creditWallet($contractId, ['id' => $accrualId, 'period_month' => $period], $amount, $this->clock->now());
+    }
+
+    private function creditWallet(int $contractId, array $accrual, string $amount, \DateTimeImmutable $now): void
+    {
+        $date = $now->setTimezone(new \DateTimeZone('Europe/Moscow'))->format('Y-m-d');
+        $this->storePayment($contractId, $accrual, $amount, $date, null, $now, ContractHistoryAction::WalletCredited);
     }
 
     public function securityBalanceAt(int $contractId, ?\DateTimeImmutable $at = null): ?array
@@ -115,7 +229,7 @@ final readonly class ContractPaymentService
             throw new ConflictHttpException('Сумма для зачёта отсутствует. Обновите начисления.');
         }
 
-        return $this->storePayment($contractId, $accrual, $amount, $now->setTimezone(new \DateTimeZone('Europe/Moscow'))->format('Y-m-d'), $actor, $now, depositCredit: true);
+        return $this->storePayment($contractId, $accrual, $amount, $now->setTimezone(new \DateTimeZone('Europe/Moscow'))->format('Y-m-d'), $actor, $now, ContractHistoryAction::DepositCredited);
     }
 
     private function remaining(array $accrual): string
@@ -136,6 +250,21 @@ final readonly class ContractPaymentService
         return $time->setTimezone(new \DateTimeZone(date_default_timezone_get()))->format('Y-m-d H:i:s.u');
     }
 
+    public function hasActivePayments(int $accrualId): bool
+    {
+        return $this->isAvailable() && (bool) $this->em->getConnection()->fetchOne(
+            <<<'SQL'
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM contract_payment_allocations allocation
+                    JOIN contract_payments payment ON payment.id = allocation.contract_payment_id
+                    WHERE allocation.contract_accrual_id = ? AND NOT payment.is_deleted
+                )
+                SQL,
+            [$accrualId],
+        );
+    }
+
     public function forAccruals(array $accrualIds): array
     {
         if ([] === $accrualIds) {
@@ -143,16 +272,21 @@ final readonly class ContractPaymentService
         }
 
         $creditFlag = $this->isDepositAvailable() ? 'payment.is_deposit_credit' : 'FALSE';
+        $walletFlag = $this->isWalletAvailable() ? 'payment.is_wallet_credit' : 'FALSE';
         $rows = $this->em->getConnection()->fetchAllAssociative(
             <<<SQL
                 SELECT allocation.contract_accrual_id, payment.id, payment.contract_id, payment.amount::text, payment.payment_date,
                        payment.created_at, payment.created_by_id, allocation.amount::text AS allocated_amount,
-                       $creditFlag AS is_deposit_credit,
-                       COALESCE(NULLIF(TRIM(CONCAT_WS(' ', account.firstname, account.lastname)), ''), account.email) AS created_by_name,
-                       SUM(allocation.amount) OVER (PARTITION BY allocation.contract_accrual_id)::text AS period_total
+                       $creditFlag AS is_deposit_credit, $walletFlag AS is_wallet_credit,
+                       COALESCE(NULLIF(TRIM(CONCAT_WS(' ', account.firstname, account.lastname)), ''), account.email, 'Система') AS created_by_name,
+                       SUM(allocation.amount) OVER (PARTITION BY allocation.contract_accrual_id)::text AS period_total,
+                       COALESCE(SUM(allocation.amount) OVER (
+                           PARTITION BY allocation.contract_accrual_id
+                           ORDER BY $creditFlag DESC, payment.id ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+                       ), 0)::text AS paid_before
                 FROM contract_payment_allocations allocation
                 JOIN contract_payments payment ON payment.id = allocation.contract_payment_id
-                JOIN users account ON account.id = payment.created_by_id
+                LEFT JOIN users account ON account.id = payment.created_by_id
                 WHERE allocation.contract_accrual_id IN (?) AND NOT payment.is_deleted
                 ORDER BY payment.payment_date DESC, payment.id DESC
                 SQL,
@@ -207,20 +341,38 @@ final readonly class ContractPaymentService
             throw new InputException('amount', $input->full ? 'По этому начислению нет суммы к оплате.' : 'Введите положительную сумму оплаты.');
         }
 
-        if (!$input->full && ($accrual['is_security_deposit'] ?? false) && $this->compare($amount, $this->remaining($accrual)) > 0) {
-            throw new InputException('amount', 'Сумма превышает остаток обеспечительного платежа к внесению.');
+        $overpaid = !$input->full && $this->compare($amount, $this->remaining($accrual)) > 0;
+        if ($overpaid) {
+            if ($accrual['is_security_deposit'] ?? false) {
+                throw new InputException('amount', 'Сумма превышает остаток обеспечительного платежа к внесению.');
+            }
+            if (null === $input->confirmedAmount || '' === $input->confirmedAmount || 0 !== $this->compare($amount, $input->confirmedAmount)) {
+                throw new InputException('confirmedAmount', 'Сумма превышает остаток. Повторите полную сумму оплаты для подтверждения переплаты.');
+            }
         }
 
-        return $this->storePayment($contractId, $accrual, $amount, $paymentDate, $actor, $now);
+        $action = ($accrual['is_security_deposit'] ?? false) ? ContractHistoryAction::DepositReceived : ContractHistoryAction::PaymentRecorded;
+
+        $this->storePayment($contractId, $accrual, $amount, $paymentDate, $actor, $now, $action);
+        if ($overpaid) {
+            $this->distributeOverpayment($contractId);
+        }
+
+        return $amount;
     }
 
-    private function storePayment(int $contractId, array $accrual, string $amount, string $paymentDate, User $actor, \DateTimeImmutable $now, bool $depositCredit = false): string
+    private function storePayment(int $contractId, array $accrual, string $amount, string $paymentDate, ?User $actor, \DateTimeImmutable $now, ContractHistoryAction $action): string
     {
         $connection = $this->em->getConnection();
-        $sql = $depositCredit
-            ? 'INSERT INTO contract_payments (contract_id, created_by_id, payment_date, amount, created_at, is_deposit_credit) VALUES (?, ?, ?, ?, ?, TRUE) RETURNING id'
-            : 'INSERT INTO contract_payments (contract_id, created_by_id, payment_date, amount, created_at) VALUES (?, ?, ?, ?, ?) RETURNING id';
-        $paymentId = $connection->fetchOne($sql, [$contractId, $actor->getId(), $paymentDate, $amount, $this->databaseTime($now)]);
+        $source = match ($action) {
+            ContractHistoryAction::WalletCredited => 'is_wallet_credit',
+            ContractHistoryAction::DepositCredited => 'is_deposit_credit',
+            default => null,
+        };
+        $sql = null === $source
+            ? 'INSERT INTO contract_payments (contract_id, created_by_id, payment_date, amount, created_at) VALUES (?, ?, ?, ?, ?) RETURNING id'
+            : "INSERT INTO contract_payments (contract_id, created_by_id, payment_date, amount, created_at, $source) VALUES (?, ?, ?, ?, ?, TRUE) RETURNING id";
+        $paymentId = $connection->fetchOne($sql, [$contractId, $actor?->getId(), $paymentDate, $amount, $this->databaseTime($now)]);
         $connection->insert('contract_payment_allocations', [
             'contract_payment_id' => $paymentId,
             'contract_accrual_id' => $accrual['id'],
@@ -229,12 +381,8 @@ final readonly class ContractPaymentService
 
         $this->events->dispatch(new ContractHistoryEvent(
             $contractId,
-            match (true) {
-                $depositCredit => ContractHistoryAction::DepositCredited,
-                (bool) ($accrual['is_security_deposit'] ?? false) => ContractHistoryAction::DepositReceived,
-                default => ContractHistoryAction::PaymentRecorded,
-            },
-            $actor->getId(),
+            $action,
+            $actor?->getId(),
             ($accrual['is_security_deposit'] ?? false) ? null : $accrual['period_month'],
             $amount,
             paymentDate: $paymentDate,
@@ -259,6 +407,7 @@ final readonly class ContractPaymentService
             throw new AccessDeniedHttpException('Право на удаление этой оплаты отсутствует или прошёл час с момента внесения.');
         }
         $this->cancel($contractId, $paymentId, $payment['payment_date'], $actor);
+        $this->requireSolventWallet($contractId);
     }
 
     public function deleteAll(int $contractId, int $accrualId, array $paymentIds, User $actor): void
@@ -281,6 +430,7 @@ final readonly class ContractPaymentService
         foreach ($payments as $payment) {
             $this->cancel($contractId, (int) $payment['id'], $payment['payment_date'], $actor);
         }
+        $this->requireSolventWallet($contractId);
     }
 
     private function cancel(int $contractId, int $paymentId, string $paymentDate, User $actor): void
@@ -290,6 +440,7 @@ final readonly class ContractPaymentService
         $stamp = $depositAvailable ? ['cancelled_at' => $this->databaseTime($this->clock->now())] : [];
         $connection->update('contract_payments', ['is_deleted' => true, ...$stamp], ['id' => $paymentId]);
         $depositColumns = $depositAvailable ? 'accrual.is_security_deposit, payment.is_deposit_credit' : 'FALSE AS is_security_deposit, FALSE AS is_deposit_credit';
+        $depositColumns .= $this->isWalletAvailable() ? ', payment.is_wallet_credit' : ', FALSE AS is_wallet_credit';
         $allocations = $connection->fetchAllAssociative(
             'SELECT accrual.period_month, allocation.amount::text, '.$depositColumns.' FROM contract_payment_allocations allocation JOIN contract_accruals accrual ON accrual.id = allocation.contract_accrual_id JOIN contract_payments payment ON payment.id = allocation.contract_payment_id WHERE allocation.contract_payment_id = ? AND accrual.contract_id = ? ORDER BY accrual.period_month',
             [$paymentId, $contractId],
@@ -305,6 +456,7 @@ final readonly class ContractPaymentService
                 $contractId,
                 match (true) {
                     $allocation['is_security_deposit'] => ContractHistoryAction::DepositReceiptCancelled,
+                    $allocation['is_wallet_credit'] => ContractHistoryAction::WalletCreditCancelled,
                     $allocation['is_deposit_credit'] => ContractHistoryAction::DepositCreditCancelled,
                     default => ContractHistoryAction::PaymentCancelled,
                 },

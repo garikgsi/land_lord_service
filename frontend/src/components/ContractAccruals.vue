@@ -54,7 +54,7 @@ const props = defineProps<{
   initialHiddenColumns?: readonly TableColumn<ContractAccrual>['key'][];
 }>();
 const emit = defineEmits<{
-  balanceChange: [balance: SecurityDepositBalance | null];
+  balanceChange: [balance: SecurityDepositBalance | null, wallet: string | null];
   summaryFiltersChange: [query: string];
 }>();
 const { api, errorText } = useApi();
@@ -259,11 +259,7 @@ const contractBillingMonths = computed(() => {
   return props.paymentPeriod === 'quarter' ? 3 : 1;
 });
 const percent = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 });
-const utilityDebt = {
-  unpaid: { label: 'Да', color: 'red' },
-  partial: { label: 'Да', color: 'orange' },
-  paid: { label: 'Нет', color: 'green' },
-} as const;
+const utilityDebtColors = { unpaid: 'red', partial: 'orange', paid: 'green' } as const;
 const typeColumn: TableColumn<ContractAccrual> = {
   key: 'accrualType',
   label: 'Тип начисления',
@@ -556,7 +552,11 @@ async function submit(row: MonetaryContractAccrual, request: ContractAccrualRequ
       const body =
         request.kind === 'full'
           ? { full: true }
-          : { amount: request.amount, paymentDate: request.paymentDate };
+          : {
+              amount: request.amount,
+              paymentDate: request.paymentDate,
+              confirmedAmount: request.confirmedAmount,
+            };
       const result = await api<{ amount: `${number}` }>(url + '/payments', {
         method: 'POST',
         body: JSON.stringify(body),
@@ -777,7 +777,7 @@ async function load(nextPage = page.value) {
 
     if (!registry.value) {
       securityBalance.value = result.securityBalance ?? null;
-      emit('balanceChange', securityBalance.value);
+      emit('balanceChange', securityBalance.value, result.walletBalance);
     }
 
     canCorrect.value = result.canCorrect;
@@ -1321,15 +1321,21 @@ const tableActions = computed<TableAction[]>(() => registry.value ? [
       </template>
       <template v-else-if="column.key === 'remainingAmount'">
         <template v-if="row.utility">
-          <Badge
-            v-if="row.utility.status !== 'cancelled'"
-            :color="utilityDebt[row.utility.status].color"
-          >
-            {{ utilityDebt[row.utility.status].label }}
-          </Badge>
-          <template v-else>
+          <template v-if="row.utility.status === 'cancelled'">
             —
           </template>
+          <Badge
+            v-else-if="row.utility.hasDebt"
+            :color="utilityDebtColors[row.utility.status]"
+          >
+            Да
+          </Badge>
+          <Badge
+            v-else
+            color="green"
+          >
+            Нет
+          </Badge>
         </template>
         <Badge
           v-else-if="compareDecimal(row.debtAmount, '0') === 0"

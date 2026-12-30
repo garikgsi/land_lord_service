@@ -22,7 +22,7 @@ export interface ContractAccrualModalState {
 export type ContractAccrualRequest =
   | { kind: 'full' }
   | { kind: 'credit' }
-  | { kind: 'payment'; amount: string; paymentDate: string }
+  | { kind: 'payment'; amount: string; paymentDate: string; confirmedAmount?: string }
   | { kind: 'manual'; amount: string }
   | { kind: 'discount'; amount: string }
   | { kind: 'restore'; amount: string; expectedCorrectionId: number }

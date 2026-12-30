@@ -54,7 +54,7 @@ final class ContractAccrualController extends AbstractController
 
     #[Route('', methods: ['POST'])]
     #[OA\Post(
-        description: 'Бухгалтер, директор или администратор создаёт только недостающие начисления за выбранный расчётный период подписанного договора. GET возвращает периоды по видам в accrualPeriodsByType. При type=rent или utility добавляется только выбранный вид. Для both нужны обе недостающие строки за период. Без type добавляются все недостающие строки. Если в месяце есть действующее начисление коммуналки, начисляется полный месячный платёж аренды. В остальных случаях новая аренда рассчитывается по дням действия договора. Существующие начисления и отменённая коммуналка сохраняются.',
+        description: 'Бухгалтер, директор или администратор создаёт только недостающие начисления за выбранный расчётный период подписанного договора. GET возвращает периоды по видам в accrualPeriodsByType. При type=rent или utility добавляется только выбранный вид. Для both нужны обе недостающие строки за период. Без type добавляются все недостающие строки. Если в месяце есть действующее начисление коммуналки, начисляется полный месячный платёж аренды. В остальных случаях новая аренда рассчитывается по дням действия договора. При создании аренды доступные средства кошелька договора сразу оплачивают её полностью или частично. До обновления схемы при наличии переплаты возвращается 409. Существующие начисления и отменённая коммуналка сохраняются.',
         summary: 'Добавить недостающие начисления',
     )]
     #[OA\RequestBody(required: true, content: new OA\JsonContent(
@@ -140,11 +140,11 @@ final class ContractAccrualController extends AbstractController
 
     #[Route('/{accrualId}/payments', requirements: ['accrualId' => '\\d+'], methods: ['POST'])]
     #[OA\Post(
-        description: 'Бухгалтер, директор или администратор вносит платёж за выбранный месяц. При full=true сервер записывает непогашенный остаток датой в Москве.',
+        description: 'Бухгалтер, директор или администратор вносит платёж за выбранный месяц. При full=true сервер записывает непогашенный остаток датой в Москве. При превышении остатка аренды требуется confirmedAmount. Излишек пополняет кошелёк и сразу погашает непогашенные начисления аренды этого договора от ранних расчётных периодов к поздним. Возможен частичный зачёт. Остаток расходуется при создании новых начислений. Переплата обеспечения запрещена.',
         summary: 'Внести оплату начисления',
     )]
     #[OA\RequestBody(required: true, content: new OA\JsonContent(ref: '#/components/schemas/ContractPaymentInput'))]
-    #[OA\Response(response: 201, description: 'Платёж записан', content: new OA\JsonContent(properties: [new OA\Property(property: 'amount', type: 'string')]))]
+    #[OA\Response(response: 201, description: 'Платёж записан. Возвращается вся сумма поступления', content: new OA\JsonContent(properties: [new OA\Property(property: 'amount', type: 'string')]))]
     #[OA\Response(ref: '#/components/responses/Forbidden', response: 403)]
     #[OA\Response(ref: '#/components/responses/ValidationError', response: 422)]
     #[OA\Response(response: 409, description: 'Учёт оплат ожидает обновления БД')]
@@ -179,7 +179,7 @@ final class ContractAccrualController extends AbstractController
 
     #[Route('/{accrualId}/payments/cancel', requirements: ['accrualId' => '\\d+'], methods: ['POST'])]
     #[OA\Post(
-        description: 'Одной операцией помечает на удаление все активные платежи начисления. Подтверждённые ID должны совпасть с текущим списком, а пользователь должен иметь право отменить каждый платёж.',
+        description: 'Одной операцией помечает на удаление все активные платежи начисления. Подтверждённые ID должны совпасть с текущим списком, а пользователь должен иметь право отменить каждый платёж. Отмена зачёта возвращает средства в кошелёк. Если после отмены остаток стал бы отрицательным, сервер вернёт 409.',
         summary: 'Отменить все платежи начисления',
     )]
     #[OA\RequestBody(required: true, content: new OA\JsonContent(ref: '#/components/schemas/ContractPaymentCancellationInput'))]
@@ -212,6 +212,7 @@ final class ContractAccrualController extends AbstractController
     #[OA\Response(response: 204, description: 'Оплата отменена')]
     #[OA\Response(ref: '#/components/responses/Forbidden', response: 403)]
     #[OA\Response(response: 404, description: 'Договор, начисление или платёж отсутствует')]
+    #[OA\Response(response: 409, description: 'Обеспечение или переплата уже использованы. Сначала отмените зачёт.')]
     public function deletePayment(
         #[MapEntity(id: 'id')]
         Contract $contract,
@@ -249,7 +250,7 @@ final class ContractAccrualController extends AbstractController
 
     #[Route('/{accrualId}/corrections', requirements: ['accrualId' => '\\d+'], methods: ['POST'])]
     #[OA\Post(
-        description: 'Только администратор может задать итоговую сумму аренды или обеспечения через manual, включая оплаченные и прошедшие периоды. Оплаты сохраняются. Несовпадение expectedAmount даёт 409. Скидка и полное начисление доступны директору и администратору. Юрист может применить скидку и восстановить исходную долю по договорному начислению каникул до даты их окончания включительно.',
+        description: 'Только администратор может задать итоговую сумму аренды или обеспечения через manual, включая оплаченные и прошедшие периоды. Оплаты сохраняются. Переплата при уменьшении аренды автоматически распределяется по неоплаченным начислениям аренды того же договора от старых к новым. Несовпадение expectedAmount или отрицательный остаток кошелька после изменения даёт 409. Скидка и полное начисление доступны директору и администратору. Для скидки сначала отмените все оплаты и зачёты по начислению. Даже частичная оплата блокирует скидку (409). Юрист может применить скидку и восстановить исходную долю по договорному начислению каникул до даты их окончания включительно.',
         summary: 'Скорректировать или восстановить начисление',
     )]
     #[OA\RequestBody(required: true, content: new OA\JsonContent(ref: '#/components/schemas/ContractAccrualCorrectionInput'))]

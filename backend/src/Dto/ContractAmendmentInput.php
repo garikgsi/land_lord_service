@@ -24,7 +24,7 @@ final readonly class ContractAmendmentInput
         public ?string $paymentOrder = null,
         #[Assert\Choice(choices: [ContractPaymentPeriod::Month->value, ContractPaymentPeriod::Quarter->value, ContractPaymentPeriod::Year->value], message: 'Выберите периодичность.')]
         public ?string $paymentPeriod = null,
-        #[Assert\Range(min: 1, max: 31, notInRangeMessage: 'Укажите число месяца от 1 до 31.')]
+        #[Assert\Range(min: 1, max: 28, notInRangeMessage: 'Укажите число месяца от 1 до 28.')]
         public ?int $paymentDueDay = null,
         public ?bool $paymentDueLastDay = null,
     ) {

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Controller;
 
 use App\Dto\ServiceSettingsInput;
+use App\Dto\UtilityPaymentSettings;
 use App\Service\ServiceSettingsService;
 use OpenApi\Attributes as OA;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
@@ -25,6 +26,37 @@ final class ServiceSettingsController extends AbstractController
     ): JsonResponse
     {
         return $this->json(['meterReadingsEnabled' => $settings->meterReadingsEnabled()]);
+    }
+
+    #[Route('/utility-payment', methods: ['GET'])]
+    #[OA\Get(summary: 'Порядок и срок оплаты коммуналки для всех договоров')]
+    #[OA\Response(response: 200, description: 'Настройки расчёта коммуналки', content: new OA\JsonContent(ref: '#/components/schemas/UtilityPaymentSettings'))]
+    #[OA\Response(ref: '#/components/responses/Unauthorized', response: 401)]
+    public function utilityPayment(
+        ServiceSettingsService $settings
+    ): JsonResponse
+    {
+        return $this->json($settings->utilityPayment());
+    }
+
+    #[Route('/utility-payment', methods: ['PUT'])]
+    #[IsGranted('ROLE_ADMIN')]
+    #[OA\Put(summary: 'Изменить срок оплаты коммуналки для всех договоров')]
+    #[OA\RequestBody(required: true, content: new OA\JsonContent(ref: '#/components/schemas/UtilityPaymentSettings'))]
+    #[OA\Response(response: 200, description: 'Настройки сохранены', content: new OA\JsonContent(ref: '#/components/schemas/UtilityPaymentSettings'))]
+    #[OA\Response(ref: '#/components/responses/Unauthorized', response: 401)]
+    #[OA\Response(ref: '#/components/responses/Forbidden', response: 403)]
+    #[OA\Response(ref: '#/components/responses/Conflict', response: 409)]
+    #[OA\Response(ref: '#/components/responses/ValidationError', response: 422)]
+    public function updateUtilityPayment(
+        #[MapRequestPayload(acceptFormat: 'json')]
+        UtilityPaymentSettings $input,
+        ServiceSettingsService $settings
+    ): JsonResponse
+    {
+        $settings->updateUtilityPayment($input);
+
+        return $this->json($input);
     }
 
     #[Route('', methods: ['PUT'])]

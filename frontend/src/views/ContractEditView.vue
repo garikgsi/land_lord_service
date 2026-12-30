@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { IconWallet } from '@tabler/icons-vue';
 import CardTabLabel from '../components/ui/CardTabLabel.vue';
 import ReportNotice from '../components/ui/ReportNotice.vue';
 import { showNotice } from '../use/notice';
@@ -10,7 +11,8 @@ import useCreateNavigation from '../use/createNavigation';
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router';
 import TextInput from '../components/ui/TextInput.vue';
-import IntInput from '../components/ui/IntInput.vue';
+import PaymentDueDay from '../components/ui/PaymentDueDay.vue';
+import PaymentOrderSelect from '../components/ui/PaymentOrderSelect.vue';
 import ConfirmModal from '../components/ui/ConfirmModal.vue';
 import type { ContractSigningPreview } from '../types/api/ContractSigningPreview';
 import ReferenceSelect from '../components/ui/ReferenceSelect.vue';
@@ -21,7 +23,7 @@ import ContractMeters from '../components/ContractMeters.vue';
 import ContractAccruals from '../components/ContractAccruals.vue';
 import type { ContractTab } from '../types/components/ContractTabs';
 import { useAuthStore } from '../store/auth';
-import { contractPaymentAmountLabels, contractPaymentOrderLabels, contractPaymentPeriodLabels, contractStatusColors, contractStatusLabels, contractUtilityPaymentLabels } from '../store/contracts';
+import { contractPaymentAmountLabels, contractPaymentPeriodLabels, contractStatusColors, contractStatusLabels, contractUtilityPaymentLabels } from '../store/contracts';
 import useApi, { ApiError } from '../use/api';
 import { compareDecimal, signedAreaLimit } from '../use/decimal';
 import { formatMoney, formatRubles } from '../use/moneyFormat';
@@ -156,8 +158,11 @@ const securityBadge = computed(() => {
   };
 });
 
-function updateSecurityBalance(balance: SecurityDepositBalance | null) {
-  if (record.value) record.value.securityBalance = balance;
+function updateBalances(balance: SecurityDepositBalance | null, wallet: string | null) {
+  if (!record.value) return;
+
+  record.value.securityBalance = balance;
+  record.value.walletBalance = wallet ?? undefined;
 }
 
 const statusLabel = computed(() => (record.value ? contractStatusLabels[record.value.status] : ''));
@@ -748,6 +753,20 @@ onBeforeUnmount(() => {
                 >
                   {{ securityBadge.label }}
                 </Badge>
+                <Badge
+                  v-if="record.walletBalance != null"
+                  color="azure"
+                  title="Остаток в кошельке договора"
+                >
+                  <IconWallet
+                    :size="16"
+                    aria-hidden="true"
+                  />
+                  <span class="visually-hidden">
+                    Кошелёк договора
+                  </span>
+                  {{ formatRubles(record.walletBalance, true) }}
+                </Badge>
               </div>
               <p
                 v-if="previous"
@@ -948,27 +967,12 @@ onBeforeUnmount(() => {
                 </div>
                 <div class="row g-3 mt-1">
                   <div class="col-12 col-md-6 col-lg-4">
-                    <label class="form-label"
-                           for="contract-payment-order">
-                      Порядок оплаты
-                    </label>
-                    <select
+                    <PaymentOrderSelect
                       id="contract-payment-order"
                       v-model="form.paymentOrder"
-                      class="form-select"
-                      :class="{ 'is-invalid': errors.paymentOrder }"
                       :disabled="disabled"
-                    >
-                      <option v-for="(label, value) in contractPaymentOrderLabels"
-                              :key="value"
-                              :value="value">
-                        {{ label }}
-                      </option>
-                    </select>
-                    <div v-if="errors.paymentOrder"
-                         class="invalid-feedback">
-                      {{ errors.paymentOrder }}
-                    </div>
+                      :error="errors.paymentOrder"
+                    />
                   </div>
                   <div class="col-12 col-md-6 col-lg-4">
                     <label class="form-label"
@@ -994,37 +998,14 @@ onBeforeUnmount(() => {
                     </div>
                   </div>
                   <div class="col-12 col-lg-4">
-                    <IntInput
+                    <PaymentDueDay
                       id="contract-payment-due-day"
-                      class="contract-payment-day"
                       v-model="form.paymentDueDay"
-                      label="Оплатить до"
-                      maxlength="2"
-                      :required="!form.paymentDueLastDay"
-                      :disabled="disabled || form.paymentDueLastDay"
+                      v-model:last-day="form.paymentDueLastDay"
+                      :disabled="disabled"
                       :error="errors.paymentDueDay"
                       :validation-error="validationErrors.paymentDueDay"
-                    >
-                      <template #prepend>
-                        <label class="d-flex align-items-center gap-2 mb-0">
-                          <input
-                            v-model="form.paymentDueLastDay"
-                            type="checkbox"
-                            aria-label="Последнее число месяца"
-                            class="form-check-input m-0 flex-shrink-0"
-                            :disabled="disabled"
-                          />
-                          <span class="form-check-label">
-                            Последнее
-                          </span>
-                        </label>
-                      </template>
-                      <template #append>
-                        <span>
-                          число месяца
-                        </span>
-                      </template>
-                    </IntInput>
+                    />
                   </div>
                 </div>
               </fieldset>
@@ -1152,7 +1133,7 @@ onBeforeUnmount(() => {
             :monthly-payment="record.monthlyPayment"
             :payment-period="record.paymentPeriod"
             :draft="!record.isSigned"
-            @balance-change="updateSecurityBalance"
+            @balance-change="updateBalances"
           />
         </div>
         <div
@@ -1221,13 +1202,5 @@ onBeforeUnmount(() => {
 .contract-divider::before,
 .contract-divider::after {
   height: 0.5px;
-}
-
-:deep(.contract-payment-day) {
-  flex: none;
-  inline-size: calc(2ch + 1.5rem + 2 * var(--tblr-border-width));
-  padding-inline: .75rem;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
 }
 </style>

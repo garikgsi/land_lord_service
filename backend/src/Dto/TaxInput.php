@@ -16,7 +16,7 @@ final readonly class TaxInput
         public string $name,
         public ContractPaymentPeriod $period,
         public ContractPaymentOrder $paymentOrder,
-        #[Assert\Range(min: 1, max: 31)]
+        #[Assert\Range(min: 1, max: 28, notInRangeMessage: 'Укажите число месяца от 1 до 28.')]
         public ?int $paymentDueDay = null,
         public bool $paymentDueLastDay = false,
     ) {

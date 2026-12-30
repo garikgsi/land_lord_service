@@ -21,6 +21,8 @@ enum ContractHistoryAction: string
     case AccrualRestored = 'accrual_restored';
     case DepositCharged = 'deposit_charged';
     case DepositReceived = 'deposit_received';
+    case WalletCredited = 'wallet_credited';
+    case WalletCreditCancelled = 'wallet_credit_cancelled';
     case DepositCredited = 'deposit_credited';
     case DepositReceiptCancelled = 'deposit_receipt_cancelled';
     case DepositCreditCancelled = 'deposit_credit_cancelled';

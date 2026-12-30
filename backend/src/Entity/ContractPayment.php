@@ -24,6 +24,9 @@ class ContractPayment
     #[ORM\Column(name: 'is_deposit_credit', options: ['default' => false])]
     private bool $isDepositCredit = false;
 
+    #[ORM\Column(name: 'is_wallet_credit', options: ['default' => false])]
+    private bool $isWalletCredit = false;
+
     #[ORM\Column(name: 'cancelled_at', type: Types::DATETIME_IMMUTABLE, nullable: true)]
     private ?\DateTimeImmutable $cancelledAt = null;
 
@@ -35,8 +38,8 @@ class ContractPayment
         #[ORM\JoinColumn(name: 'contract_id', nullable: false, onDelete: 'RESTRICT')]
         private Contract $contract,
         #[ORM\ManyToOne]
-        #[ORM\JoinColumn(name: 'created_by_id', nullable: false, onDelete: 'RESTRICT')]
-        private User $createdBy,
+        #[ORM\JoinColumn(name: 'created_by_id', nullable: true, onDelete: 'RESTRICT')]
+        private ?User $createdBy,
         #[ORM\Column(name: 'payment_date', type: Types::DATE_IMMUTABLE)]
         private \DateTimeImmutable $paymentDate,
         #[ORM\Column(name: 'amount', type: Types::DECIMAL, columnDefinition: 'NUMERIC')]
@@ -62,7 +65,7 @@ class ContractPayment
         $this->contract = $contract;
     }
 
-    public function getCreatedBy(): User
+    public function getCreatedBy(): ?User
     {
         return $this->createdBy;
     }

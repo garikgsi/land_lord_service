@@ -21,13 +21,19 @@ const props = defineProps<{
 const accrualType = computed(() => contractAccrualTypeLabels[props.accrual.accrualType]);
 const title = computed(() => props.withinContract ? accrualType.value : props.accrual.renterName);
 const utilityStatuses = {
-  unpaid: { label: 'Не оплачено', color: 'table-money-negative' },
-  partial: { label: 'Не оплачено', color: 'table-money-negative' },
+  unpaid: { label: 'К оплате', color: 'text-secondary' },
+  partial: { label: 'Частично оплачено', color: 'text-secondary' },
   paid: { label: 'Оплачено', color: 'text-green' },
   cancelled: { label: 'Отменено', color: 'text-secondary' },
 };
 const paymentStatus = computed(() => {
   const { accrual } = props;
+
+  if (accrual.utility?.hasDebt) {
+    return accrual.utility.status === 'partial'
+      ? { label: 'Долг · частично оплачено', color: 'text-orange', amount: null }
+      : { label: 'Долг', color: 'table-money-negative', amount: null };
+  }
 
   if (accrual.utility) return { ...utilityStatuses[accrual.utility.status], amount: null };
 

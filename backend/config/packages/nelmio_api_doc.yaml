@@ -33,7 +33,7 @@ nelmio_api_doc:
             name: { type: string, maxLength: 255, example: 'Аренда земли' }
             period: { type: string, enum: [month, quarter, year] }
             paymentOrder: { type: string, enum: [advance, credit] }
-            paymentDueDay: { type: integer, minimum: 1, maximum: 31, nullable: true, description: 'Справочное число месяца. Для аванса — в первом месяце периода, для кредита — в первом месяце следующего периода. Короткий месяц ограничивает число последним днём.' }
+            paymentDueDay: { type: integer, minimum: 1, maximum: 28, nullable: true, description: 'Справочное число месяца. Для аванса — в первом месяце периода, для кредита — в первом месяце следующего периода.' }
             paymentDueLastDay: { type: boolean, default: false, description: 'Справочно подставить последний день месяца. Тогда paymentDueDay должен быть NULL.' }
         Tax:
           allOf:
@@ -1271,6 +1271,22 @@ nelmio_api_doc:
               description: page-size, число строк на странице. По умолчанию 20.
               minimum: 1
               maximum: 100
+        UtilityPaymentSettings:
+          type: object
+          required: [paymentOrder, paymentDueDay]
+          properties:
+            paymentOrder:
+              type: string
+              enum: [advance, credit]
+              default: credit
+              description: При авансе срок в месяце начисления, при кредите в следующем месяце.
+            paymentDueDay:
+              type: integer
+              nullable: true
+              minimum: 1
+              maximum: 28
+              default: 18
+              description: День возникновения долга по Москве. При null используется последний день месяца.
         ServiceSettings:
           type: object
           required: [meterReadingsEnabled]
@@ -1413,7 +1429,7 @@ nelmio_api_doc:
             paymentDueDay:
               type: integer
               minimum: 1
-              maximum: 31
+              maximum: 28
               nullable: true
               example: 5
             paymentDueLastDay:
@@ -1528,6 +1544,10 @@ nelmio_api_doc:
               nullable: true
               description: Расчётный срок оплаты за текущий период по Москве, за первый период будущего договора или за последний период завершённого договора. Для неподписанных, отменённых до начала или удалённых договоров возвращается null.
             isDeleted: { type: boolean, default: false, description: "Помечена на удаление. В списках доступна администратору при showDeleted=1." }
+            walletBalance:
+              type: string
+              description: Доступная переплата по аренде этого договора после автоматических списаний. Возвращается в карточке.
+              example: '1000.00'
             securityBalance:
               $ref: '#/components/schemas/SecurityDepositBalance'
               description: Начисленная сумма, долг и доступный остаток на момент запроса карточки.
@@ -1656,7 +1676,7 @@ nelmio_api_doc:
             paymentDueDay:
               type: integer
               minimum: 1
-              maximum: 31
+              maximum: 28
               nullable: true
               example: 5
             paymentDueLastDay:
@@ -1765,7 +1785,7 @@ nelmio_api_doc:
               description: 'Положительный порядковый номер версии или отрицательный идентификатор финансового события.'
             type:
               type: string
-              enum: [created, amendment, termination, indexation, accrual_created, accrual_recalculated, accrual_corrected, deposit_recalculated, accrual_deleted, utility_accrual_deleted, discount_applied, holiday_granted, payment_recorded, payment_cancelled, accrual_restored, deposit_charged, deposit_received, deposit_credited, deposit_receipt_cancelled, deposit_credit_cancelled, utility_accrual_created, utility_partial_payment, utility_full_payment, utility_accrual_cancelled]
+              enum: [created, amendment, termination, indexation, accrual_created, accrual_recalculated, accrual_corrected, deposit_recalculated, accrual_deleted, utility_accrual_deleted, discount_applied, holiday_granted, payment_recorded, payment_cancelled, accrual_restored, deposit_charged, deposit_received, deposit_credited, wallet_credited, wallet_credit_cancelled, deposit_receipt_cancelled, deposit_credit_cancelled, utility_accrual_created, utility_partial_payment, utility_full_payment, utility_accrual_cancelled]
             validFrom:
               type: string
               format: date-time
@@ -1930,6 +1950,7 @@ nelmio_api_doc:
                     type: string
                     format: date
                     nullable: true
+                    description: Срок коммуналки вычисляется по общим настройкам. У отменённой коммуналки срок отсутствует.
                   paymentDueReached:
                     type: boolean
                     description: Срок оплаты уже наступил по московской дате.
@@ -1948,8 +1969,11 @@ nelmio_api_doc:
                     type: object
                     nullable: true
                     description: Статус коммунального начисления и права на действия. Для аренды и обеспечения возвращается null.
-                    required: [status, canRecordPayment, canCancel]
+                    required: [status, hasDebt, canRecordPayment, canCancel]
                     properties:
+                      hasDebt:
+                        type: boolean
+                        description: Срок оплаты коммуналки наступил и статус равен unpaid или partial.
                       status:
                         type: string
                         enum: [unpaid, partial, paid, cancelled]
@@ -1979,7 +2003,7 @@ nelmio_api_doc:
                     description: Администратор может удалить строку без действующих оплат, частичной оплаты и зачётов.
                   canCorrect:
                     type: boolean
-                    description: Доступна скидка для этого начисления с учётом роли и срока каникул.
+                    description: Скидка доступна с учётом роли и срока каникул только при отсутствии активных оплат и зачётов по начислению.
                   discount:
                     type: object
                     nullable: true
@@ -2028,7 +2052,7 @@ nelmio_api_doc:
                   payment:
                     type: object
                     nullable: true
-                    description: Сумма активных оплат за период и дата последней оплаты. Без оплат возвращается null.
+                    description: Погашенная сумма за период и дата последней оплаты. Для аренды сумма ограничена начислением. Без оплат возвращается null.
                     required: [fullyPaid, amount, date]
                     properties:
                       fullyPaid:
@@ -2041,10 +2065,10 @@ nelmio_api_doc:
                         format: date
                   payments:
                     type: array
-                    description: Активные суммы, разнесённые на этот месяц, от старых дат к новым
+                    description: Активные платежи от старых дат к новым. В amount видна полная сумма в строке, включая переплату.
                     items:
                       type: object
-                      required: [id, amount, date, createdByName, isDepositCredit]
+                      required: [id, amount, appliedAmount, date, createdByName, isDepositCredit, isWalletCredit]
                       properties:
                         id:
                           type: integer
@@ -2057,6 +2081,12 @@ nelmio_api_doc:
                         createdByName:
                           type: string
                           description: Имя и фамилия автора записи. Для аккаунта без имени указывается email.
+                        appliedAmount:
+                          type: string
+                          description: Часть платежа, которая погасила начисление.
+                        isWalletCredit:
+                          type: boolean
+                          description: Автоматическое списание из кошелька. Автор — Система. В поступлениях повторно не учитывается.
                         isDepositCredit:
                           type: boolean
                           description: Зачёт обеспечения в счёт аренды.
@@ -2118,6 +2148,10 @@ nelmio_api_doc:
               items:
                 type: string
                 format: date
+            walletBalance:
+              type: string
+              nullable: true
+              description: Остаток кошелька всего договора независимо от фильтров. В общем реестре возвращается null.
             securityBalance:
               $ref: '#/components/schemas/SecurityDepositBalance'
             canCorrect:
@@ -2152,6 +2186,10 @@ nelmio_api_doc:
               type: string
               description: Положительная сумма в рублях, обязательна при full=false
               example: '2500.00'
+            confirmedAmount:
+              type: string
+              description: При превышении остатка аренды повторите всю сумму amount. Десятичная строка с точкой. Отсутствие или несовпадение при переплате даёт 422.
+              example: '2500.00'
             paymentDate:
               type: string
               format: date
@@ -2177,7 +2215,7 @@ nelmio_api_doc:
               enum: [discount, restore, manual]
             amount:
               type: string
-              description: Неотрицательная итоговая сумма в рублях. manual допускает увеличение и уменьшение. Для восстановления — сумма из fullAccrual.amount.
+              description: Неотрицательная итоговая сумма в рублях. При любой действующей оплате или зачёте discount возвращает 409. manual допускает увеличение и уменьшение. Для восстановления — сумма из fullAccrual.amount.
               example: '8000.00'
             expectedAmount:
               type: string

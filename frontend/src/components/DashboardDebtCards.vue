@@ -25,11 +25,11 @@ const receiptPeriod = computed(() => month.format(new Date(props.summary.payment
 const hasDebt = computed(() => compareDecimal(props.summary.remaining, '0') > 0);
 const debtTone = computed(() => hasDebt.value ? 'red' : 'green');
 const unpaidUtilityCount = computed(() => props.summary.utilityUnpaid + props.summary.utilityPartial);
-const objectDebtAccent = computed(() => unpaidUtilityCount.value > 0 ? 'red' : undefined);
+const objectDebtAccent = computed(() => props.summary.utilityDebt > 0 ? 'red' : undefined);
 const paymentAccent = computed(() => {
-  if (hasDebt.value || unpaidUtilityCount.value > 0) return 'red';
+  if (hasDebt.value || props.summary.utilityDebt > 0) return 'red';
 
-  return compareDecimal(props.summary.paid, props.summary.charged) >= 0 ? 'green' : undefined;
+  return !unpaidUtilityCount.value && compareDecimal(props.summary.paid, props.summary.charged) >= 0 ? 'green' : undefined;
 });
 const debtLabel = computed(() => hasDebt.value ? formatDashboardMoney(props.summary.remaining) : 'Нет задолженности');
 const debtParts = computed(() => {
@@ -197,10 +197,10 @@ const objectPie = computed<DashboardMiniChartData>(() => ({
           </div>
           <div class="d-flex justify-content-between gap-2 small text-secondary mt-2">
             <span>
-              Неоплаченная коммуналка
+              Долг по коммуналке
             </span>
             <strong class="text-body">
-              {{ count.format(unpaidUtilityCount) }}
+              {{ count.format(summary.utilityDebt) }}
             </strong>
           </div>
         </div>

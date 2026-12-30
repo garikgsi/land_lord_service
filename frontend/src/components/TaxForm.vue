@@ -7,7 +7,8 @@ import type { ApiErrors } from '../types/use/Api';
 import useApi, { ApiError } from '../use/api';
 import type { ReferenceOption } from '../types/components/ui/ReferenceInput';
 import FormBackButton from './ui/FormBackButton.vue';
-import IntInput from './ui/IntInput.vue';
+import { validPaymentDay } from '../use/contractValidation';
+import PaymentDueDay from './ui/PaymentDueDay.vue';
 import ModalFormActions from './ui/ModalFormActions.vue';
 import SelectInput from './ui/SelectInput.vue';
 import TextInput from './ui/TextInput.vue';
@@ -37,9 +38,8 @@ const error = ref('');
 const errors = ref<ApiErrors>({});
 const validation = computed(() => ({
   name: form.name.trim() ? '' : 'Укажите наименование.',
-  paymentDueDay: !form.paymentDueLastDay && form.paymentDueDay &&
-    (!/^\d+$/.test(form.paymentDueDay) || Number(form.paymentDueDay) < 1 || Number(form.paymentDueDay) > 31)
-    ? 'Укажите число от 1 до 31.'
+  paymentDueDay: !form.paymentDueLastDay && form.paymentDueDay && !validPaymentDay(form.paymentDueDay)
+    ? 'Укажите число месяца от 1 до 28.'
     : '',
 }));
 const canSave = computed(() => Object.values(validation.value).every((message) => !message));
@@ -154,35 +154,14 @@ defineExpose({ saving });
           </div>
         </div>
         <div class="col-12 col-md-6 col-lg-4">
-          <IntInput
+          <PaymentDueDay
             id="object-expense-due-day"
             v-model="form.paymentDueDay"
-            class="object-expense-due-day"
-            maxlength="2"
-            label="Оплатить до"
-            :disabled="form.paymentDueLastDay"
+            v-model:last-day="form.paymentDueLastDay"
+            optional
             :error="errors.paymentDueDay"
             :validation-error="validation.paymentDueDay"
-          >
-            <template #prepend>
-              <label class="d-flex align-items-center gap-2 mb-0">
-                <input
-                  v-model="form.paymentDueLastDay"
-                  type="checkbox"
-                  aria-label="Последний день месяца"
-                  class="form-check-input m-0 flex-shrink-0"
-                />
-                <span class="form-check-label">
-                  Последнее
-                </span>
-              </label>
-            </template>
-            <template #append>
-              <span>
-                число месяца
-              </span>
-            </template>
-          </IntInput>
+          />
         </div>
       </div>
       <div
@@ -208,13 +187,3 @@ defineExpose({ saving });
     />
   </form>
 </template>
-
-<style scoped>
-:deep(.object-expense-due-day) {
-  flex: none;
-  inline-size: calc(2ch + 1.5rem + 2 * var(--tblr-border-width));
-  padding-inline: .75rem;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
-}
-</style>

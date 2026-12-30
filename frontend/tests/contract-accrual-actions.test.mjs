@@ -153,6 +153,24 @@ test('full payment leaves the payment list and authorized deletion available', (
   });
 });
 
+test('any active payment or deposit credit blocks discounts until the last cancellation', () => {
+  for (const isDepositCredit of [false, true]) {
+    const row = {
+      ...accrual,
+      payment: { ...payment, amount: '0.01', fullyPaid: false },
+      payments: [{ id: 1, amount: '0.01', date: payment.date, isDepositCredit }],
+      remainingAmount: '9999.99',
+    };
+    const actions = menuState(row, true, true, 1);
+
+    assert.equal(actions.discount, false);
+    assert.equal(actions.payment, true);
+    assert.equal(actions.delete, true);
+    assert.equal(menuState(row, true, false, 1).discount, undefined);
+    assert.equal(menuState({ ...row, payment: null, payments: [] }).discount, true);
+  }
+});
+
 test('payment actions end with deposit credit after deleting payments', () => {
   const partiallyPaid = {
     ...accrual,

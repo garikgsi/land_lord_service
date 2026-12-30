@@ -37,7 +37,12 @@ interface ContractAccrualDetails {
     amount: `${number}`;
     date: string;
   } | null;
-  payments: (ContractAccrualPayment & { createdByName: string; isDepositCredit: boolean })[];
+  payments: (ContractAccrualPayment & {
+    createdByName: string;
+    isDepositCredit: boolean;
+    isWalletCredit: boolean;
+    appliedAmount: string;
+  })[];
   deletablePayments: DeletableContractAccrualPayment[];
 }
 
@@ -45,7 +50,7 @@ export type UtilityAccrualStatus = 'unpaid' | 'partial' | 'paid' | 'cancelled';
 
 export interface UtilityContractAccrual extends ContractAccrualDetails {
   accrualType: 'utility';
-  utility: { status: UtilityAccrualStatus; canRecordPayment: boolean; canCancel: boolean };
+  utility: { status: UtilityAccrualStatus; hasDebt: boolean; canRecordPayment: boolean; canCancel: boolean };
   amount: null;
   remainingAmount: null;
   debtAmount: null;
@@ -77,6 +82,7 @@ export interface ContractAccrualList extends RegistryList<ContractAccrual> {
   availableAccrualPeriods: string[];
   accrualPeriodsByType?: Record<PeriodAccrualType, string[]>;
   canRecordPayment: boolean;
+  walletBalance: string | null;
   securityBalance: SecurityDepositBalance | null;
   canCorrect: boolean;
 }

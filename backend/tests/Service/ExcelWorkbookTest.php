@@ -71,14 +71,36 @@ final class ExcelWorkbookTest extends TestCase
 
             $dateColumn = $paymentDetails ? 'D' : 'E';
             $assertNumber($dateColumn.'2', $paymentDetails ? '46428' : '46423', ExcelWorkbook::DATE_FORMAT);
-            self::assertSame(0.0, $xml->evaluate(sprintf('count(//s:c[@r="%s6"]/*)', $dateColumn)));
             if ($paymentDetails) {
+                self::assertSame(0.0, $xml->evaluate('count(//s:c[@r="D6"]/*)'));
                 self::assertSame(0.0, $xml->evaluate('count(//s:c[@r="D3"]/*)'));
+            } else {
+                $assertNumber('E6', '46423', ExcelWorkbook::DATE_FORMAT);
             }
         } finally {
             $archive->close();
             unlink($path);
         }
+    }
+
+    public function testWalletCreditsAreNotCountedTwiceInDetailedRows(): void
+    {
+        $rent = [
+            'objectName' => 'Объект', 'renterName' => 'Арендатор', 'accrualType' => 'rent',
+            'billingMonths' => 1, 'utility' => null, 'amount' => '10000', 'adjustment' => null,
+        ];
+        $sheet = new ContractReportRows()->accrualSheet([
+            [...$rent, 'periodMonth' => '2027-01-01', 'debtAmount' => '0', 'payments' => [
+                ['amount' => '11000', 'appliedAmount' => '10000', 'date' => '2027-01-02'],
+            ]],
+            [...$rent, 'periodMonth' => '2027-02-01', 'debtAmount' => '9000', 'payments' => [
+                ['amount' => '1000', 'appliedAmount' => '1000', 'date' => '2027-02-01', 'isWalletCredit' => true],
+            ]],
+        ], null, true);
+        $rows = iterator_to_array($sheet->rows);
+        self::assertSame(['10000', '1000'], array_column($rows, 5));
+        self::assertStringContainsString("11\u{00A0}000,00", $rows[0][8]);
+        self::assertSame('Оплата из кошелька', $rows[1][8]);
     }
 
     public function testTimestampsKeepTheirTimeAndExcelDateFormat(): void

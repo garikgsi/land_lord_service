@@ -6,7 +6,7 @@ import type { ContractAccrual } from '../types/models/ContractAccrual';
 
 const props = defineProps<{ accrual: ContractAccrual }>();
 const deadlineColor = computed(() => {
-  if (compareDecimal(props.accrual.debtAmount ?? '0', '0') > 0) return 'text-red';
+  if (props.accrual.utility?.hasDebt || compareDecimal(props.accrual.debtAmount ?? '0', '0') > 0) return 'text-red';
 
   return props.accrual.paymentDueReached ? 'text-secondary' : 'text-green';
 });

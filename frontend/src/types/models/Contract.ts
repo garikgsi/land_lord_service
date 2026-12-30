@@ -43,6 +43,7 @@ export interface Contract {
   holidayUntil: string | null;
   indexationOnRenewal: boolean;
   securityPayment: string;
+  walletBalance?: string;
   securityBalance?: SecurityDepositBalance | null;
   lastIndexationDate: string | null;
   increaseDate: string | null;

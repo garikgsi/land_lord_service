@@ -20,6 +20,17 @@ const valid = {
   increasePercent: '',
 };
 
+test('payment days run from 1 to 28 unless the actual last day is selected', () => {
+  const check = (paymentDueDay, paymentDueLastDay = false) =>
+    contract({ ...valid, paymentDueDay, paymentDueLastDay }, true).paymentDueDay;
+
+  for (const day of ['1', '18', '28']) assert.equal(check(day), undefined);
+
+  for (const day of ['', '0', '29', '30', '31', '32']) assert.ok(check(day));
+
+  assert.equal(check('', true), undefined);
+});
+
 test('exact decimal strings remain valid without converting to float', () => {
   assert.deepEqual(contract(valid, true), {});
 });

@@ -2,6 +2,10 @@ import { compareDecimal } from './decimal.ts';
 import type { ContractDraft } from '../types/forms/Contract';
 import type { ApiErrors } from '../types/use/Api';
 
+export function validPaymentDay(day: string): boolean {
+  return /^\d+$/.test(day) && Number(day) >= 1 && Number(day) <= 28;
+}
+
 function decimal(value: string): boolean {
   return /^[0-9]+(?:\.[0-9]+)?$/.test(value);
 }
@@ -47,9 +51,8 @@ function contract(
       errors.holidayUntil = 'Дата окончания каникул должна быть в пределах срока аренды.';
   }
 
-  if (value.paymentDueLastDay === false &&
-      (!/^\d+$/.test(value.paymentDueDay) || Number(value.paymentDueDay) < 1 || Number(value.paymentDueDay) > 31))
-    errors.paymentDueDay = 'Укажите число месяца от 1 до 31.';
+  if (value.paymentDueLastDay === false && !validPaymentDay(value.paymentDueDay))
+    errors.paymentDueDay = 'Укажите число месяца от 1 до 28.';
 
   if (!decimal(value.monthlyPayment.replace(',', '.')))
     errors.monthlyPayment = 'Введите неотрицательную сумму.';

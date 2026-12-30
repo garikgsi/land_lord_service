@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import ReportNotice from '../components/ui/ReportNotice.vue';
-import { computed, ref } from 'vue';
+import { computed, nextTick, ref } from 'vue';
 import FormModal from './ui/FormModal.vue';
 import TextInput from './ui/TextInput.vue';
 import {
@@ -11,7 +11,7 @@ import {
   normalizeAccrualDecimal,
 } from '../use/accrualDiscount';
 import { addDecimal, compareDecimal } from '../use/decimal';
-import { formatMoney } from '../use/moneyFormat';
+import { formatMoney, formatRubles } from '../use/moneyFormat';
 import type {
   ContractAccrualModalState,
   ContractAccrualRequest,
@@ -25,8 +25,11 @@ const props = defineProps<{
   error: string;
 }>();
 const emit = defineEmits<{ close: []; save: [request: ContractAccrualRequest] }>();
+const form = ref<HTMLFormElement | null>(null);
 const baseAmount = props.action.row.amount;
 const paymentAmount = ref<string>(props.action.row.remainingAmount);
+const confirmingPayment = ref(false);
+const repeatedAmount = ref('');
 const paymentDate = ref(
   new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Moscow' }).format(new Date()),
 );
@@ -74,10 +77,37 @@ const amountValid = computed(
 const paymentAmountValid = computed(
   () => isAccrualDecimal(paymentAmount.value) && compareDecimal(paymentAmount.value, '0') > 0,
 );
+const overpayment = computed(() => {
+  const remaining = props.action.row.remainingAmount;
+
+  return paymentAmountValid.value && compareDecimal(paymentAmount.value, remaining) > 0
+    ? discountAmount(paymentAmount.value, remaining)
+    : null;
+});
+const rentOverpayment = computed(
+  () => props.action.kind === 'payment' && !props.action.row.isSecurityDeposit && overpayment.value !== null,
+);
+const repeatedAmountMatches = computed(
+  () => isAccrualDecimal(repeatedAmount.value) && compareDecimal(repeatedAmount.value, paymentAmount.value) === 0,
+);
+const repeatedAmountError = computed(() =>
+  repeatedAmount.value && !repeatedAmountMatches.value ? 'Суммы не совпадают.' : '',
+);
+const title = computed(() => confirmingPayment.value ? 'Подтвердите переплату' : titles[props.action.kind]);
+const paymentSubtitle = computed(() => {
+  if (props.action.kind !== 'payment' || confirmingPayment.value) return;
+
+  const { billingMonths, isSecurityDeposit, remainingAmount } = props.action.row;
+  const period = billingMonths === 12 ? props.period : props.period + ' года';
+  const reason = isSecurityDeposit ? 'по обеспечительному платежу' : 'за ' + period;
+
+  return 'Требуется ' + reason + '\u00a0- ' + formatMoney(remainingAmount) + '\u00a0руб';
+});
 const canSubmit = computed(() => {
   switch (props.action.kind) {
     case 'payment':
-      return paymentAmountValid.value && !!paymentDate.value;
+      return paymentAmountValid.value && !!paymentDate.value && !paymentAmountError.value
+        && (!confirmingPayment.value || repeatedAmountMatches.value);
     case 'manual':
       return !manualError.value && compareDecimal(amount.value, baseAmount) !== 0;
     case 'discount':
@@ -104,14 +134,30 @@ const percentError = computed(() => (percentValid.value ? '' : 'Введите �
 const amountError = computed(() =>
   amountValid.value ? '' : 'Введите сумму от 0 до ' + formatMoney(baseAmount) + ' руб.',
 );
-const paymentAmountError = computed(() =>
-  paymentAmountValid.value || !paymentAmount.value ? '' : 'Введите положительную сумму оплаты.',
-);
-const submitLabel = computed(() =>
-  props.saving ? 'Сохраняем…' : props.action.kind === 'manual' ? 'Сохранить' : confirmation.value ? 'Да' : 'ОК',
-);
-const closeLabel = computed(() => (confirmation.value ? 'Нет' : 'Закрыть'));
+const paymentAmountError = computed(() => {
+  if (props.action.row.isSecurityDeposit && overpayment.value) {
+    return 'Сумма превышает остаток обеспечительного платежа к внесению.';
+  }
+
+  return paymentAmountValid.value || !paymentAmount.value ? '' : 'Введите положительную сумму оплаты.';
+});
+const submitLabel = computed(() => {
+  if (props.saving) return 'Сохраняем…';
+
+  if (rentOverpayment.value) return 'Подтвердить переплату';
+
+  if (props.action.kind === 'manual') return 'Сохранить';
+
+  return confirmation.value ? 'Да' : 'ОК';
+});
+const closeLabel = computed(() => {
+  if (props.action.kind === 'payment') return confirmingPayment.value ? 'Отменить' : 'Отмена';
+
+  return confirmation.value ? 'Нет' : 'Закрыть';
+});
 const submitClass = computed(() => {
+  if (rentOverpayment.value && !confirmingPayment.value) return 'btn-danger';
+
   if (props.action.kind === 'restore') return 'btn-success';
 
   if (props.action.kind === 'payment' || props.action.kind === 'manual') return 'btn-info';
@@ -140,7 +186,15 @@ function submit() {
 
   switch (props.action.kind) {
     case 'payment':
+      if (rentOverpayment.value && !confirmingPayment.value) {
+        confirmingPayment.value = true;
+        void nextTick(() => form.value?.querySelector<HTMLInputElement>('#accrual-payment-confirmation')?.focus());
+
+        return;
+      }
+
       emit('save', {
+        confirmedAmount: confirmingPayment.value ? normalizeAccrualDecimal(repeatedAmount.value) : undefined,
         kind: 'payment',
         amount: normalizeAccrualDecimal(paymentAmount.value),
         paymentDate: paymentDate.value,
@@ -182,38 +236,64 @@ function submit() {
 
 <template>
   <FormModal
-    :title="titles[action.kind]"
+    :title="title"
+    :subtitle="paymentSubtitle"
+    subtitle-class="text-secondary small"
     :busy="saving"
     compact
     @close="emit('close')"
   >
-    <form @submit.prevent="submit">
+    <form
+      ref="form"
+      @submit.prevent="submit"
+    >
       <div class="modal-body">
         <ReportNotice
           v-if="error"
           :message="error"
         />
+        <div v-if="confirmingPayment && overpayment">
+          <TextInput
+            id="accrual-payment-confirmation"
+            v-model="repeatedAmount"
+            label="Повторите полную сумму оплаты, ₽"
+            inputmode="decimal"
+            autocomplete="off"
+            :disabled="saving"
+            :error="repeatedAmountError"
+            required
+          />
+          <p class="small text-secondary mt-2 mb-0">
+            Из {{ formatRubles(normalizeAccrualDecimal(paymentAmount)) }} на оплату аренды пойдёт
+            {{ formatRubles(action.row.remainingAmount) }}.
+            В кошелёк договора поступит {{ formatRubles(overpayment) }}.
+          </p>
+        </div>
         <div
-          v-if="action.kind === 'payment'"
+          v-else-if="action.kind === 'payment'"
           class="d-grid gap-3"
         >
-          <TextInput
-            id="accrual-payment-amount"
-            v-model="paymentAmount"
-            label="Сумма оплаты"
-            inputmode="decimal"
-            :disabled="saving"
-            :validation-error="paymentAmountError"
-            required
-          />
-          <TextInput
-            id="accrual-payment-date"
-            v-model="paymentDate"
-            label="Дата оплаты"
-            type="date"
-            :disabled="saving"
-            required
-          />
+          <div>
+            <TextInput
+              id="accrual-payment-amount"
+              v-model="paymentAmount"
+              label="Сумма оплаты"
+              inputmode="decimal"
+              :disabled="saving"
+              :validation-error="paymentAmountError"
+              required
+            />
+          </div>
+          <div>
+            <TextInput
+              id="accrual-payment-date"
+              v-model="paymentDate"
+              label="Дата оплаты"
+              type="date"
+              :disabled="saving"
+              required
+            />
+          </div>
         </div>
         <div
           v-else-if="action.kind === 'manual'"
@@ -313,7 +393,10 @@ function submit() {
           </p>
         </template>
       </div>
-      <div class="modal-footer justify-content-between">
+      <div
+        class="modal-footer justify-content-between"
+        :class="{ 'overpayment-actions': rentOverpayment }"
+      >
         <button
           type="submit"
           class="btn"
@@ -335,3 +418,11 @@ function submit() {
     </form>
   </FormModal>
 </template>
+
+<style scoped>
+@media (max-width: 400px) {
+  .overpayment-actions .btn {
+    width: 100%;
+  }
+}
+</style>

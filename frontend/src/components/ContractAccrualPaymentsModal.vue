@@ -19,7 +19,12 @@ const sortedPayments = computed(() =>
     .sort((left, right) => right.date.localeCompare(left.date) || right.id - left.id)
     .map((payment) => ({
       ...payment,
-      authorLabel: (payment.isDepositCredit ? 'Зачёл ' : 'Внес ') + payment.createdByName,
+      allocationLabel: payment.appliedAmount && payment.appliedAmount !== payment.amount
+        ? 'В счёт начисления ' + formatMoney(payment.appliedAmount) + ' ₽'
+        : '',
+      authorLabel: payment.isWalletCredit
+        ? 'Автоматически из кошелька'
+        : (payment.isDepositCredit ? 'Зачёл ' : 'Внес ') + payment.createdByName,
     })),
 );
 const title = computed(() =>
@@ -63,6 +68,12 @@ const paymentActions = [{ value: 'delete', label: 'Удалить оплату',
           </div>
           <div class="list-group-item-description">
             {{ formatMoney(payment.amount) }}&nbsp;руб.
+          </div>
+          <div
+            v-if="payment.allocationLabel"
+            class="list-group-item-description"
+          >
+            {{ payment.allocationLabel }}
           </div>
         </div>
         <div class="list-group-item-actions">

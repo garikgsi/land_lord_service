@@ -25,7 +25,7 @@ final class AccrualRegistryController extends AbstractController
     #[OA\Get(description: 'Начисления всех договоров и денежные итоги по всей отфильтрованной выборке. Сортировка по умолчанию идёт по убыванию месяца и разницы между действующим начислением и суммой активных оплат.', summary: 'Реестр начислений')]
     #[OA\Parameter(name: 'activeOnly', description: 'Действующие договоры на текущую дату в Москве', in: 'query', schema: new OA\Schema(type: 'boolean', default: true))]
     #[OA\Parameter(name: 'unpaidOnly', description: 'Начисления с положительным остатком, неоплаченная и частично оплаченная коммуналка', in: 'query', schema: new OA\Schema(type: 'boolean', default: true))]
-    #[OA\Parameter(name: 'debtOnly', description: 'Положительный остаток с 5-го числа месяца начисления. Применяется при отсутствии unpaidOnly.', in: 'query', deprecated: true, schema: new OA\Schema(type: 'boolean'))]
+    #[OA\Parameter(name: 'debtOnly', description: 'Только долги с наступившим сроком, включая неоплаченную или частично оплаченную коммуналку. Применяется при отсутствии unpaidOnly.', in: 'query', deprecated: true, schema: new OA\Schema(type: 'boolean'))]
     #[OA\Parameter(name: 'periodMonth', description: 'Первое число месяца начисления, по умолчанию текущий месяц в Москве', in: 'query', schema: new OA\Schema(type: 'string', format: 'date'))]
     #[OA\Parameter(name: 'allPeriods', description: 'Убрать ограничение по месяцу, остальные фильтры применяются', in: 'query', schema: new OA\Schema(type: 'boolean', default: false))]
     #[OA\Parameter(name: 'accrualType', description: 'Показать начисления выбранного типа', in: 'query', schema: new OA\Schema(ref: '#/components/schemas/ContractAccrualType'))]
@@ -71,7 +71,7 @@ final class AccrualRegistryController extends AbstractController
 
     #[Route('/api/accruals/debt-summary', methods: ['GET'])]
     #[OA\Get(summary: 'Карточки отчета по долгам')]
-    #[OA\Response(response: 200, description: 'Денежные долги по объектам, доли оплаты и поступления по дням со сравнением с предыдущим месяцем. До начисления обеспечение подписанного договора входит в depositDue и remaining по сумме договора, без увеличения charged.')]
+    #[OA\Response(response: 200, description: 'Денежные долги по объектам, доли оплаты и поступления по дням со сравнением с предыдущим месяцем. До начисления обеспечение подписанного договора входит в depositDue и remaining по сумме договора, без увеличения charged. utilityDebt считает коммунальные начисления со статусом unpaid или partial с даты оплаты включительно по Москве. utilityUnpaid, utilityPartial и utilityPaid учитывают фактические статусы независимо от срока.')]
     public function debtSummary(
         #[CurrentUser]
         User $actor,
@@ -97,7 +97,7 @@ final class AccrualRegistryController extends AbstractController
     }
 
     #[Route('/api/accruals/export', methods: ['GET'])]
-    #[OA\Get(description: 'Один лист по фильтрам и сортировке реестра без ограничения по page. Каждый платеж занимает отдельную строку с числовой суммой и датой Excel. Период хранится как дата начала месяца, квартала или года. Начисление без платежей занимает одну строку. Начисленная сумма и остаток указываются один раз. Скидки, каникулы и статус полной оплаты выводятся в столбце «Комментарий».', summary: 'Скачать начисления в Excel')]
+    #[OA\Get(description: 'Один лист по фильтрам и сортировке реестра без ограничения по page. Каждый платеж занимает отдельную строку с погашенной суммой и датой Excel. При переплате полная сумма платежа указана в комментарии. Списания из кошелька отмечены отдельно. Период хранится как дата начала месяца, квартала или года. Начисление без платежей занимает одну строку. Начисленная сумма и остаток указываются один раз. Скидки, каникулы и статус полной оплаты выводятся в столбце «Комментарий».', summary: 'Скачать начисления в Excel')]
     #[OA\Parameter(name: 'allPeriods', description: 'Убрать ограничение по месяцу, остальные фильтры применяются', in: 'query', schema: new OA\Schema(type: 'boolean', default: false))]
     #[OA\Parameter(name: 'accrualType', description: 'Выгрузить начисления выбранного типа', in: 'query', schema: new OA\Schema(ref: '#/components/schemas/ContractAccrualType'))]
     #[OA\Parameter(name: 'columns', description: 'Столбцы реестра через запятую. Сумма платежа, дата оплаты и комментарий включаются всегда.', in: 'query', schema: new OA\Schema(type: 'string'))]

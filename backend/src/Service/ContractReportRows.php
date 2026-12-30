@@ -114,11 +114,11 @@ final class ContractReportRows
                     },
                 ];
                 $remaining = match ($status) {
-                    UtilityAccrualStatus::Unpaid, UtilityAccrualStatus::Partial => 'Да',
+                    UtilityAccrualStatus::Unpaid, UtilityAccrualStatus::Partial => $item['utility']['hasDebt'] ? 'Да' : 'Нет',
                     UtilityAccrualStatus::Paid => 'Нет',
                     UtilityAccrualStatus::Cancelled => '—',
                 };
-                yield $paymentDetails ? [...$row, null, $remaining, null] : [...$row, $remaining, null];
+                yield $paymentDetails ? [...$row, null, $remaining, null] : [...$row, $remaining, $item['paymentDueDate']];
                 continue;
             }
 
@@ -132,13 +132,18 @@ final class ContractReportRows
             foreach ($payments as $index => $payment) {
                 // Count the accrual and its remaining balance once when the sheet is summed.
                 $firstRow = 0 === $index;
+                $applied = $payment['appliedAmount'] ?? $payment['amount'];
+                $note = ($payment['isWalletCredit'] ?? false) ? 'Оплата из кошелька' : '';
+                if ($applied !== $payment['amount']) {
+                    $note = trim($note.' (сумма платежа '.$this->money($payment['amount']).' руб.)');
+                }
                 yield [
                     ...$identity,
                     $firstRow ? $item['amount'] : null,
-                    $payment['amount'],
+                    $applied,
                     $payment['date'],
                     $firstRow ? $item['debtAmount'] : null,
-                    $comment,
+                    implode(', ', array_filter([$comment, $note])),
                 ];
             }
         }

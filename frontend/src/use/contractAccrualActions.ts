@@ -100,7 +100,6 @@ export function contractAccrualMenuItems(
 
   const fullyPaid = row.payment?.fullyPaid ?? false;
   const onHoliday = row.adjustment === 'holiday';
-  const disablePaymentAndCorrections = fullyPaid || onHoliday;
 
   if (canRecordPayment) {
     if (fullyPaid || compareDecimal(row.amount, '0') > 0) {
@@ -119,7 +118,7 @@ export function contractAccrualMenuItems(
         label: 'Внести оплату',
         icon: IconCashPlus,
         iconColor: 'success',
-        disabled: disablePaymentAndCorrections,
+        disabled: fullyPaid || onHoliday,
       },
       {
         value: 'payments',
@@ -146,7 +145,7 @@ export function contractAccrualMenuItems(
       label: 'Скидка',
       icon: IconDiscount,
       iconColor: 'orange',
-      disabled: disablePaymentAndCorrections,
+      disabled: onHoliday || !!row.payment || row.payments.length > 0,
     });
   }
 

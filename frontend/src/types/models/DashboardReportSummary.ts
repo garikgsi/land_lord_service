@@ -15,6 +15,7 @@ export interface DashboardDebtSummary {
   remaining: Decimal;
   charged: Decimal;
   paid: Decimal;
+  utilityDebt: number;
   utilityUnpaid: number;
   utilityPartial: number;
   utilityPaid: number;

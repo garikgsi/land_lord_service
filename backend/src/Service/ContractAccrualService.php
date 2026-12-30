@@ -75,6 +75,7 @@ final readonly class ContractAccrualService
         private ContractPaymentService $payments,
         private EntityHistoryService $history,
         private EventDispatcherInterface $events,
+        private ServiceSettingsService $settings,
     ) {
     }
 
@@ -122,6 +123,7 @@ final readonly class ContractAccrualService
         $holidayAvailable = $withActions && (bool) $connection->fetchOne("SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'contract_accruals'::regclass AND attname = 'is_holiday' AND NOT attisdropped)");
         $holidayColumns = $holidayAvailable ? 'a.is_holiday, a.amount::text AS base_amount, contract.holiday_until,' : '';
         $paidAmountSql = $paymentsAvailable ? 'COALESCE(paid.amount, 0)' : '0';
+        $paidAmountSql = "CASE WHEN $depositFlag THEN $paidAmountSql ELSE LEAST(COALESCE(c.amount, a.amount), $paidAmountSql) END";
         $dueDate = $this->dueDateSql($depositFlag);
         $debt = $this->debtSql('COALESCE(c.amount, a.amount) - '.$paidAmountSql, $depositFlag, $today);
         $accrualTypeOrder = "CASE WHEN a.utility_status IS NOT NULL THEN 1 WHEN $depositFlag THEN 2 ELSE 0 END";
@@ -138,7 +140,8 @@ final readonly class ContractAccrualService
                 SELECT a.id, a.period_month, a.period_start AS base_start, a.period_end AS base_end,
                        $holidayColumns
                        $depositFlag AS is_security_deposit, a.utility_status, a.billing_months,
-                       CASE WHEN a.utility_status IS NULL THEN $dueDate END AS due_date,
+                       CASE WHEN a.utility_status IS NULL THEN $dueDate ELSE utility.due_date END AS due_date,
+                       utility.has_debt AS utility_debt,
                        ($debt)::text AS debt_amount,
                        a.monthly_payment::text AS base_rate, COALESCE(c.amount, a.amount)::text AS amount,
                        c.id AS correction_id, c.comment AS correction_comment,
@@ -206,6 +209,7 @@ final readonly class ContractAccrualService
                     'amount' => null,
                     'utility' => [
                         'status' => $utilityStatus->value,
+                        'hasDebt' => (bool) $row['utility_debt'],
                         'canRecordPayment' => $withActions && $this->payments->canRecord($actor),
                         'canCancel' => $withActions && $this->canCorrect($actor),
                     ],
@@ -228,15 +232,28 @@ final readonly class ContractAccrualService
             $latest = $periodPayments[0] ?? null;
             $totalPaid = $latest['period_total'] ?? '0';
             $fullyPaid = null !== $latest && $this->compareAmounts($totalPaid, $row['amount']) >= 0;
+            if ($fullyPaid && !$row['is_security_deposit'] && $this->compareAmounts($totalPaid, $row['amount']) > 0) {
+                $totalPaid = $row['amount'];
+            }
             $remainingAmount = $fullyPaid ? '0' : bcsub($row['amount'], $totalPaid, $this->amountScale($row['amount'], $totalPaid));
             $postedPayments = [];
             $deletablePayments = [];
             foreach ($periodPayments as $payment) {
+                $applied = $payment['allocated_amount'];
+                if ($fullyPaid && !$row['is_security_deposit']) {
+                    $before = $payment['paid_before'];
+                    $left = bcsub($row['amount'], $before, $this->amountScale($row['amount'], $before));
+                    if ($this->compareAmounts($left, $applied) < 0) {
+                        $applied = $this->compareAmounts($left, '0') > 0 ? $left : '0';
+                    }
+                }
                 $postedPayments[] = [
                     'id' => (int) $payment['id'],
                     'amount' => $payment['allocated_amount'],
+                    'appliedAmount' => $applied,
                     'date' => $payment['payment_date'],
                     'createdByName' => $payment['created_by_name'],
+                    'isWalletCredit' => (bool) $payment['is_wallet_credit'],
                     'isDepositCredit' => (bool) $payment['is_deposit_credit'],
                 ];
                 if ($withActions && $this->payments->canDelete($payment, $actor, $now)) {
@@ -251,7 +268,7 @@ final readonly class ContractAccrualService
             $adjustment = $this->adjustment($row['correction_comment']);
             $lawyerCanCorrect = $withActions && $this->canCorrectHoliday($actor, $row, $todayDate);
             $isDeposit = ContractAccrualType::SecurityDeposit === $accrualType;
-            $rowCanCorrect = !$isDeposit && ($canCorrect || $lawyerCanCorrect);
+            $rowCanCorrect = !$isDeposit && [] === $periodPayments && ($canCorrect || $lawyerCanCorrect);
             $creditAmount = !$isDeposit && isset($balances[$contractId]) && $this->payments->canRecord($actor)
                 ? $this->payments->creditAmount($balances[$contractId], $remainingAmount)
                 : '0';
@@ -309,6 +326,7 @@ final readonly class ContractAccrualService
             'canRecordPayment' => $paymentsAvailable && $this->payments->canRecord($actor),
             'canCorrect' => $hasCorrections,
             'securityBalance' => $securityBalance,
+            'walletBalance' => null === $contract ? null : $this->walletBalance($contract),
             ...($totals ? ['totals' => [
                 'charged' => $totals['charged'],
                 'paid' => $totals['paid'],
@@ -358,7 +376,7 @@ final readonly class ContractAccrualService
             $missing = self::MISSING_DEPOSIT;
             $missingDeposits = <<<SQL
                 UNION ALL
-                SELECT object.id, object.name, object.land_lord_id, 0, SUM(contract.security_payment), 0, 0, 0, 0, 0
+                SELECT object.id, object.name, object.land_lord_id, 0, SUM(contract.security_payment), 0, 0, 0, 0, 0, 0
                 FROM contracts contract
                 JOIN spaces space ON space.id = contract.space_id
                 JOIN objects object ON object.id = space.object_id
@@ -375,6 +393,7 @@ final readonly class ContractAccrualService
                            COALESCE(SUM($debt) FILTER (WHERE a.utility_status IS NULL AND ($depositFlag)), 0) AS deposit_due,
                            COALESCE(SUM($amount) FILTER (WHERE a.utility_status IS NULL), 0) AS charged,
                            COALESCE(SUM(GREATEST($amount - $balance, 0)) FILTER (WHERE a.utility_status IS NULL), 0) AS paid,
+                           COUNT(*) FILTER (WHERE utility.has_debt) AS utility_debt,
                            COUNT(*) FILTER (WHERE a.utility_status = 'unpaid') AS utility_unpaid,
                            COUNT(*) FILTER (WHERE a.utility_status = 'partial') AS utility_partial,
                            COUNT(*) FILTER (WHERE a.utility_status = 'paid') AS utility_paid
@@ -385,13 +404,13 @@ final readonly class ContractAccrualService
                     SELECT object_id, object_name, land_lord_id,
                            COALESCE(SUM(rent_due), 0) AS rent_due, COALESCE(SUM(deposit_due), 0) AS deposit_due,
                            COALESCE(SUM(charged), 0) AS charged, COALESCE(SUM(paid), 0) AS paid,
-                           SUM(utility_unpaid) AS utility_unpaid, SUM(utility_partial) AS utility_partial, SUM(utility_paid) AS utility_paid
+                           SUM(utility_debt) AS utility_debt, SUM(utility_unpaid) AS utility_unpaid, SUM(utility_partial) AS utility_partial, SUM(utility_paid) AS utility_paid
                     FROM amounts
                     GROUP BY GROUPING SETS ((), (object_id, object_name, land_lord_id))
                 )
                 SELECT debts.object_id, debts.object_name, colors.color, rent_due::text, deposit_due::text,
                        (rent_due + deposit_due)::text AS remaining, charged::text, paid::text,
-                       utility_unpaid, utility_partial, utility_paid
+                       utility_debt, utility_unpaid, utility_partial, utility_paid
                 FROM debts
                 LEFT JOIN entity_colors colors ON colors.entity_type = ? AND colors.entity_id = debts.land_lord_id
                 WHERE debts.object_id IS NULL OR rent_due + deposit_due > 0
@@ -436,6 +455,7 @@ final readonly class ContractAccrualService
             'remaining' => $totals['remaining'],
             'charged' => $totals['charged'],
             'paid' => $totals['paid'],
+            'utilityDebt' => (int) $totals['utility_debt'],
             'utilityUnpaid' => (int) $totals['utility_unpaid'],
             'utilityPartial' => (int) $totals['utility_partial'],
             'utilityPaid' => (int) $totals['utility_paid'],
@@ -460,6 +480,9 @@ final readonly class ContractAccrualService
         );
         [$source, $params, $paramTypes, , $depositAvailable] = $this->accrualListSelection(null, $filters, []);
         $creditFlag = $depositAvailable ? 'payment.is_deposit_credit' : 'FALSE';
+        if ($this->payments->isWalletAvailable()) {
+            $creditFlag .= ' OR payment.is_wallet_credit';
+        }
 
         return $this->em->getConnection()->fetchAllKeyValue(
             <<<SQL
@@ -556,16 +579,28 @@ final readonly class ContractAccrualService
             }
             if (null === $filters->unpaidOnly && true === $filters->debtOnly) {
                 $dueDate = $this->dueDateSql($depositFlag);
-                $filter .= " AND a.utility_status IS NULL AND $dueDate <= ?::date";
+                $filter .= " AND (utility.has_debt OR (a.utility_status IS NULL AND $dueDate <= ?::date))";
                 $params[] = $today->format('Y-m-d');
                 $paramTypes[] = ParameterType::STRING;
             }
             $filter .= $this->registryScope($filters, $params, $paramTypes);
         }
 
+        $terms = $this->settings->utilityPayment();
+        $month = ContractPaymentOrder::Credit === $terms->paymentOrder ? "(a.period_month + INTERVAL '1 month')::date" : 'a.period_month';
+        $offset = ($terms->paymentDueDay ?? 31) - 1;
+        $date = $today->format('Y-m-d');
         $latestCorrection = self::LATEST_CORRECTION_JOIN;
         $source = <<<SQL
                 FROM contract_accruals a
+                CROSS JOIN LATERAL (
+                    SELECT CASE WHEN a.utility_status IN ('unpaid', 'partial', 'paid')
+                        THEN LEAST($month + $offset, ($month + INTERVAL '1 month' - INTERVAL '1 day')::date)
+                    END AS due_date
+                ) deadline
+                CROSS JOIN LATERAL (
+                    SELECT deadline.due_date, a.utility_status IN ('unpaid', 'partial') AND deadline.due_date <= DATE '$date' AS has_debt
+                ) utility
                 JOIN contracts contract ON contract.id = a.contract_id
                 JOIN contract_types type ON type.id = contract.contract_type_id
                 JOIN spaces space ON space.id = contract.space_id
@@ -1031,7 +1066,7 @@ final readonly class ContractAccrualService
             }
             $status = null === $row['utility_status'] ? null : UtilityAccrualStatus::from($row['utility_status']);
             if (in_array($status, [UtilityAccrualStatus::Paid, UtilityAccrualStatus::Partial], true)
-                || [] !== $this->payments->forAccruals([$accrualId])) {
+                || $this->payments->hasActivePayments($accrualId)) {
                 throw new ConflictHttpException('Нельзя удалить начисление с оплатой или зачётом.');
             }
 
@@ -1240,6 +1275,7 @@ final readonly class ContractAccrualService
             [$contract->getId(), $from->format('Y-m-d'), self::CORRECTION_LABELS['restore'], self::CONTRACT_RECALCULATION_LABEL],
         );
         $start = $this->rentStart($contract->getContractDate(), $contract->getHolidayUntil(), $frequency);
+        $previousBalance = null;
         foreach ($rows as $row) {
             $month = new \DateTimeImmutable($row['period_month'], $rateFrom->getTimezone());
             $rate = $month < $rateFrom ? $row['base_rate'] : $contract->getMonthlyPayment();
@@ -1261,6 +1297,9 @@ final readonly class ContractAccrualService
                 continue;
             }
 
+            if ($amountChanged) {
+                $previousBalance ??= $this->payments->walletBalance($contract->getId());
+            }
             $connection->update('contract_accruals', [
                 'period_start' => $periodStart,
                 'period_end' => $periodEnd,
@@ -1283,6 +1322,9 @@ final readonly class ContractAccrualService
                     $row['amount'],
                 ));
             }
+        }
+        if (null !== $previousBalance) {
+            $this->payments->distributeOverpayment($contract->getId(), $previousBalance);
         }
     }
 
@@ -1372,6 +1414,11 @@ final readonly class ContractAccrualService
         return $inserted > 0;
     }
 
+    public function walletBalance(Contract $contract): string
+    {
+        return $this->payments->walletBalance($contract->getId());
+    }
+
     public function securityBalanceAt(Contract $contract, ?\DateTimeImmutable $at = null): ?array
     {
         $balance = $this->payments->securityBalanceAt($contract->getId(), $at);
@@ -1419,6 +1466,9 @@ final readonly class ContractAccrualService
         $first = $this->today()->modify('first day of this month')->modify('-11 months');
         $end = $first->modify('+13 months');
         $cashOnly = $this->payments->isDepositAvailable() ? 'AND NOT p.is_deposit_credit' : '';
+        if ($this->payments->isWalletAvailable()) {
+            $cashOnly .= ' AND NOT p.is_wallet_credit';
+        }
         $payments = $this->payments->isAvailable() ? <<<SQL
             SELECT date_trunc('month', p.payment_date)::date AS period_month, SUM(p.amount) AS amount
             FROM contract_payments p
@@ -1556,6 +1606,9 @@ final readonly class ContractAccrualService
             if (!$manual && $accrual['is_security_deposit']) {
                 throw new InputException('accrual', 'Скидка применяется к арендному начислению.');
             }
+            if ('discount' === $input->type && $this->payments->hasActivePayments((int) $accrual['id'])) {
+                throw new ConflictHttpException('Скидка доступна только без активных оплат. Сначала удалите все оплаты и зачёты по этому начислению.');
+            }
             if (0 !== $this->compareAmounts($input->expectedAmount, $accrual['amount'])) {
                 throw new ConflictHttpException('Начисление уже изменилось. Обновите список начислений.');
             }
@@ -1585,6 +1638,7 @@ final readonly class ContractAccrualService
                 }
             }
 
+            $previousBalance = $accrual['is_security_deposit'] ? null : $this->payments->walletBalance($contract->getId());
             $this->saveCorrection($accrual['id'], $periodStart, $periodEnd, $monthlyPayment, $amount, $actor, self::CORRECTION_LABELS[$input->type], $accrual['is_security_deposit']);
             $type = match ($input->type) {
                 'manual' => ContractHistoryAction::AccrualCorrected,
@@ -1599,6 +1653,9 @@ final readonly class ContractAccrualService
                 $amount,
                 $accrual['amount'],
             ));
+            if (null !== $previousBalance) {
+                $this->payments->distributeOverpayment($contract->getId(), $previousBalance);
+            }
         });
     }
 
@@ -1992,11 +2049,11 @@ final readonly class ContractAccrualService
         ?\DateTimeImmutable $signedAt = null,
     ): bool {
         $due = $this->rentalDueDate($contract, $period['periodMonth'], $terms, $signedAt);
-        $inserted = $this->em->getConnection()->executeStatement(
-            'INSERT INTO contract_accruals (contract_id, period_month, period_start, period_end, monthly_payment, amount, is_holiday, payment_due_date, billing_months) VALUES (?, ?, ?, ?, ?, ?, ?::boolean, ?, ?) ON CONFLICT DO NOTHING',
+        $accrualId = $this->em->getConnection()->fetchOne(
+            'INSERT INTO contract_accruals (contract_id, period_month, period_start, period_end, monthly_payment, amount, is_holiday, payment_due_date, billing_months) VALUES (?, ?, ?, ?, ?, ?, ?::boolean, ?, ?) ON CONFLICT DO NOTHING RETURNING id',
             [$contract->getId(), $period['periodMonth'], $period['periodStart'], $period['periodEnd'], $period['monthlyPayment'], $period['amount'], $period['isHoliday'] ? 'true' : 'false', $due->format('Y-m-d'), $terms->period->months()],
         );
-        if ($inserted > 0) {
+        if (false !== $accrualId) {
             $this->events->dispatch(new ContractHistoryEvent(
                 $contract->getId(),
                 ContractHistoryAction::AccrualCreated,
@@ -2004,9 +2061,10 @@ final readonly class ContractAccrualService
                 $period['periodMonth'],
                 $period['amount'],
             ));
+            $this->payments->applyWallet($contract->getId(), (int) $accrualId, $period['periodMonth'], $period['amount']);
         }
 
-        return $inserted > 0;
+        return false !== $accrualId;
     }
 
     private function postUtilityAccrual(

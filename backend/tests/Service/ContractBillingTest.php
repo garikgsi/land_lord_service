@@ -4,20 +4,43 @@ declare(strict_types=1);
 
 namespace App\Tests\Service;
 
+use App\Dto\ContractAmendmentInput;
+use App\Dto\ContractInput;
+use App\Dto\TaxInput;
+use App\Dto\UtilityPaymentSettings;
 use App\Entity\ContractPaymentOrder;
 use App\Entity\ContractPaymentPeriod;
 use App\Entity\ContractPaymentTerms;
 use App\Service\ContractAccrualService;
 use App\Service\ContractPaymentService;
 use App\Service\EntityHistoryService;
+use App\Service\ServiceSettingsService;
 use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Clock\MockClock;
 use Symfony\Component\EventDispatcher\EventDispatcher;
+use Symfony\Component\Validator\Validation;
 
 final class ContractBillingTest extends TestCase
 {
+    public function testPaymentDayInputRange(): void
+    {
+        $validator = Validation::createValidatorBuilder()->enableAttributeMapping()->getValidator();
+        foreach ([null, 0, 1, 28, 29, 30, 31] as $day) {
+            $inputs = [
+                new ContractInput(paymentDueDay: $day),
+                new ContractAmendmentInput(paymentDueDay: $day),
+                new TaxInput('Налог', ContractPaymentPeriod::Month, ContractPaymentOrder::Advance, $day),
+                new UtilityPaymentSettings(ContractPaymentOrder::Credit, $day),
+            ];
+            foreach ($inputs as $input) {
+                $errors = $validator->validateProperty($input, 'paymentDueDay');
+                self::assertCount(in_array($day, [null, 1, 28], true) ? 0 : 1, $errors, $input::class.' day '.$day);
+            }
+        }
+    }
+
     #[DataProvider('dueDates')]
     public function testDueDate(
         ContractPaymentPeriod $period,
@@ -65,7 +88,7 @@ final class ContractBillingTest extends TestCase
         $em = $this->createStub(EntityManagerInterface::class);
         $clock = new MockClock('2027-02-20 12:00:00 Europe/Moscow');
         $events = new EventDispatcher();
-        $service = new ContractAccrualService($em, $clock, new ContractPaymentService($em, $clock, $events), new EntityHistoryService($em), $events);
+        $service = new ContractAccrualService($em, $clock, new ContractPaymentService($em, $clock, $events), new EntityHistoryService($em), $events, new ServiceSettingsService($em));
         $plan = $service->plan(
             new \DateTimeImmutable('2027-01-01'),
             new \DateTimeImmutable('2027-06-30'),

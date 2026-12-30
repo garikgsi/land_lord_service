@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import type { TextInputProps } from '../../types/components/ui/TextInput';
+import type { IntInputProps } from '../../types/components/ui/TextInput';
 
 defineOptions({ inheritAttrs: false });
-const props = defineProps<TextInputProps>();
+const props = defineProps<IntInputProps>();
 const model = defineModel<string>({ default: '' });
 const touched = ref(false);
 const message = computed(() => props.error || (touched.value ? props.validationError : ''));
@@ -16,7 +16,7 @@ function beforeInput(event: InputEvent) {
 function input(event: Event) {
   const element = event.target as HTMLInputElement;
 
-  if (/^[0-9]*$/.test(element.value)) {
+  if (!element.value || (/^[0-9]+$/.test(element.value) && (!props.acceptValue || props.acceptValue(element.value)))) {
     model.value = element.value;
   } else {
     element.value = model.value;

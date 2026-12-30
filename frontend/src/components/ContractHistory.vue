@@ -40,6 +40,8 @@ const titles = {
   accrual_restored: 'Восстановление полной суммы начисления',
   deposit_charged: 'Начисление обеспечительного платежа',
   deposit_received: 'Внесение обеспечительного платежа',
+  wallet_credited: 'Автоматическая оплата из кошелька',
+  wallet_credit_cancelled: 'Отмена оплаты из кошелька',
   deposit_credited: 'Зачёт обеспечительного платежа',
   deposit_receipt_cancelled: 'Аннулирование оплаты обеспечения',
   deposit_credit_cancelled: 'Отмена зачёта обеспечения',

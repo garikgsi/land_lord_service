@@ -153,9 +153,9 @@ final readonly class ContractHistoryService
                 unset($undated[$period]);
             }
 
-            if (in_array($action, [ContractHistoryAction::PaymentCancelled, ContractHistoryAction::DepositCreditCancelled], true)) {
+            if (in_array($action, [ContractHistoryAction::PaymentCancelled, ContractHistoryAction::DepositCreditCancelled, ContractHistoryAction::WalletCreditCancelled], true)) {
                 $paid[$period] = ($paid[$period] ?? $zero)->sub($amount);
-            } elseif (in_array($action, [ContractHistoryAction::PaymentRecorded, ContractHistoryAction::DepositCredited], true)) {
+            } elseif (in_array($action, [ContractHistoryAction::PaymentRecorded, ContractHistoryAction::DepositCredited, ContractHistoryAction::WalletCredited], true)) {
                 $previous = $paid[$period] ?? $zero;
                 $paid[$period] = $previous->add($amount);
                 if (!isset($accrued[$period])) {
